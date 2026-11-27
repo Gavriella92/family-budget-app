@@ -13,7 +13,9 @@
 ---
 
 ## התקנה – הדרך הקלה (מומלץ)
-פותחים את **[אשף ההתקנה](https://gavriella92.github.io/family-budget-app/)** ועוברים צעד אחר צעד: פתיחת חשבון Oracle, יצירת שרת עם קוד התקנה מוכן, ופתיחת האפליקציה. בלי טרמינל ובלי פקודות. את הבנק וכרטיסי האשראי מחברים אחר כך בתוך האפליקציה, כולל קוד ה־SMS של הפועלים.
+פותחים את **[אשף ההתקנה](https://gavriella92.github.io/family-budget-app/)** ועוברים צעד אחר צעד: פתיחת חשבון Oracle, כפתור אחד שיוצר את השרת (רשת, פורטים והתקנה אוטומטית), ופתיחת האפליקציה.
+
+[![Deploy to Oracle Cloud](https://oci-resourcemanager-plugin.plugins.oci.oraclecloud.com/latest/deploy-to-oracle-cloud.svg)](https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=https%3A%2F%2Fraw.githubusercontent.com%2FGavriella92%2Ffamily-budget-app%2Fmain%2Fdeploy%2Foracle-stack.zip) בלי טרמינל ובלי פקודות. את הבנק וכרטיסי האשראי מחברים אחר כך בתוך האפליקציה, כולל קוד ה־SMS של הפועלים.
 
 ## התקנה ידנית (למי שמכיר טרמינל, בערך 30 דקות)
 

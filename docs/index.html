@@ -36,7 +36,8 @@
   .btn:disabled { opacity: .5; }
   .row { display: flex; gap: 10px; }
   .row .btn { margin-top: 0; }
-  b.k { background: var(--soft); color: var(--brand); padding: 1px 7px; border-radius: 8px; font-weight: 700; white-space: nowrap; }
+  b.k { background: var(--soft); color: var(--brand); padding: 1px 7px; border-radius: 8px; font-weight: 700; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  body { overflow-x: hidden; }
   .tip { background: #fff7e6; border-radius: 16px; padding: 12px 14px; margin-top: 14px; font-size: 14px; color: #7a5300; }
   .note { background: var(--bg2); border-radius: 16px; padding: 12px 14px; margin-top: 14px; font-size: 14px; color: var(--ink2); }
   pre { direction: ltr; text-align: left; background: #1f2340; color: #e8eaff; border-radius: 16px; padding: 14px; font-size: 12.5px;
@@ -93,9 +94,12 @@ function newCode() {
   const s = [...r].map((x) => abc[x % abc.length]).join('');
   return `${s.slice(0, 4)}-${s.slice(4)}`;
 }
-const code = store.get('code', null) || (() => { const c = newCode(); store.set('code', c); return c; })();
+const STACK_ZIP = 'https://raw.githubusercontent.com/Gavriella92/family-budget-app/main/deploy/oracle-stack.zip';
+const DEPLOY_URL = `https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=${encodeURIComponent(STACK_ZIP)}`;
+const manualCode = () => store.get('mcode', null) || (() => { const c = newCode(); store.set('mcode', c); return c; })();
+const codeNow = () => (store.get('mode', 'auto') === 'manual' ? manualCode() : store.get('code', ''));
 const initScript = () => `#!/bin/bash
-export SETUP_CODE="${code}"
+export SETUP_CODE="${manualCode()}"
 export AUTO_UPDATE=${store.get('auto', true) ? 1 : 0}
 curl -fsSL ${REPO_RAW} | bash`;
 const siteFor = (ip) => `https://budget.${ip.replace(/\./g, '-')}.sslip.io`;
@@ -105,21 +109,21 @@ async function copy(text, msg) {
   catch { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast(msg || '✓ הועתק'); }
 }
 
-const STEPS = [
-  { // 0
+const S = {
+  intro: {
     title: 'אפליקציה משפחתית לניהול הוצאות',
     html: () => `
       <p class="lead">מתחברת לבנק ולכרטיסי האשראי, ממיינת כל הוצאה לקטגוריה ושולחת לטלפון התראה על כל הוצאה עם מצב התקציב.</p>
       <div class="feat">
         <div><span class="e">🔒</span><span><b>שלכם בלבד.</b> האפליקציה רצה על שרת פרטי שלכם (חינמי, ב־Oracle). הסיסמאות לבנק נשמרות רק שם – אף אחד אחר לא רואה אותן.</span></div>
-        <div><span class="e">⏱️</span><span><b>בערך 20 דקות,</b> פעם אחת. אחר כך הכל עובד לבד.</span></div>
+        <div><span class="e">⏱️</span><span><b>כמה לחיצות ו־15 דקות המתנה,</b> פעם אחת. אחר כך הכל עובד לבד.</span></div>
         <div><span class="e">💻</span><span><b>עדיף ממחשב.</b> האתר של Oracle נוח יותר במסך גדול. את האפליקציה עצמה משתמשים בטלפון.</span></div>
         <div><span class="e">💳</span><span><b>כרטיס אשראי לאימות</b> בהרשמה ל־Oracle. השרת חינמי, ולא מחייבים אתכם.</span></div>
       </div>
       <p class="muted small">נלך יחד צעד אחרי צעד. בסוף כל צעד לוחצים „עשיתי”. אפשר לסגור את הדף ולחזור – נמשיך מאותו מקום.</p>`,
     next: 'מתחילים',
   },
-  { // 1
+  account: {
     title: 'פותחים חשבון חינמי ב־Oracle',
     html: () => `
       <p class="lead">Oracle נותנת שרת חינמי לתמיד. עליו תרוץ האפליקציה שלכם.</p>
@@ -133,11 +137,46 @@ const STEPS = [
       <div class="note">כבר יש לכם חשבון ב־Oracle? מצוין, מדלגים.</div>`,
     next: '✓ יש לי חשבון ונכנסתי',
   },
-  { // 2
-    title: 'הקוד האישי שלכם',
+  deploy: {
+    title: 'יוצרים את השרת – בלחיצה',
+    html: () => `
+      <p class="lead">הכפתור פותח את Oracle עם הכל מוכן מראש: שרת חינמי, רשת, וקוד שמתקין את האפליקציה לבד.</p>
+      <a class="btn brand" href="${DEPLOY_URL}" target="_blank" rel="noopener">🚀 יצירת השרת ב־Oracle ↗</a>
+      <ol class="do" style="margin-top:14px">
+        <li>נכנסים לחשבון Oracle (אם מתבקשים).</li>
+        <li>מסמנים <b class="k">I have reviewed and accept the Oracle Terms of Use</b> ← <b class="k">Next</b>.</li>
+        <li>במסך ההגדרות לא משנים כלום ← <b class="k">Next</b>.</li>
+        <li>בעמוד האחרון מסמנים <b class="k">Run apply</b> ← <b class="k">Create</b>.</li>
+        <li>מחכים 2–5 דקות עד שהמשימה מסומנת <b>Succeeded</b> (ירוק).</li>
+      </ol>
+      <div class="tip">⚠️ המשימה נכשלה עם <b>Out of host capacity</b>? אין כרגע מקום בשרתים החינמיים. לוחצים שוב <b class="k">Apply</b> בעמוד ה־Stack מאוחר יותר, או הופכים את החשבון ל־<b>Pay As You Go</b> (Billing ← Upgrade) – השרת נשאר חינמי ויש הרבה יותר מקום.</div>
+      <p class="muted small" style="margin-top:14px">הכפתור לא עובד? <a href="#" id="toManual">הדרך הידנית</a></p>`,
+    mount: () => { $('toManual').onclick = (e) => { e.preventDefault(); store.set('mode', 'manual'); go(2); }; },
+    next: '✓ המשימה הסתיימה (Succeeded)',
+  },
+  outputs: {
+    title: 'הקישור לאפליקציה שלכם',
+    html: () => `
+      <p class="lead">בעמוד המשימה, בתפריט בצד לוחצים <b class="k">Outputs</b>. ליד <b>app_url</b> יש קישור שמתחיל ב־https://budget… – מעתיקים אותו ומדביקים כאן:</p>
+      <input class="ip" id="ip" style="font-size:15px" placeholder="https://budget.….sslip.io/#code=…" value="${store.get('url', '')}" autocomplete="off">
+      <div class="err" id="ipErr"></div>`,
+    mount: () => { $('ip').focus(); },
+    before: () => {
+      const v = $('ip').value.trim();
+      const m = v.match(/budget\.(\d{1,3}(?:-\d{1,3}){3})\.sslip\.io/) || v.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+      if (!m) { $('ipErr').textContent = 'זה לא נראה כמו הקישור מ־Outputs. הוא נראה כך: https://budget.1-2-3-4.sslip.io/#code=ABCD-1234'; return false; }
+      store.set('ip', m[1].replace(/-/g, '.'));
+      store.set('code', (v.match(/code=([A-Z0-9-]+)/i) || [])[1] || '');
+      store.set('url', v); store.set('since', store.get('since', null) || Date.now());
+      return true;
+    },
+    next: 'המשך',
+  },
+  code: {
+    title: 'הדרך הידנית: הקוד האישי',
     html: () => `
       <p class="lead">זה הקוד שמגן על השרת החדש עד שתיכנסו אליו. הוא כבר בתוך קוד ההתקנה למטה, ונכניס אותו בשבילכם בסוף.</p>
-      <div class="code">${code}</div>
+      <div class="code">${manualCode()}</div>
       <label class="check"><input type="checkbox" id="auto" ${store.get('auto', true) ? 'checked' : ''}>
         <span>עדכונים אוטומטיים<br><span class="muted small">השרת יתקין לבד גרסאות חדשות של האפליקציה. מי שמנהל את הקוד יכול להריץ קוד בשרת שלכם – השאירו מסומן רק אם אתם סומכים עליו.</span></span></label>
       <p style="margin:16px 0 0;font-weight:700">קוד ההתקנה (תדביקו אותו בצעד הבא):</p>
@@ -149,7 +188,7 @@ const STEPS = [
     },
     next: '✓ העתקתי',
   },
-  { // 3
+  create: {
     title: 'יוצרים את השרת',
     html: () => `
       <p class="lead">באתר של Oracle:</p>
@@ -169,7 +208,7 @@ const STEPS = [
     mount: () => { $('copyAgain').onclick = () => copy(initScript(), '✓ קוד ההתקנה הועתק'); },
     next: '✓ השרת נוצר',
   },
-  { // 4
+  ports: {
     title: 'פותחים את השרת לאתר',
     html: () => `
       <p class="lead">כדי שתוכלו להיכנס לאפליקציה מהטלפון, צריך לאשר גישה לאתר (פעם אחת):</p>
@@ -184,7 +223,7 @@ const STEPS = [
       <div class="note">זה פותח רק את האתר (HTTPS). הכניסה לאפליקציה עדיין דורשת סיסמה.</div>`,
     next: '✓ הוספתי',
   },
-  { // 5
+  ip: {
     title: 'מה הכתובת של השרת?',
     html: () => `
       <p class="lead">בעמוד של השרת, ליד <b>Public IP address</b>, יש מספר כמו <span style="direction:ltr;display:inline-block">132.145.12.34</span>. העתיקו והדביקו אותו כאן:</p>
@@ -199,7 +238,7 @@ const STEPS = [
     },
     next: 'המשך',
   },
-  { // 6
+  wait: {
     title: 'השרת מתקין את עצמו',
     html: () => `
       <div class="wait" id="waitBox">
@@ -209,32 +248,38 @@ const STEPS = [
       </div>
       <details><summary>עברו יותר מ־30 דקות?</summary>
         <ul>
-          <li>בדקו שהוספתם את <b>80,443</b> בצעד הקודם (<a href="#" id="goPorts">חזרה לצעד</a>).</li>
+          ${store.get('mode', 'auto') === 'manual' ? '<li>בדקו שהוספתם את <b>80,443</b> (<a href="#" id="goPorts">חזרה לצעד</a>).</li>' : ''}
           <li>בדקו שהכתובת נכונה: <b style="direction:ltr">${store.get('ip', '')}</b> (<a href="#" id="goIp">לתקן</a>).</li>
-          <li>אם לא הדבקתם את קוד ההתקנה ביצירת השרת – הכי פשוט למחוק את השרת (Terminate) וליצור חדש עם הקוד.</li>
+          <li>${store.get('mode', 'auto') === 'manual' ? 'אם לא הדבקתם את קוד ההתקנה ביצירת השרת – הכי פשוט למחוק את השרת (Terminate) וליצור חדש עם הקוד.' : 'אם משהו השתבש: בעמוד ה־Stack לוחצים Destroy ואז Apply, והשרת נבנה מחדש.'}</li>
         </ul></details>`,
     mount: () => {
-      $('goPorts').onclick = (e) => { e.preventDefault(); go(4); };
-      $('goIp').onclick = (e) => { e.preventDefault(); go(5); };
+      if ($('goPorts')) $('goPorts').onclick = (e) => { e.preventDefault(); go(stepIndex('ports')); };
+      $('goIp').onclick = (e) => { e.preventDefault(); go(stepIndex(store.get('mode', 'auto') === 'manual' ? 'ip' : 'outputs')); };
       waitForServer();
     },
     noNext: true,
   },
-  { // 7
+  ready: {
     title: 'מוכן! 🎉',
     html: () => `
       <p class="lead">השרת שלכם עובד. עכשיו פותחים את האפליקציה בטלפון, בוחרים שם וסיסמה ומחברים את הבנק וכרטיסי האשראי – הכל שם, במסכים בעברית.</p>
-      <a class="btn brand" href="${siteFor(store.get('ip', ''))}/#code=${code}" target="_blank" rel="noopener">פתיחת האפליקציה ↗</a>
+      <a class="btn brand" href="${siteFor(store.get('ip', ''))}/#code=${codeNow()}" target="_blank" rel="noopener">פתיחת האפליקציה ↗</a>
       <button class="btn ghost" id="copyLink">📋 להעתיק את הקישור (לשלוח לטלפון)</button>
       <div class="note">
         <b>בטלפון:</b> פותחים את הקישור בכרום ← ⋮ ← <b>הוספה למסך הבית</b>, ובאפליקציה לוחצים <b>הפעלה</b> על ההתראות.
         <br><b>הכתובת שלכם:</b> <span style="direction:ltr;display:inline-block">${siteFor(store.get('ip', ''))}</span>
       </div>
       <div class="note">אם בן/בת הזוג ירצו גם, מוסיפים אותם באפליקציה: הגדרות ← 👨‍👩‍👧 בני משפחה.</div>`,
-    mount: () => { $('copyLink').onclick = () => copy(`${siteFor(store.get('ip', ''))}/#code=${code}`, '✓ הקישור הועתק'); },
+    mount: () => { $('copyLink').onclick = () => copy(`${siteFor(store.get('ip', ''))}/#code=${codeNow()}`, '✓ הקישור הועתק'); },
     noNext: true,
   },
-];
+};
+const FLOWS = {
+  auto: ['intro', 'account', 'deploy', 'outputs', 'wait', 'ready'],
+  manual: ['intro', 'account', 'code', 'create', 'ports', 'ip', 'wait', 'ready'],
+};
+const flow = () => FLOWS[store.get('mode', 'auto')] || FLOWS.auto;
+const stepIndex = (name) => flow().indexOf(name);
 
 let waitTimer = null;
 async function waitForServer() {
@@ -242,12 +287,12 @@ async function waitForServer() {
   const ip = store.get('ip', '');
   const since = store.get('since', null) || Date.now();
   const tick = async () => {
-    if (store.get('step', 0) !== 6) return;
+    if (flow()[store.get('step', 0)] !== 'wait') return;
     const min = Math.floor((Date.now() - since) / 60000);
     if ($('elapsed')) $('elapsed').textContent = min ? `עברו ${min} דקות` : 'רק התחלנו';
     try {
       const r = await fetch(`${siteFor(ip)}/api/setup`, { cache: 'no-store' });
-      if (r.ok && (await r.json()).ready) { go(7); return; }
+      if (r.ok && (await r.json()).ready) { go(stepIndex('ready')); return; }
     } catch { /* not up yet */ }
     waitTimer = setTimeout(tick, 15000);
   };
@@ -261,10 +306,11 @@ function go(n) {
 }
 
 function render() {
-  const n = Math.min(store.get('step', 0), STEPS.length - 1);
-  const s = STEPS[n];
-  $('bar').style.width = `${Math.round((n / (STEPS.length - 1)) * 100)}%`;
-  $('stepno').textContent = n === 0 ? '' : `צעד ${n} מתוך ${STEPS.length - 1}`;
+  const f = flow();
+  const n = Math.min(store.get('step', 0), f.length - 1);
+  const s = S[f[n]];
+  $('bar').style.width = `${Math.round((n / (f.length - 1)) * 100)}%`;
+  $('stepno').textContent = n === 0 ? '' : `צעד ${n} מתוך ${f.length - 1}`;
   $('step').innerHTML = `<div class="card"><h2>${s.title}</h2>${s.html()}
     ${s.noNext ? '' : `<button class="btn brand" id="next">${s.next}</button>`}
     ${n > 0 ? `<div class="row" style="margin-top:8px"><button class="btn ghost" id="back" style="min-height:44px;font-size:15px">→ חזרה</button></div>` : ''}
@@ -275,8 +321,8 @@ function render() {
   if ($('back')) $('back').onclick = () => go(n - 1);
   if ($('restart')) $('restart').onclick = (e) => {
     e.preventDefault();
-    if (!confirm('להתחיל מההתחלה? (אם כבר יצרתם שרת עם קוד ההתקנה, הקוד האישי נשמר)')) return;
-    store.set('step', 0); store.set('since', null); render();
+    if (!confirm('להתחיל מההתחלה?')) return;
+    store.set('step', 0); store.set('since', null); store.set('mode', 'auto'); render();
   };
 }
 render();

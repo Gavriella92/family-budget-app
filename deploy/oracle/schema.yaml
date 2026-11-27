@@ -1,0 +1,66 @@
+title: "התקציב שלנו – Family budget app"
+description: "Creates a free Ubuntu server in your account that installs the family budget app by itself. When the job finishes, open app_url from the Outputs (about 15 minutes later)."
+schemaVersion: 1.1.0
+version: "20261127"
+locale: "en"
+
+variableGroups:
+  - title: "Hidden"
+    visible: false
+    variables:
+      - tenancy_ocid
+      - region
+      - compartment_ocid
+      - repo_url
+  - title: "Settings"
+    variables:
+      - auto_update
+  - title: "Advanced (optional)"
+    variables:
+      - ocpus
+      - memory_in_gbs
+      - ssh_public_key
+
+variables:
+  auto_update:
+    type: boolean
+    title: "Automatic updates"
+    description: "Install new versions of the app automatically. Whoever controls the app's GitHub repository can then run code on your server – keep this on only if you trust them."
+    default: true
+  ocpus:
+    type: integer
+    title: "OCPUs (Ampere, free up to 4 in total)"
+    minimum: 1
+    maximum: 4
+    default: 2
+  memory_in_gbs:
+    type: integer
+    title: "Memory GB (free up to 24 in total)"
+    minimum: 6
+    maximum: 24
+    default: 12
+  ssh_public_key:
+    type: oci:core:ssh:publickey
+    title: "SSH public key (only if you want terminal access)"
+    required: false
+
+outputGroups:
+  - title: "Your app"
+    outputs:
+      - app_url
+      - setup_code
+      - public_ip
+
+outputs:
+  app_url:
+    type: link
+    title: "Open the app (about 15 minutes after the job finishes)"
+    visible: true
+  setup_code:
+    type: string
+    title: "Personal setup code"
+    visible: true
+  public_ip:
+    type: string
+    title: "Server IP"
+    visible: true
