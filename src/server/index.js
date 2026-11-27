@@ -546,6 +546,10 @@ async function api(req, res, url, user) {
     if (!r.rowCount) return send(res, 400, { error: 'את החשבון הזה מגדירים בשרת (.env)' });
     return send(res, 200, { ok: true });
   }
+  if (p === '/api/sync-now' && m === 'POST') {
+    startSync(undefined);
+    return send(res, 200, { ok: true });
+  }
   am = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)\/sync$/);
   if (am && m === 'POST') {
     if (syncJob.running) return send(res, 200, { ok: true, already: true });

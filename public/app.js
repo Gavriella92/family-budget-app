@@ -149,14 +149,17 @@ async function screenAccounts(arg) {
     const r = runs[a.id];
     if (a.broken) return '<span class="bad">✗ צריך להגדיר מחדש</span>';
     if (!r) return busy ? '<span class="muted">🔄 מתחבר…</span>' : (a.company === 'hapoalim' ? '<span class="muted">📱 צריך קוד SMS</span>' : '<span class="muted">עוד לא סונכרן</span>');
-    return r.success ? `<span class="ok">✓ מחובר</span>` : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>`;
+    const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
+    return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>`
+      : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}`;
   };
   const fresh = !st.providers.some((p) => p.success);
   $app.innerHTML = `
-    <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>🏦 בנק ואשראי</h2><span style="width:40px"></span></div>
+    <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>🏦 בנק, אשראי וסנכרון</h2><span style="width:40px"></span></div>
     <div class="muted" style="margin:0 6px 12px;font-size:13px;line-height:1.6">מחברים כל חשבון פעם אחת. הסיסמאות נשמרות מוצפנות רק בשרת שלכם, והאפליקציה מושכת את ההוצאות לבד 3 פעמים ביום.</div>
+    ${acc.accounts.length ? `<button class="btn ghost block" id="syncNow" style="margin-bottom:12px" ${busy ? 'disabled' : ''}>${busy ? '🔄 מסנכרן…' : '🔄 לסנכרן עכשיו'}</button>` : ''}
     <div class="card list">${acc.accounts.map((a) => `
-      <div class="lrow acc"><span class="n">${a.kind === 'bank' ? '🏦' : '💳'} ${esc(a.label)}</span>
+      <div class="lrow acc"><span class="n">${a.kind === 'bank' ? '🏦' : '💳'} ${esc(a.label)} <button class="icon-btn" data-rename="${esc(a.id)}" data-cur="${esc(a.label)}" aria-label="שינוי שם" style="font-size:14px">✏️</button></span>
         <span style="display:flex;gap:6px">
           ${a.company === 'hapoalim' && !(runs[a.id]?.success) ? `<button class="btn small" data-pair="${a.id}">📱 חיבור</button>` : ''}
           ${a.source === 'app' ? `<button class="icon-btn" data-delacc="${a.id}" data-name="${esc(a.label)}" aria-label="מחיקה">🗑</button>` : ''}
@@ -170,6 +173,19 @@ async function screenAccounts(arg) {
     </div>`;
   document.getElementById('back').onclick = () => { location.hash = '#settings'; };
   document.getElementById('addAcc').onclick = () => accountPicker(acc.companies);
+  if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
+    await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
+  };
+  $app.querySelectorAll('[data-rename]').forEach((b) => {
+    b.onclick = async () => {
+      const label = prompt('איך לקרוא לחשבון הזה? (למשל: כאל של דנה)', b.dataset.cur);
+      if (label === null) return;
+      await api('/api/account-labels', { method: 'POST', body: { id: b.dataset.rename, label } });
+      setProviders((await api('/api/me')).providers);
+      toast('✅ נשמר'); render(); updateSyncChip();
+    };
+  });
+
   $app.querySelectorAll('[data-delacc]').forEach((b) => {
     b.onclick = async () => {
       if (!confirm(`להסיר את ${b.dataset.name}? ההוצאות שכבר נמשכו נשארות.`)) return;
@@ -495,6 +511,62 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 
 // A line in "לקבועים" that isn't an expected monthly payment (e.g. removed from the list):
 // shown in the same list, marked as one-off, with a button to make it monthly.
+// Bottom sheet: add a fixed payment (by a word in the charge, or PayBox/Bit marked by hand)
+function fixedItemSheet({ manual = false, tx = null, onDone } = {}) {
+  document.getElementById('sheet')?.remove();
+  const top = topLevel().find((c) => c.name === 'לקבועים');
+  const day = tx ? new Date(tx.txn_date).toLocaleDateString('en-GB', { day: 'numeric', timeZone: 'Asia/Jerusalem' }) : '';
+  const amount = tx ? Math.round(Math.abs(Number(tx.budget_amount ?? tx.charged_amount))) : '';
+  const el = document.createElement('div');
+  el.id = 'sheet';
+  el.innerHTML = `<div class="sheet-bg"></div>
+    <form class="sheet" autocomplete="off">
+      <div class="grip"></div>
+      <h3>📋 תשלום קבוע חדש</h3>
+      <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${tx && !manual ? esc(tx.description) : ''}"></label>
+      <div class="two">
+        <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
+        <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
+      </div>
+      <label>תת־נושא<select name="cat">${fixedCatOptions(top?.id)}</select></label>
+      <div class="lbl">איך מזהים את החיוב?</div>
+      <div class="seg">
+        <label><input type="radio" name="how" value="word" ${manual ? '' : 'checked'}><span>🔎 לפי מילה מהחיוב</span></label>
+        <label><input type="radio" name="how" value="manual" ${manual ? 'checked' : ''}><span>📌 פייבוקס/ביט – מסמנים בעצמנו</span></label>
+      </div>
+      <label class="wordbox" ${manual ? 'hidden' : ''}>מילה שמופיעה בשורה בבנק/בכרטיס<input name="pattern" type="text" placeholder="למשל: הראל, פרטנר, עיריית" value="${tx && !manual ? esc(tx.description) : ''}"></label>
+      <div class="hint">${manual ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.'}</div>
+      <div class="error" id="shErr"></div>
+      <button class="btn brand block" type="submit">הוספה</button>
+      <button class="btn ghost block" type="button" id="shCancel">ביטול</button>
+    </form>`;
+  document.body.appendChild(el);
+  const f = el.querySelector('form');
+  const close = () => { el.classList.remove('on'); setTimeout(() => el.remove(), 200); };
+  requestAnimationFrame(() => el.classList.add('on'));
+  el.querySelector('.sheet-bg').onclick = close;
+  el.querySelector('#shCancel').onclick = close;
+  f.querySelectorAll('input[name=how]').forEach((r) => { r.onchange = () => {
+    const m = f.how.value === 'manual';
+    f.querySelector('.wordbox').hidden = m;
+    f.querySelector('.hint').textContent = m ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.';
+  }; });
+  f.name.oninput = () => { if (!f.pattern.dataset.touched) f.pattern.value = f.name.value; };
+  f.pattern.oninput = () => { f.pattern.dataset.touched = '1'; };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const isManual = f.how.value === 'manual';
+    const body = { name: f.name.value.trim(), expected_amount: f.amount.value || null, expected_day: f.day.value || null,
+      category_id: f.cat.value || null, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()) };
+    if (tx) body.linkTx = tx.id;
+    try {
+      await api('/api/fixed-items', { method: 'POST', body });
+      close(); toast(`📌 ${body.name} – נוסף לתשלומים הקבועים`); onDone?.();
+    } catch (err) { el.querySelector('#shErr').textContent = err.message; }
+  };
+  setTimeout(() => f.name.focus(), 250);
+}
+
 function fixedCatOptions(selected) {
   const top = topLevel().find((c) => c.name === 'לקבועים');
   if (!top) return '';
@@ -897,12 +969,8 @@ function bindFixChips(root, onDone) {
     b.onclick = async () => {
       const txId = b.dataset.link;
       if (b.dataset.item === 'new') {
-        const name = prompt('שם התשלום הקבוע (למשל: לק או חוג):'); if (!name) return;
-        const amount = prompt('סכום צפוי בחודש:', b.closest('[data-amount]')?.dataset.amount || '');
-        const day = prompt('באיזה יום בחודש בערך? (לא חובה)', '');
-        try { await api('/api/fixed-items', { method: 'POST', body: { name, manual: true, expected_amount: amount, expected_day: day, linkTx: txId } }); }
-        catch (e) { toast(e.message); return; }
-        toast(`📌 ${name} – נוסף לתשלומים הקבועים`);
+        fixedItemSheet({ manual: true, tx: { id: txId, budget_amount: b.closest('[data-amount]')?.dataset.amount || '' }, onDone: () => onDone(txId) });
+        return;
       } else {
         await api(`/api/transactions/${txId}/fixed`, { method: 'POST', body: { itemId: b.dataset.item || null } });
         toast(b.dataset.item ? `📌 ${b.dataset.name} – סומן כתשלום קבוע` : 'הוסר מהתשלומים הקבועים');
@@ -1047,7 +1115,6 @@ async function screenSettings() {
       <div class="actions">
         <button class="btn block" id="saveFixed">שמירת תשלומים קבועים</button>
         <button class="btn ghost block" id="addFixed">＋ תשלום קבוע</button>
-        <button class="btn ghost block" id="addFixedManual">＋ תשלום קבוע בפייבוקס/ביט</button>
         <button class="btn ghost block" id="detectFixed">🔍 זיהוי אוטומטי מההיסטוריה</button>
       </div>
       </div>
@@ -1073,17 +1140,7 @@ async function screenSettings() {
     </div>
       </div>
     </div>
-    <a class="card set-link" href="#accounts"><span class="t">🏦 חשבונות בנק ואשראי</span><small>${Object.keys(PROVIDERS).length}</small><span class="chev">‹</span></a>
-    <div class="card set-sec ${openSec.has('sync') ? 'open' : ''}" data-sec="sync">
-      <button class="set-head" type="button"><span class="t">🔄 סנכרון</span><small>${st.providers.every((p) => p.success) ? '✓ הכל תקין' : `✗ ${st.providers.filter((p) => !p.success).map((p) => providerName(p.provider, p.label)).join(', ')}`}</small><span class="chev">‹</span></button>
-      <div class="set-body" ${openSec.has('sync') ? '' : 'hidden'}>
-    <div class="card list">${st.providers.map((p) => `
-      <div class="lrow"><span class="n">${esc(providerName(p.provider, p.label))} <button class="icon-btn" data-rename="${esc(p.provider)}" data-cur="${esc(providerName(p.provider, p.label))}" aria-label="שינוי שם" style="font-size:14px">✏️</button></span>
-        <span class="${p.success ? 'ok' : 'bad'}">${p.success ? '✓' : '✗'} ${new Date(p.started_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</span></div>
-      ${p.success ? '' : `<div class="muted" style="padding:0 16px 12px;font-size:13px">${esc(syncErrorText(p))}${p.last_ok_at ? `<br>סנכרון מוצלח אחרון: ${new Date(p.last_ok_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}` : ''}</div>`}`).join('') || '<div class="empty">עוד לא היה סנכרון</div>'}
-    </div>
-      </div>
-    </div>
+    <a class="card set-link" href="#accounts"><span class="t">🏦 בנק, אשראי וסנכרון</span><small>${st.providers.every((p) => p.success) ? '✓ הכל תקין' : `✗ ${esc(st.providers.filter((p) => !p.success).map((p) => providerName(p.provider, p.label)).join(', '))}`}</small><span class="chev">‹</span></a>
     <div class="card set-sec ${openSec.has('users') ? 'open' : ''}" data-sec="users">
       <button class="set-head" type="button"><span class="t">👨‍👩‍👧 בני משפחה</span><small>${us.users.length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('users') ? '' : 'hidden'}>
@@ -1162,19 +1219,7 @@ async function screenSettings() {
     }
     toast('✅ נשמר'); render();
   };
-  document.getElementById('addFixedManual').onclick = async () => {
-    const name = prompt('שם התשלום (למשל: לק או חוג):'); if (!name) return;
-    const amount = prompt('סכום צפוי בחודש:', '');
-    const day = prompt('באיזה יום בחודש בערך? (לא חובה)', '');
-    try { await api('/api/fixed-items', { method: 'POST', body: { name, manual: true, expected_amount: amount, expected_day: day } }); toast('📌 נוסף – כשההעברה תגיע, סמנו אותה בלשונית לסיווג'); render(); } catch (e) { toast(e.message); }
-  };
-  document.getElementById('addFixed').onclick = async () => {
-    const name = prompt('שם התשלום (למשל: משכנתא):'); if (!name) return;
-    const pattern = prompt('איך זה מופיע בבנק/בכרטיס? (מילה מתוך השורה)', name) || name;
-    const amount = prompt('סכום צפוי בחודש:', '');
-    const day = prompt('באיזה יום בחודש זה יורד? (לא חובה)', '');
-    try { await api('/api/fixed-items', { method: 'POST', body: { name, pattern, expected_amount: amount, expected_day: day } }); render(); } catch (e) { toast(e.message); }
-  };
+  document.getElementById('addFixed').onclick = () => fixedItemSheet({ onDone: render });
   document.getElementById('detectFixed').onclick = async () => {
     const r = await api('/api/fixed-items/detect', { method: 'POST' });
     toast(r.added ? `נוספו ${r.added} תשלומים` : 'לא נמצאו תשלומים חדשים'); render();
@@ -1217,15 +1262,6 @@ async function screenSettings() {
       const c = categories.find((x) => String(x.id) === b.dataset.delcat);
       if (!confirm(`למחוק את „${c?.name}”? ההוצאות שלו יעברו לקטגוריה הראשית.`)) return;
       await api(`/api/categories/${b.dataset.delcat}`, { method: 'DELETE' }); await loadCategories(); render();
-    };
-  });
-  $app.querySelectorAll('[data-rename]').forEach((b) => {
-    b.onclick = async () => {
-      const label = prompt('איך לקרוא לחשבון הזה? (למשל: כאל של דנה)', b.dataset.cur);
-      if (label === null) return;
-      await api('/api/account-labels', { method: 'POST', body: { id: b.dataset.rename, label } });
-      setProviders((await api('/api/me')).providers);
-      toast('✅ נשמר'); render(); updateSyncChip();
     };
   });
   document.getElementById('addUser').onclick = async () => {
@@ -1310,13 +1346,34 @@ async function updateSyncChip() {
     $sync.textContent = st.running ? '🔄 מסנכרן…'
       : failed.length ? `⚠️ ${failed.map((p) => providerName(p.provider, p.label)).join(', ')} לא סונכרן`
       : last ? `🔄 ${last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}` : '';
-    $sync.onclick = () => { location.hash = '#settings'; };
+    $sync.onclick = () => { location.hash = '#accounts'; };
   } catch { /* ignore */ }
 }
 
 const TABS = { accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
+// Going back returns to the same place on the page (each history entry remembers its scroll)
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+let navIdx = 0;
+const scrollMem = {};
+const entryKey = () => `${history.state?.idx ?? 0}|${location.hash}`;
+let curEntry = null;
+let scrollTimer = null;
+window.addEventListener('scroll', () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => { if (curEntry) scrollMem[curEntry] = window.scrollY; }, 80);
+}, { passive: true });
+
 async function render() {
   if (!me) return showLogin();
+  // new history entry (a link) → numbered; an existing one (back/forward) keeps its number
+  const returning = history.state && typeof history.state.idx === 'number';
+  if (!returning) history.replaceState({ idx: ++navIdx }, '');
+  else navIdx = Math.max(navIdx, history.state.idx);
+  if (curEntry) scrollMem[curEntry] = window.scrollY;
+  curEntry = entryKey();
+  const target = returning ? scrollMem[curEntry] : undefined;
+  // keep the page tall while it reloads, so the browser doesn't jump to the top
+  document.body.style.minHeight = `${document.documentElement.scrollHeight}px`;
   const [name, arg] = (location.hash || '#home').slice(1).split('/');
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === TABS[name]));
   try {
@@ -1328,11 +1385,26 @@ async function render() {
     else if (name === 'settings' || name === 'status') await screenSettings();
     else if (name === 'accounts') await screenAccounts(arg);
     else await screenHome();
-    if (!['home', 'month', ''].includes(name)) window.scrollTo(0, 0);
+    if (target !== undefined) restoreScroll(target);
+    else { document.body.style.minHeight = ''; if (!['home', 'month', ''].includes(name) || !returning) window.scrollTo(0, 0); }
   } catch (e) {
+    document.body.style.minHeight = '';
     if (e.message !== 'login') $app.innerHTML = `<div class="empty"><span class="big">😕</span>${esc(e.message)}</div>`;
   }
   updateBadge();
+}
+
+// parts of a page load a moment later (lists inside categories) – keep trying briefly
+function restoreScroll(y) {
+  const key = curEntry;
+  let tries = 0;
+  const step = () => {
+    if (curEntry !== key) return;
+    window.scrollTo(0, y);
+    if (Math.abs(window.scrollY - y) > 2 && tries++ < 12) setTimeout(step, 80);
+    else document.body.style.minHeight = '';
+  };
+  step();
 }
 
 function setProviders(list) { PROVIDERS = Object.fromEntries((list || []).map((p) => [p.id, p])); }

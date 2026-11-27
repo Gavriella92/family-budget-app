@@ -424,3 +424,21 @@ test('logins saved from the app are encrypted and join the .env ones', { skip: !
   assert.equal(await nextAccountId(pool, 'leumi', env), 'leumi_2');
   await pool.query('DELETE FROM accounts');
 });
+
+test('PayBox: "not an expense" rules and receiver rules the family made still apply', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const fb = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
+  const fun = (await pool.query("SELECT id FROM categories WHERE name='טיפוח'")).rows[0].id;
+  await pool.query(`INSERT INTO rules (merchant_pattern, memo_pattern, category_id, exclude_reason, created_by) VALUES
+    ('paybox', 'לעצמי', NULL, 'user', 'דנה'), ('paybox', 'מספרה', $1, NULL, 'דנה'), ('paybox', NULL, $1, NULL, 'דנה')`, [fun]);
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, memo, original_amount, original_currency, charged_amount)
+    VALUES ('max','1','px1','completed', now(),'PAYBOX','העברה לעצמי',-500,'ILS',-500),
+           ('max','1','px2','completed', now(),'PAYBOX','מספרה',-80,'ILS',-80),
+           ('max','1','px3','completed', now(),'PAYBOX',NULL,-40,'ILS',-40) RETURNING id`);
+  await classify(pool, { ids: ins.rows.map((r) => r.id) });
+  const r = Object.fromEntries((await pool.query('SELECT dedupe_key, excluded, category_id FROM transactions WHERE id = ANY($1::bigint[])', [ins.rows.map((x) => x.id)])).rows.map((x) => [x.dedupe_key, x]));
+  assert.equal(r.px1.excluded, true);
+  assert.equal(String(r.px2.category_id), String(fun));
+  assert.equal(String(r.px3.category_id), String(fb)); // a general "all PayBox" rule doesn't apply
+  await pool.query(`DELETE FROM rules WHERE merchant_pattern='paybox' AND created_by='דנה'`);
+});

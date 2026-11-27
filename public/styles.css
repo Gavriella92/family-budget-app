@@ -372,3 +372,26 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 .pairform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pairform > div { width: 100%; font-weight: 700; }
 .pairform input { flex: 1; min-width: 0; font-size: 22px; letter-spacing: 4px; text-align: center; padding: 10px; border-radius: 14px; border: 1px solid var(--line); }
+
+/* bottom sheet */
+#sheet { position: fixed; inset: 0; z-index: 200; }
+#sheet .sheet-bg { position: absolute; inset: 0; background: rgba(20, 22, 40, .45); opacity: 0; transition: opacity .2s; }
+#sheet .sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto; background: var(--card);
+  border-radius: 28px 28px 0 0; padding: 10px 20px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px;
+  transform: translateY(100%); transition: transform .22s ease-out; box-shadow: 0 -10px 40px rgba(20, 22, 40, .2); }
+#sheet.on .sheet-bg { opacity: 1; }
+#sheet.on .sheet { transform: none; }
+#sheet .grip { width: 44px; height: 5px; border-radius: 9px; background: var(--line); margin: 0 auto 4px; }
+#sheet h3 { margin: 0 0 2px; font-size: 20px; }
+#sheet label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 700; color: var(--ink2); }
+#sheet input[type=text], #sheet input[type=number], #sheet select { font: 600 16px var(--font); padding: 13px 14px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--bg2); color: var(--ink); width: 100%; box-sizing: border-box; }
+#sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#sheet .lbl { font-size: 14px; font-weight: 700; color: var(--ink2); margin-top: 2px; }
+#sheet .seg { display: grid; gap: 8px; }
+#sheet .seg label { flex-direction: row; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 2px solid var(--line);
+  font-size: 15px; color: var(--ink); cursor: pointer; }
+#sheet .seg label:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+#sheet .seg input { width: 18px; height: 18px; accent-color: var(--brand); margin: 0; }
+#sheet .hint { font-size: 13px; color: var(--muted); margin-top: -4px; }
+#sheet .btn { margin: 0; }

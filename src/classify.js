@@ -162,6 +162,7 @@ export async function incomeShiftDay(pool) {
 
 export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const rules = (await pool.query('SELECT * FROM rules')).rows;
+  const p2pRules = rules.filter((r) => r.exclude_reason || (r.created_by && r.created_by !== 'seed' && r.memo_pattern));
   const sources = (await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id')).rows;
   const shiftDay = await incomeShiftDay(pool);
   const ctx = await budgetContext(pool);
@@ -216,7 +217,9 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
       next.excluded = false;
       next.exclude_reason = null;
       // PayBox / Bit: the card only says "PAYBOX", so the family tags every transfer by hand.
-      const rule = isP2P(row.description) ? null : matchRule(rules, row);
+      // PayBox / Bit: only "not an expense" rules and rules the family made for a specific receiver
+      // (memo) apply – everything else waits to be tagged by hand.
+      const rule = matchRule(isP2P(row.description) ? p2pRules : rules, row);
       if (rule?.exclude_reason) {
         next.excluded = true;
         next.exclude_reason = rule.exclude_reason;
