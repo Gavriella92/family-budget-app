@@ -113,6 +113,154 @@ function showLogin() {
   };
 }
 
+// ---------- first run (the install wizard sends the family here with #code=…) ----------
+function showSetup(code) {
+  $tabs.hidden = true; $avatar.hidden = true; $sync.hidden = true; document.getElementById('searchBtn').hidden = true;
+  $app.innerHTML = `
+    <div class="login-hero"><img class="logo" src="/icons/icon-192.png" alt=""><h2>ברוכים הבאים! 🎉</h2>
+      <div class="muted">השרת שלכם מוכן. נשאר לבחור שם וסיסמה לכניסה לאפליקציה.</div></div>
+    <form class="card form" id="setup" autocomplete="on">
+      <label ${code ? 'hidden' : ''}>הקוד האישי מההתקנה<input type="text" name="code" value="${esc(code || '')}" autocomplete="off" required></label>
+      <label>השם שלך<input type="text" name="name" autocomplete="username" required></label>
+      <label>סיסמה לאפליקציה (8 תווים לפחות)<input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+      <div class="error" id="err"></div>
+      <button class="btn brand block" type="submit">המשך</button>
+    </form>`;
+  document.getElementById('setup').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const r = await api('/api/setup', { method: 'POST', body: { code: f.get('code'), name: f.get('name'), password: f.get('password') } });
+      me = r.user;
+      location.hash = '#accounts';
+      await boot();
+    } catch (err) { document.getElementById('err').textContent = err.message; }
+  };
+}
+
+// ---------- bank / card logins ----------
+let accountsTimer = null;
+async function screenAccounts(arg) {
+  clearTimeout(accountsTimer);
+  const [acc, st] = await Promise.all([api('/api/accounts'), api('/api/status')]);
+  const runs = Object.fromEntries(st.providers.map((p) => [p.provider, p]));
+  const busy = acc.syncing || st.running;
+  const statusOf = (a) => {
+    const r = runs[a.id];
+    if (a.broken) return '<span class="bad">✗ צריך להגדיר מחדש</span>';
+    if (!r) return busy ? '<span class="muted">🔄 מתחבר…</span>' : (a.company === 'hapoalim' ? '<span class="muted">📱 צריך קוד SMS</span>' : '<span class="muted">עוד לא סונכרן</span>');
+    return r.success ? `<span class="ok">✓ מחובר</span>` : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>`;
+  };
+  const fresh = !st.providers.some((p) => p.success);
+  $app.innerHTML = `
+    <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>🏦 בנק ואשראי</h2><span style="width:40px"></span></div>
+    <div class="muted" style="margin:0 6px 12px;font-size:13px;line-height:1.6">מחברים כל חשבון פעם אחת. הסיסמאות נשמרות מוצפנות רק בשרת שלכם, והאפליקציה מושכת את ההוצאות לבד 3 פעמים ביום.</div>
+    <div class="card list">${acc.accounts.map((a) => `
+      <div class="lrow acc"><span class="n">${a.kind === 'bank' ? '🏦' : '💳'} ${esc(a.label)}</span>
+        <span style="display:flex;gap:6px">
+          ${a.company === 'hapoalim' && !(runs[a.id]?.success) ? `<button class="btn small" data-pair="${a.id}">📱 חיבור</button>` : ''}
+          ${a.source === 'app' ? `<button class="icon-btn" data-delacc="${a.id}" data-name="${esc(a.label)}" aria-label="מחיקה">🗑</button>` : ''}
+        </span><small class="accst">${statusOf(a)}</small></div>
+      <div class="pairbox" id="pair-${a.id}" hidden></div>`).join('') || '<div class="empty" style="padding:22px">עוד לא חיברתם חשבון</div>'}
+    </div>
+    <div id="addbox"></div>
+    <div class="actions">
+      <button class="btn brand block" id="addAcc">＋ הוספת בנק או כרטיס אשראי</button>
+      ${fresh && acc.accounts.length ? '<a class="btn ghost block" href="#home">סיימתי – לאפליקציה</a>' : ''}
+    </div>`;
+  document.getElementById('back').onclick = () => { location.hash = '#settings'; };
+  document.getElementById('addAcc').onclick = () => accountPicker(acc.companies);
+  $app.querySelectorAll('[data-delacc]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(`להסיר את ${b.dataset.name}? ההוצאות שכבר נמשכו נשארות.`)) return;
+      await api(`/api/accounts/${b.dataset.delacc}`, { method: 'DELETE' });
+      setProviders((await api('/api/me')).providers); render();
+    };
+  });
+  $app.querySelectorAll('[data-pair]').forEach((b) => { b.onclick = () => pairFlow(b.dataset.pair); });
+  if (arg && document.getElementById(`pair-${arg}`)) pairFlow(arg);
+  // keep the statuses fresh while something is connecting
+  if (busy || acc.accounts.some((a) => !runs[a.id] && a.company !== 'hapoalim')) {
+    accountsTimer = setTimeout(() => { if (location.hash.startsWith('#accounts') && !document.querySelector('#addbox form, .pairbox:not([hidden])')) render(); }, 6000);
+  }
+}
+
+function accountPicker(companies) {
+  const box = document.getElementById('addbox');
+  const group = (kind, title) => `<div class="section-title">${title}</div><div class="chips">${companies.filter((c) => c.kind === kind).map((c) =>
+    `<button class="chip" data-co="${c.company}">${esc(c.label)}</button>`).join('')}</div>`;
+  box.innerHTML = `<div class="card" style="padding:6px 14px 14px">${group('bank', '🏦 בנק')}${group('card', '💳 כרטיס אשראי')}</div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  box.querySelectorAll('[data-co]').forEach((b) => { b.onclick = () => accountForm(companies.find((c) => c.company === b.dataset.co)); });
+}
+
+function accountForm(c) {
+  const box = document.getElementById('addbox');
+  box.innerHTML = `<form class="card form" id="accForm" autocomplete="off">
+      <div style="font-weight:800;font-size:17px">${esc(c.label)}</div>
+      <div class="muted" style="font-size:13px">אותם פרטים שמכניסים באתר של ${esc(c.label)}</div>
+      ${c.fields.map((f) => `<label>${esc(f.label)}<input name="${f.name}" type="${f.secret ? 'password' : 'text'}" ${f.name === 'id' || f.name === 'nationalID' || f.name === 'card6Digits' ? 'inputmode="numeric"' : ''} autocomplete="off" required></label>`).join('')}
+      <label>שם באפליקציה (לא חובה)<input name="__label" type="text" placeholder="למשל: ${esc(c.label)} של דנה"></label>
+      <div class="error" id="accErr"></div>
+      <button class="btn brand block" type="submit">שמירה וחיבור</button>
+      <button class="btn ghost block" type="button" id="accCancel">ביטול</button>
+    </form>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById('accCancel').onclick = () => { box.innerHTML = ''; };
+  document.getElementById('accForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const fields = Object.fromEntries(c.fields.map((x) => [x.name, f.get(x.name)]));
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      const r = await api('/api/accounts', { method: 'POST', body: { company: c.company, fields, label: f.get('__label') } });
+      setProviders((await api('/api/me')).providers);
+      toast(r.needsPairing ? '📱 עכשיו קוד SMS מהבנק' : '🔄 מתחבר… זה לוקח 1–3 דקות');
+      location.hash = r.needsPairing ? `#accounts/${r.id}` : '#accounts';
+      render();
+    } catch (err) { document.getElementById('accErr').textContent = err.message; btn.disabled = false; }
+  };
+}
+
+// Hapoalim: the bank sends an SMS code the first time this server logs in
+async function pairFlow(id) {
+  const box = document.getElementById(`pair-${id}`);
+  if (!box) return;
+  box.hidden = false;
+  clearTimeout(accountsTimer);
+  let st = await api(`/api/accounts/${id}/pair`, { method: 'POST' }).catch((e) => ({ status: 'failed', message: e.message }));
+  const draw = () => {
+    if (!box.isConnected) return;
+    if (st.status === 'need_code') {
+      box.innerHTML = `<form class="pairform" id="pf-${id}">
+          <div>📱 ${st.attempt > 1 ? 'הקוד לא התקבל. הקלידו שוב (או קוד חדש):' : 'הבנק שלח לכם SMS עם קוד. הקלידו אותו כאן:'}</div>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
+          <button class="btn brand" type="submit">שליחה</button></form>`;
+      box.querySelector('input').focus();
+      box.querySelector(`#pf-${id}`).onsubmit = async (e) => {
+        e.preventDefault();
+        st = await api(`/api/accounts/${id}/pair/code`, { method: 'POST', body: { code: new FormData(e.target).get('code') } }).catch((er) => ({ status: 'need_code', attempt: st.attempt, message: er.message }));
+        draw(); poll();
+      };
+    } else if (st.status === 'ok') {
+      box.innerHTML = `<div class="ok">✅ ${esc(st.message || 'מחובר')}. מושכים עכשיו את ההוצאות…</div>`;
+      setTimeout(() => { location.hash = '#accounts'; render(); }, 2500);
+    } else if (st.status === 'failed') {
+      box.innerHTML = `<div class="bad">✗ ${esc(st.message || 'לא הצליח')}</div><button class="btn small" id="pr-${id}">לנסות שוב</button>`;
+      box.querySelector(`#pr-${id}`).onclick = () => pairFlow(id);
+    } else {
+      box.innerHTML = '<div class="muted">🔄 מתחבר לבנק… (עד דקה)</div>';
+    }
+  };
+  let timer = null;
+  const poll = () => {
+    clearTimeout(timer);
+    if (!box.isConnected || st.status === 'ok' || st.status === 'failed' || st.status === 'need_code') return;
+    timer = setTimeout(async () => { st = await api(`/api/accounts/${id}/pair`).catch(() => st); draw(); poll(); }, 2000);
+  };
+  draw(); poll();
+}
+
 // ---------- home ----------
 function daysLeftInMonth() {
   const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jerusalem' }));
@@ -147,6 +295,7 @@ async function screenHome() {
   $app.innerHTML = `
     ${push === 'off' ? `<div class="banner"><span class="em">🔔</span><span class="grow">לקבל התראה על כל הוצאה חדשה?</span><button class="act" id="bannerPush">הפעלה</button></div>` : ''}
     ${waiting ? `<a class="banner warm" href="#classify"><span class="em">📥</span><span class="grow">${waiting === 1 ? 'הוצאה אחת מחכה' : `${waiting} הוצאות מחכות`} לבחירת קטגוריה</span><span>‹</span></a>` : ''}
+    ${!Object.keys(PROVIDERS).length ? '<a class="banner warm" href="#accounts"><span class="em">🏦</span><span class="grow">חברו את הבנק וכרטיסי האשראי כדי שההוצאות יופיעו כאן</span><span>‹</span></a>' : ''}
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
     <div class="card hero">
@@ -924,6 +1073,7 @@ async function screenSettings() {
     </div>
       </div>
     </div>
+    <a class="card set-link" href="#accounts"><span class="t">🏦 חשבונות בנק ואשראי</span><small>${Object.keys(PROVIDERS).length}</small><span class="chev">‹</span></a>
     <div class="card set-sec ${openSec.has('sync') ? 'open' : ''}" data-sec="sync">
       <button class="set-head" type="button"><span class="t">🔄 סנכרון</span><small>${st.providers.every((p) => p.success) ? '✓ הכל תקין' : `✗ ${st.providers.filter((p) => !p.success).map((p) => providerName(p.provider, p.label)).join(', ')}`}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('sync') ? '' : 'hidden'}>
@@ -1095,11 +1245,12 @@ async function screenSettings() {
 
 function syncErrorText(p) {
   const msg = p.error_message || '';
-  if (/pair\.js|SMS/i.test(msg)) return 'הבנק מבקש שוב קוד SMS – צריך להריץ בשרת את pair.js';
-  if (p.error_type === 'INVALID_PASSWORD') return 'הסיסמה לא התקבלה – אולי הוחלפה? צריך לעדכן ב-.env בשרת';
-  if (p.error_type === 'CHANGE_PASSWORD') return 'האתר מבקש להחליף סיסמה – להחליף באתר ואז לעדכן ב-.env';
+  if (/pair\.js|SMS/i.test(msg)) return 'הבנק מבקש שוב קוד SMS – הגדרות ← 🏦 בנק ואשראי ← 📱 חיבור';
+  if (p.error_type === 'INVALID_PASSWORD') return 'הסיסמה לא התקבלה – אולי הוחלפה? מוחקים את החשבון ב־🏦 בנק ואשראי ומוסיפים שוב עם הסיסמה החדשה';
+  if (p.error_type === 'CHANGE_PASSWORD') return 'האתר מבקש להחליף סיסמה – מחליפים באתר, ואז מוחקים ומוסיפים את החשבון מחדש';
   if (p.error_type === 'ACCOUNT_BLOCKED') return 'החשבון חסום באתר – צריך לפתוח אותו באתר';
   if (/timeout/i.test(`${p.error_type} ${msg}`)) return 'האתר לא ענה בזמן (קורה מדי פעם). ננסה שוב בסנכרון הבא';
+  if (/ERR_|net::|ENOTFOUND|ECONN/i.test(msg)) return 'אין חיבור לאתר כרגע. ננסה שוב בסנכרון הבא';
   return `${p.error_type || 'שגיאה'} ${msg.slice(0, 140)}`;
 }
 
@@ -1163,7 +1314,7 @@ async function updateSyncChip() {
   } catch { /* ignore */ }
 }
 
-const TABS = { search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
+const TABS = { accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
 async function render() {
   if (!me) return showLogin();
   const [name, arg] = (location.hash || '#home').slice(1).split('/');
@@ -1175,6 +1326,7 @@ async function render() {
     else if (name === 'search') await screenSearch();
     else if (name === 'tx') await screenTx(arg);
     else if (name === 'settings' || name === 'status') await screenSettings();
+    else if (name === 'accounts') await screenAccounts(arg);
     else await screenHome();
     if (!['home', 'month', ''].includes(name)) window.scrollTo(0, 0);
   } catch (e) {
@@ -1204,5 +1356,11 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'navigate') location.href = e.data.url; });
 }
 (async () => {
-  try { const r = await api('/api/me'); me = r.user; setProviders(r.providers); await boot(); } catch { if (!me) showLogin(); }
+  const code = (location.hash.match(/^#code=([\w-]+)/) || [])[1];
+  if (code) history.replaceState(null, '', location.pathname);
+  try { const r = await api('/api/me'); me = r.user; setProviders(r.providers); await boot(); } catch {
+    if (me) return;
+    const setup = await fetch('/api/setup').then((x) => x.json()).catch(() => null);
+    if (setup?.needed && setup.withCode) showSetup(code); else showLogin();
+  }
 })();

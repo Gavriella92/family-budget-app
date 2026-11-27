@@ -175,7 +175,7 @@ if ! crontab -l 2>/dev/null | grep -q auto-update.sh; then
   echo "עדכונים אוטומטיים: כל 10 דקות השרת בודק אם יש גרסה חדשה בגיטהאב ומתקין אותה."
   echo "שימו לב: מי שמנהל את הריפו יכול להריץ קוד בשרת שלכם (ליד הסיסמאות). הפעילו רק אם אתם סומכים עליו."
   if confirm "להפעיל עדכונים אוטומטיים?"; then
-    (crontab -l 2>/dev/null; echo "*/10 * * * * $(pwd)/scripts/auto-update.sh >> $(pwd)/data/update.log 2>&1") | crontab -
+    (crontab -l 2>/dev/null; echo "*/10 * * * * $(pwd)/scripts/auto-update.sh >> $HOME/family-budget-update.log 2>&1") | crontab -
     ok "עדכונים אוטומטיים פעילים"
   fi
 fi

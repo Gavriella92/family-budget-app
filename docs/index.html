@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>התקציב שלנו – התקנה</title>
+<meta name="description" content="אפליקציה משפחתית לניהול הוצאות – התקנה צעד אחר צעד">
+<style>
+  :root {
+    --bg: #eef1fb; --bg2: #f6f7fc; --card: #fff; --ink: #1f2340; --ink2: #4b5170; --muted: #8a90ab; --line: #e8eaf4;
+    --brand: #6c7cff; --brand2: #8f6cff; --soft: #eef0ff; --green: #2f9e66; --amber: #f0a030; --red: #e5484d;
+    --shadow: 0 6px 24px rgba(76, 86, 170, .08), 0 1px 2px rgba(76, 86, 170, .06);
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Hebrew", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--font); }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 18px 16px 60px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  header h1 { font-size: 20px; margin: 0; flex: 1; }
+  .progress { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 6px; }
+  .progress i { display: block; height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand2)); border-radius: 99px; transition: width .3s; }
+  .stepno { font-size: 13px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
+  .card { background: var(--card); border-radius: 24px; box-shadow: var(--shadow); padding: 22px 20px; }
+  h2 { margin: 0 0 6px; font-size: 24px; line-height: 1.3; }
+  .lead { color: var(--ink2); margin: 0 0 16px; }
+  ol.do { padding: 0; margin: 0; list-style: none; counter-reset: s; }
+  ol.do > li { counter-increment: s; position: relative; padding: 12px 44px 12px 0; border-top: 1px solid var(--line); }
+  ol.do > li:first-child { border-top: 0; }
+  ol.do > li::before { content: counter(s); position: absolute; right: 0; top: 12px; width: 30px; height: 30px; border-radius: 50%;
+    background: var(--soft); color: var(--brand); font-weight: 800; display: grid; place-items: center; font-size: 15px; }
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; border: 0; border-radius: 18px;
+    font: 700 17px var(--font); cursor: pointer; text-decoration: none; margin-top: 12px; }
+  .btn.brand { color: #fff; background: linear-gradient(135deg, var(--brand), var(--brand2)); box-shadow: 0 8px 20px rgba(108, 124, 255, .3); }
+  .btn.ghost { background: var(--bg2); color: var(--ink2); }
+  .btn.link { background: var(--soft); color: var(--brand); }
+  .btn:disabled { opacity: .5; }
+  .row { display: flex; gap: 10px; }
+  .row .btn { margin-top: 0; }
+  b.k { background: var(--soft); color: var(--brand); padding: 1px 7px; border-radius: 8px; font-weight: 700; white-space: nowrap; }
+  .tip { background: #fff7e6; border-radius: 16px; padding: 12px 14px; margin-top: 14px; font-size: 14px; color: #7a5300; }
+  .note { background: var(--bg2); border-radius: 16px; padding: 12px 14px; margin-top: 14px; font-size: 14px; color: var(--ink2); }
+  pre { direction: ltr; text-align: left; background: #1f2340; color: #e8eaff; border-radius: 16px; padding: 14px; font-size: 12.5px;
+    overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 12px 0 0; }
+  .code { font: 800 30px/1 ui-monospace, monospace; letter-spacing: 3px; direction: ltr; text-align: center; background: var(--soft);
+    color: var(--brand); padding: 16px; border-radius: 18px; margin: 10px 0; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 15px; }
+  label.check input { width: 22px; height: 22px; margin-top: 2px; }
+  input.ip { width: 100%; font: 700 22px ui-monospace, monospace; direction: ltr; text-align: center; padding: 14px; border-radius: 16px;
+    border: 2px solid var(--line); background: var(--bg2); color: var(--ink); }
+  input.ip:focus { outline: none; border-color: var(--brand); }
+  .err { color: var(--red); font-weight: 700; font-size: 14px; min-height: 20px; margin-top: 6px; }
+  .wait { text-align: center; padding: 10px 0; }
+  .spinner { width: 54px; height: 54px; border: 5px solid var(--soft); border-top-color: var(--brand); border-radius: 50%;
+    animation: spin 1s linear infinite; margin: 10px auto 14px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .big { font-size: 54px; text-align: center; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+  .feat { display: grid; gap: 10px; margin: 6px 0 4px; }
+  .feat div { display: flex; gap: 10px; align-items: flex-start; }
+  .feat span.e { font-size: 22px; line-height: 1.3; }
+  footer { text-align: center; margin-top: 22px; font-size: 13px; color: var(--muted); }
+  footer a { color: var(--muted); }
+  details { margin-top: 12px; font-size: 14px; color: var(--ink2); }
+  summary { cursor: pointer; font-weight: 700; color: var(--brand); }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px;
+    border-radius: 14px; font-weight: 700; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span style="font-size:28px">💰</span><h1>התקציב שלנו · התקנה</h1></header>
+  <div class="progress"><i id="bar" style="width:0"></i></div>
+  <div class="stepno" id="stepno"></div>
+  <main id="step"></main>
+  <footer>הקוד פתוח לכולם: <a href="https://github.com/Gavriella92/family-budget-app">github.com/Gavriella92/family-budget-app</a></footer>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const REPO_RAW = 'https://raw.githubusercontent.com/Gavriella92/family-budget-app/main/scripts/bootstrap.sh';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('fb_' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('fb_' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+const $ = (id) => document.getElementById(id);
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); setTimeout(() => el.classList.remove('on'), 1800); }
+
+// A personal code that proves the person opening the new site is the one who installed it
+function newCode() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const r = crypto.getRandomValues(new Uint8Array(8));
+  const s = [...r].map((x) => abc[x % abc.length]).join('');
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+const code = store.get('code', null) || (() => { const c = newCode(); store.set('code', c); return c; })();
+const initScript = () => `#!/bin/bash
+export SETUP_CODE="${code}"
+export AUTO_UPDATE=${store.get('auto', true) ? 1 : 0}
+curl -fsSL ${REPO_RAW} | bash`;
+const siteFor = (ip) => `https://budget.${ip.replace(/\./g, '-')}.sslip.io`;
+
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); toast(msg || '✓ הועתק'); }
+  catch { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast(msg || '✓ הועתק'); }
+}
+
+const STEPS = [
+  { // 0
+    title: 'אפליקציה משפחתית לניהול הוצאות',
+    html: () => `
+      <p class="lead">מתחברת לבנק ולכרטיסי האשראי, ממיינת כל הוצאה לקטגוריה ושולחת לטלפון התראה על כל הוצאה עם מצב התקציב.</p>
+      <div class="feat">
+        <div><span class="e">🔒</span><span><b>שלכם בלבד.</b> האפליקציה רצה על שרת פרטי שלכם (חינמי, ב־Oracle). הסיסמאות לבנק נשמרות רק שם – אף אחד אחר לא רואה אותן.</span></div>
+        <div><span class="e">⏱️</span><span><b>בערך 20 דקות,</b> פעם אחת. אחר כך הכל עובד לבד.</span></div>
+        <div><span class="e">💻</span><span><b>עדיף ממחשב.</b> האתר של Oracle נוח יותר במסך גדול. את האפליקציה עצמה משתמשים בטלפון.</span></div>
+        <div><span class="e">💳</span><span><b>כרטיס אשראי לאימות</b> בהרשמה ל־Oracle. השרת חינמי, ולא מחייבים אתכם.</span></div>
+      </div>
+      <p class="muted small">נלך יחד צעד אחרי צעד. בסוף כל צעד לוחצים „עשיתי”. אפשר לסגור את הדף ולחזור – נמשיך מאותו מקום.</p>`,
+    next: 'מתחילים',
+  },
+  { // 1
+    title: 'פותחים חשבון חינמי ב־Oracle',
+    html: () => `
+      <p class="lead">Oracle נותנת שרת חינמי לתמיד. עליו תרוץ האפליקציה שלכם.</p>
+      <a class="btn link" href="https://signup.cloud.oracle.com/" target="_blank" rel="noopener">פתיחת חשבון ב־Oracle ↗</a>
+      <ol class="do" style="margin-top:14px">
+        <li><b>Country:</b> ‏Israel, שם ומייל → מאשרים את המייל שמגיע.</li>
+        <li><b>Home Region:</b> בוחרים <b class="k">Israel Central (Jerusalem)</b>. אי אפשר לשנות את זה אחר כך.</li>
+        <li>סיסמה, כתובת וכרטיס אשראי לאימות (לפעמים יש חיוב זמני של דולר אחד שמתבטל).</li>
+        <li>מחכים למייל „Your account is ready” (בדרך כלל כמה דקות) ונכנסים.</li>
+      </ol>
+      <div class="note">כבר יש לכם חשבון ב־Oracle? מצוין, מדלגים.</div>`,
+    next: '✓ יש לי חשבון ונכנסתי',
+  },
+  { // 2
+    title: 'הקוד האישי שלכם',
+    html: () => `
+      <p class="lead">זה הקוד שמגן על השרת החדש עד שתיכנסו אליו. הוא כבר בתוך קוד ההתקנה למטה, ונכניס אותו בשבילכם בסוף.</p>
+      <div class="code">${code}</div>
+      <label class="check"><input type="checkbox" id="auto" ${store.get('auto', true) ? 'checked' : ''}>
+        <span>עדכונים אוטומטיים<br><span class="muted small">השרת יתקין לבד גרסאות חדשות של האפליקציה. מי שמנהל את הקוד יכול להריץ קוד בשרת שלכם – השאירו מסומן רק אם אתם סומכים עליו.</span></span></label>
+      <p style="margin:16px 0 0;font-weight:700">קוד ההתקנה (תדביקו אותו בצעד הבא):</p>
+      <pre id="script">${initScript()}</pre>
+      <button class="btn link" id="copyScript">📋 העתקת קוד ההתקנה</button>`,
+    mount: () => {
+      $('auto').onchange = (e) => { store.set('auto', e.target.checked); $('script').textContent = initScript(); };
+      $('copyScript').onclick = () => copy(initScript(), '✓ קוד ההתקנה הועתק');
+    },
+    next: '✓ העתקתי',
+  },
+  { // 3
+    title: 'יוצרים את השרת',
+    html: () => `
+      <p class="lead">באתר של Oracle:</p>
+      <ol class="do">
+        <li>תפריט ☰ ← <b class="k">Compute</b> ← <b class="k">Instances</b> ← <b class="k">Create instance</b>.</li>
+        <li><b>Name:</b> אפשר להשאיר כמו שזה.</li>
+        <li><b>Image and shape</b> ← <b class="k">Edit</b>:
+          <br>• <b class="k">Change image</b> ← <b>Ubuntu</b> ← גרסה <b>22.04</b> ← <b class="k">Select image</b>.
+          <br>• <b class="k">Change shape</b> ← <b>Ampere</b> ← <b>VM.Standard.A1.Flex</b>, ‏OCPU: <b>2</b>, ‏Memory: <b>12</b> ← <b class="k">Select shape</b>. (חינמי)</li>
+        <li><b>Networking:</b> משאירים כמו שזה. מוודאים ש־<b>Assign a public IPv4 address</b> מסומן.</li>
+        <li><b>SSH keys:</b> משאירים <b>Generate a key pair</b> ולוחצים <b class="k">Save private key</b>. שומרים את הקובץ (לא נצטרך אותו, אבל טוב שיהיה).</li>
+        <li>לוחצים <b class="k">Show advanced options</b> ← לשונית <b class="k">Management</b> ← <b>Initialization script</b> ← <b class="k">Paste cloud-init script</b>, ומדביקים את קוד ההתקנה:
+          <button class="btn ghost" id="copyAgain" style="min-height:44px;font-size:15px">📋 להעתיק שוב את קוד ההתקנה</button></li>
+        <li>לוחצים <b class="k">Create</b> בתחתית. אחרי דקה־שתיים המצב יהיה <b>Running</b> (ירוק).</li>
+      </ol>
+      <div class="tip">⚠️ מופיע <b>Out of capacity</b>? זה קורה בשרתי Ampere. נסו לבחור <b>Availability domain</b> אחר (AD-2/AD-3) למעלה בטופס, או לנסות שוב מאוחר יותר. אפשר גם להפוך את החשבון ל־<b>Pay As You Go</b> (Billing ← Upgrade) – השרת נשאר חינמי, ויש הרבה יותר מקום.</div>`,
+    mount: () => { $('copyAgain').onclick = () => copy(initScript(), '✓ קוד ההתקנה הועתק'); },
+    next: '✓ השרת נוצר',
+  },
+  { // 4
+    title: 'פותחים את השרת לאתר',
+    html: () => `
+      <p class="lead">כדי שתוכלו להיכנס לאפליקציה מהטלפון, צריך לאשר גישה לאתר (פעם אחת):</p>
+      <ol class="do">
+        <li>בעמוד של השרת, בלשונית <b class="k">Networking</b> (או בחלק Primary VNIC), לוחצים על הקישור שליד <b>Subnet</b>.</li>
+        <li>לשונית <b class="k">Security</b> (או Security Lists) ← <b class="k">Default Security List for …</b>.</li>
+        <li><b class="k">Security rules</b> ← <b class="k">Add Ingress Rules</b>.</li>
+        <li><b>Source CIDR:</b> <b class="k" style="direction:ltr">0.0.0.0/0</b>
+          <br><b>Destination Port Range:</b> <b class="k" style="direction:ltr">80,443</b>
+          <br>שאר השדות כמו שהם ← <b class="k">Add Ingress Rules</b>.</li>
+      </ol>
+      <div class="note">זה פותח רק את האתר (HTTPS). הכניסה לאפליקציה עדיין דורשת סיסמה.</div>`,
+    next: '✓ הוספתי',
+  },
+  { // 5
+    title: 'מה הכתובת של השרת?',
+    html: () => `
+      <p class="lead">בעמוד של השרת, ליד <b>Public IP address</b>, יש מספר כמו <span style="direction:ltr;display:inline-block">132.145.12.34</span>. העתיקו והדביקו אותו כאן:</p>
+      <input class="ip" id="ip" inputmode="decimal" placeholder="0.0.0.0" value="${store.get('ip', '')}" autocomplete="off">
+      <div class="err" id="ipErr"></div>`,
+    mount: () => { $('ip').focus(); },
+    before: () => {
+      const ip = ($('ip').value.match(/\d{1,3}(\.\d{1,3}){3}/) || [])[0];
+      if (!ip || ip.split('.').some((n) => Number(n) > 255)) { $('ipErr').textContent = 'זה לא נראה כמו כתובת IP. היא נראית כך: 132.145.12.34'; return false; }
+      store.set('ip', ip); store.set('since', store.get('since', null) || Date.now());
+      return true;
+    },
+    next: 'המשך',
+  },
+  { // 6
+    title: 'השרת מתקין את עצמו',
+    html: () => `
+      <div class="wait" id="waitBox">
+        <div class="spinner"></div>
+        <p class="lead" style="margin-bottom:4px">זה לוקח בערך 10–20 דקות. אפשר לסגור את הדף ולחזור – נמשיך מכאן.</p>
+        <p class="muted small" id="elapsed"></p>
+      </div>
+      <details><summary>עברו יותר מ־30 דקות?</summary>
+        <ul>
+          <li>בדקו שהוספתם את <b>80,443</b> בצעד הקודם (<a href="#" id="goPorts">חזרה לצעד</a>).</li>
+          <li>בדקו שהכתובת נכונה: <b style="direction:ltr">${store.get('ip', '')}</b> (<a href="#" id="goIp">לתקן</a>).</li>
+          <li>אם לא הדבקתם את קוד ההתקנה ביצירת השרת – הכי פשוט למחוק את השרת (Terminate) וליצור חדש עם הקוד.</li>
+        </ul></details>`,
+    mount: () => {
+      $('goPorts').onclick = (e) => { e.preventDefault(); go(4); };
+      $('goIp').onclick = (e) => { e.preventDefault(); go(5); };
+      waitForServer();
+    },
+    noNext: true,
+  },
+  { // 7
+    title: 'מוכן! 🎉',
+    html: () => `
+      <p class="lead">השרת שלכם עובד. עכשיו פותחים את האפליקציה בטלפון, בוחרים שם וסיסמה ומחברים את הבנק וכרטיסי האשראי – הכל שם, במסכים בעברית.</p>
+      <a class="btn brand" href="${siteFor(store.get('ip', ''))}/#code=${code}" target="_blank" rel="noopener">פתיחת האפליקציה ↗</a>
+      <button class="btn ghost" id="copyLink">📋 להעתיק את הקישור (לשלוח לטלפון)</button>
+      <div class="note">
+        <b>בטלפון:</b> פותחים את הקישור בכרום ← ⋮ ← <b>הוספה למסך הבית</b>, ובאפליקציה לוחצים <b>הפעלה</b> על ההתראות.
+        <br><b>הכתובת שלכם:</b> <span style="direction:ltr;display:inline-block">${siteFor(store.get('ip', ''))}</span>
+      </div>
+      <div class="note">אם בן/בת הזוג ירצו גם, מוסיפים אותם באפליקציה: הגדרות ← 👨‍👩‍👧 בני משפחה.</div>`,
+    mount: () => { $('copyLink').onclick = () => copy(`${siteFor(store.get('ip', ''))}/#code=${code}`, '✓ הקישור הועתק'); },
+    noNext: true,
+  },
+];
+
+let waitTimer = null;
+async function waitForServer() {
+  clearTimeout(waitTimer);
+  const ip = store.get('ip', '');
+  const since = store.get('since', null) || Date.now();
+  const tick = async () => {
+    if (store.get('step', 0) !== 6) return;
+    const min = Math.floor((Date.now() - since) / 60000);
+    if ($('elapsed')) $('elapsed').textContent = min ? `עברו ${min} דקות` : 'רק התחלנו';
+    try {
+      const r = await fetch(`${siteFor(ip)}/api/setup`, { cache: 'no-store' });
+      if (r.ok && (await r.json()).ready) { go(7); return; }
+    } catch { /* not up yet */ }
+    waitTimer = setTimeout(tick, 15000);
+  };
+  tick();
+}
+
+function go(n) {
+  store.set('step', n);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  const n = Math.min(store.get('step', 0), STEPS.length - 1);
+  const s = STEPS[n];
+  $('bar').style.width = `${Math.round((n / (STEPS.length - 1)) * 100)}%`;
+  $('stepno').textContent = n === 0 ? '' : `צעד ${n} מתוך ${STEPS.length - 1}`;
+  $('step').innerHTML = `<div class="card"><h2>${s.title}</h2>${s.html()}
+    ${s.noNext ? '' : `<button class="btn brand" id="next">${s.next}</button>`}
+    ${n > 0 ? `<div class="row" style="margin-top:8px"><button class="btn ghost" id="back" style="min-height:44px;font-size:15px">→ חזרה</button></div>` : ''}
+  </div>
+  ${n > 0 ? '<p class="muted small" style="text-align:center;margin-top:14px"><a href="#" id="restart" style="color:var(--muted)">להתחיל מההתחלה</a></p>' : ''}`;
+  if (s.mount) s.mount();
+  if ($('next')) $('next').onclick = () => { if (!s.before || s.before()) go(n + 1); };
+  if ($('back')) $('back').onclick = () => go(n - 1);
+  if ($('restart')) $('restart').onclick = (e) => {
+    e.preventDefault();
+    if (!confirm('להתחיל מההתחלה? (אם כבר יצרתם שרת עם קוד ההתקנה, הקוד האישי נשמר)')) return;
+    store.set('step', 0); store.set('since', null); render();
+  };
+}
+render();
+</script>
+</body>
+</html>

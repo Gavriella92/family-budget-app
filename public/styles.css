@@ -363,3 +363,12 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 .fixrow .lbl { font-size: 12px; color: var(--muted); margin: 0 4px 6px; font-weight: 700; }
 .fixchips { margin-top: 0; }
 .fixchips small { font-weight: 400; margin-inline-start: 4px; }
+.set-link { margin-top: 12px; display: flex; align-items: center; gap: 10px; padding: 18px; }
+.set-link .t { flex: 1; font-size: 17px; font-weight: 800; }
+.set-link small { color: var(--muted); font-size: 13px; font-weight: 600; }
+.lrow.acc { flex-wrap: wrap; }
+.lrow.acc .accst { width: 100%; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.pairbox { padding: 4px 16px 14px; }
+.pairform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pairform > div { width: 100%; font-weight: 700; }
+.pairform input { flex: 1; min-width: 0; font-size: 22px; letter-spacing: 4px; text-align: center; padding: 10px; border-radius: 14px; border: 1px solid var(--line); }

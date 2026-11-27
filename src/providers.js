@@ -28,6 +28,12 @@ export const COMPANIES = [
 
 const BY_COMPANY = Object.fromEntries(COMPANIES.map((c) => [c.company, c]));
 
+// What to ask for each login field (in the app)
+export const FIELD_LABELS = {
+  userCode: 'קוד משתמש', username: 'שם משתמש', password: 'סיסמה', id: 'תעודת זהות',
+  num: 'קוד מזהה', card6Digits: '6 הספרות האחרונות של הכרטיס', nationalID: 'תעודת זהות',
+};
+
 /** "visaCal_2" → "visaCal" */
 export const companyOf = (id) => String(id || '').replace(/_\d+$/, '');
 export const companyInfo = (id) => BY_COMPANY[companyOf(id)] || null;
@@ -62,8 +68,38 @@ export async function accountLabels(pool) {
   try { return raw ? JSON.parse(raw) : {}; } catch { return {}; }
 }
 
-/** Configured logins with the family's names applied. */
+/** Logins saved from the app (passwords decrypted). */
+export async function appAccounts(pool) {
+  const { decrypt } = await import('./credentials.js');
+  const { rows } = await pool.query('SELECT id, company, creds FROM accounts ORDER BY created_at');
+  const out = [];
+  for (const r of rows) {
+    const c = BY_COMPANY[r.company];
+    if (!c) continue;
+    try {
+      out.push({ id: r.id, company: r.company, label: defaultLabel(r.id), kind: c.kind, credentials: decrypt(r.creds), source: 'app' });
+    } catch {
+      out.push({ id: r.id, company: r.company, label: defaultLabel(r.id), kind: c.kind, credentials: null, source: 'app', broken: true });
+    }
+  }
+  return out;
+}
+
+/** All logins (.env + app) with the family's names applied. */
 export async function configuredProviders(pool, env = process.env) {
   const labels = await accountLabels(pool);
-  return providerConfigs(env).map((p) => ({ ...p, label: labels[p.id] || p.label }));
+  const fromEnv = providerConfigs(env).map((p) => ({ ...p, source: 'env' }));
+  const ids = new Set(fromEnv.map((p) => p.id));
+  const fromApp = (await appAccounts(pool)).filter((p) => !ids.has(p.id) && p.credentials);
+  return [...fromEnv, ...fromApp].map((p) => ({ ...p, label: labels[p.id] || p.label }));
+}
+
+/** Next free id for a new login of this company (leumi, leumi_2, …). */
+export async function nextAccountId(pool, company, env = process.env) {
+  const taken = new Set([...providerConfigs(env).map((p) => p.id), ...(await pool.query('SELECT id FROM accounts')).rows.map((r) => r.id)]);
+  for (let n = 1; n <= 9; n++) {
+    const id = n === 1 ? company : `${company}_${n}`;
+    if (!taken.has(id)) return id;
+  }
+  throw new Error('יותר מדי חשבונות מאותה חברה');
 }

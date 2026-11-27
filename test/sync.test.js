@@ -407,3 +407,20 @@ test('PayBox always waits for tagging; manual fixed item counts only linked tran
   assert.equal(st.status, 'paid'); assert.equal(st.paid, 120);
   await pool.end();
 });
+
+test('logins saved from the app are encrypted and join the .env ones', { skip: !url }, async () => {
+  process.env.DATA_DIR = '/tmp/fb-test-data';
+  const { encrypt, decrypt } = await import('../src/credentials.js');
+  const { configuredProviders, nextAccountId } = await import('../src/providers.js');
+  const enc = encrypt({ username: 'u', password: 'סוד' });
+  assert.ok(!enc.includes('סוד'));
+  assert.deepEqual(decrypt(enc), { username: 'u', password: 'סוד' });
+  const env = { MAX_USERNAME: 'a', MAX_PASSWORD: 'b' };
+  assert.equal(await nextAccountId(pool, 'max', env), 'max_2');
+  await pool.query('INSERT INTO accounts (id, company, creds) VALUES ($1, $2, $3)', ['leumi', 'leumi', encrypt({ username: 'x', password: 'y' })]);
+  const all = await configuredProviders(pool, env);
+  assert.deepEqual(all.map((p) => [p.id, p.kind, p.source]), [['max', 'card', 'env'], ['leumi', 'bank', 'app']]);
+  assert.equal(all[1].credentials.password, 'y');
+  assert.equal(await nextAccountId(pool, 'leumi', env), 'leumi_2');
+  await pool.query('DELETE FROM accounts');
+});

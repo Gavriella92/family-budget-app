@@ -7,7 +7,11 @@ import { createPool, migrate } from '../db.js';
 import { monthSummary } from '../budget.js';
 import { classify, isP2P, meaningfulMemo, norm } from '../classify.js';
 import { monthIncome, savingsOverview } from '../income.js';
-import { configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs } from '../providers.js';
+import crypto from 'node:crypto';
+import { configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
+import { encrypt } from '../credentials.js';
+import { syncAll } from '../runner.js';
+import { pairHapoalim } from '../pairing.js';
 import { fixedStatus, monthForecast, detectFixedItems, fixedItemFromTx } from '../fixed.js';
 import { COOKIE, createSession, deleteSession, hashPassword, parseCookies, userFromToken, verifyPassword } from '../auth.js';
 import { vapidPublicKey, sendToAll } from '../push.js';
@@ -111,10 +115,7 @@ async function api(req, res, url, user) {
     const b = await readJson(req);
     const id = String(b.id || '');
     if (!/^[A-Za-z]+(_\d+)?$/.test(id)) return send(res, 400, { error: 'חשבון לא מוכר' });
-    const labels = await accountLabels(pool);
-    const label = String(b.label || '').trim().slice(0, 30);
-    if (label) labels[id] = label; else delete labels[id];
-    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('account_labels', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(labels)]);
+    await saveLabel(id, String(b.label || '').trim().slice(0, 30));
     return send(res, 200, { ok: true });
   }
 
@@ -511,6 +512,67 @@ async function api(req, res, url, user) {
     return send(res, 200, { ok: true });
   }
 
+  // ---- bank / card logins from the app ----
+  if (p === '/api/accounts' && m === 'GET') {
+    const all = await configuredProviders(pool);
+    const broken = (await appAccounts(pool)).filter((a) => a.broken).map((a) => ({ id: a.id, company: a.company, label: defaultLabel(a.id), kind: a.kind, source: 'app', broken: true }));
+    return send(res, 200, {
+      accounts: [...all.map((a) => ({ id: a.id, company: a.company, label: a.label, kind: a.kind, source: a.source })), ...broken],
+      companies: COMPANIES.map((c) => ({ company: c.company, label: c.label, kind: c.kind, fields: Object.keys(c.fields).map((f) => ({ name: f, label: FIELD_LABELS[f] || f, secret: f === 'password' })) })),
+      syncing: syncJob.running,
+    });
+  }
+  if (p === '/api/accounts' && m === 'POST') {
+    const b = await readJson(req);
+    const c = COMPANIES.find((x) => x.company === b.company);
+    if (!c) return send(res, 400, { error: 'בחרו בנק או חברת אשראי' });
+    const creds = {};
+    for (const f of Object.keys(c.fields)) {
+      const v = String(b.fields?.[f] ?? '').trim();
+      if (!v) return send(res, 400, { error: `חסר: ${FIELD_LABELS[f] || f}` });
+      creds[f] = v.slice(0, 100);
+    }
+    const id = await nextAccountId(pool, c.company);
+    await pool.query('INSERT INTO accounts (id, company, creds) VALUES ($1, $2, $3)', [id, c.company, encrypt(creds)]);
+    const label = String(b.label || '').trim().slice(0, 30);
+    if (label) await saveLabel(id, label);
+    // Hapoalim needs an SMS code first (the app starts pairing); the others sync right away.
+    if (c.company !== 'hapoalim') startSync(id);
+    return send(res, 200, { ok: true, id, needsPairing: c.company === 'hapoalim' });
+  }
+  let am = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)$/);
+  if (am && m === 'DELETE') {
+    const r = await pool.query('DELETE FROM accounts WHERE id=$1', [am[1]]);
+    if (!r.rowCount) return send(res, 400, { error: 'את החשבון הזה מגדירים בשרת (.env)' });
+    return send(res, 200, { ok: true });
+  }
+  am = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)\/sync$/);
+  if (am && m === 'POST') {
+    if (syncJob.running) return send(res, 200, { ok: true, already: true });
+    startSync(am[1]);
+    return send(res, 200, { ok: true });
+  }
+  am = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)\/pair(\/code)?$/);
+  if (am) {
+    const id = am[1];
+    if (m === 'GET') return send(res, 200, pairState(id));
+    if (m === 'POST' && am[2]) {
+      const s = pairings.get(id);
+      if (!s?.waiting) return send(res, 400, { error: 'הבנק עוד לא ביקש קוד' });
+      const code = String((await readJson(req)).code || '').replace(/\D/g, '');
+      if (!code) return send(res, 400, { error: 'הקלידו את הקוד מה־SMS' });
+      s.status = 'checking'; s.waiting(code); s.waiting = null;
+      return send(res, 200, pairState(id));
+    }
+    if (m === 'POST') {
+      const cfg = (await configuredProviders(pool)).find((x) => x.id === id && x.company === 'hapoalim');
+      if (!cfg) return send(res, 400, { error: 'זה לא חשבון של בנק הפועלים' });
+      if (pairings.get(id)?.status && !['ok', 'failed'].includes(pairings.get(id).status)) return send(res, 200, pairState(id));
+      startPairing(cfg);
+      return send(res, 200, pairState(id));
+    }
+  }
+
   if (p === '/api/status' && m === 'GET') {
     const { rows } = await pool.query(
       `SELECT DISTINCT ON (provider) provider, started_at, finished_at, success, error_type, error_message, new_count,
@@ -573,12 +635,101 @@ async function addRule({ merchant, memo = null, account = null, categoryId, user
   return r.rows[0].id;
 }
 
+async function saveLabel(id, label) {
+  const labels = await accountLabels(pool);
+  if (label) labels[id] = label; else delete labels[id];
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('account_labels', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(labels)]);
+}
+
+// One sync at a time from the app (the daemon and the app share a DB lock too)
+const syncJob = { running: false };
+function startSync(only) {
+  if (syncJob.running) return;
+  syncJob.running = true;
+  syncAll(pool, { only, log: (...a) => console.log('[app sync]', ...a) })
+    .catch((e) => console.error('app sync failed', e))
+    .finally(() => { syncJob.running = false; });
+}
+
+// Hapoalim SMS pairing from the browser: the bank page stays open on the server
+// while the family types the code in the app.
+const pairings = new Map(); // id → { status, message, attempt, waiting }
+function pairState(id) {
+  const s = pairings.get(id);
+  return s ? { status: s.status, message: s.message || null, attempt: s.attempt || 0 } : { status: 'idle' };
+}
+async function startPairing(cfg) {
+  const s = { status: 'starting', message: null, attempt: 0, waiting: null };
+  pairings.set(cfg.id, s);
+  const lock = await pool.connect();
+  try {
+    const got = (await lock.query('SELECT pg_try_advisory_lock(7314201) AS ok')).rows[0].ok;
+    if (!got) { s.status = 'failed'; s.message = 'סנכרון רץ עכשיו. נסו שוב בעוד כמה דקות.'; lock.release(); return; }
+  } catch (e) { lock.release(); s.status = 'failed'; s.message = e.message; return; }
+  (async () => {
+    try {
+      const r = await pairHapoalim(cfg, {
+        log: (msg) => { console.log(`[pair ${cfg.id}]`, msg); if (s.status === 'starting') s.message = null; },
+        askCode: (attempt) => new Promise((resolve) => {
+          s.attempt = attempt; s.status = 'need_code'; s.waiting = resolve;
+          // give up if nobody types a code in 5 minutes
+          setTimeout(() => { if (s.waiting === resolve) { s.waiting = null; resolve(''); } }, 5 * 60 * 1000);
+        }),
+      });
+      s.status = r.ok ? 'ok' : 'failed'; s.message = r.message;
+    } catch (e) {
+      s.status = 'failed'; s.message = e.message;
+    } finally {
+      await lock.query('SELECT pg_advisory_unlock(7314201)').catch(() => {});
+      lock.release();
+      if (s.status === 'ok') startSync(cfg.id);
+    }
+  })();
+}
+
+// First run: the family opens the site and creates the first user with the setup code
+// that the install wizard gave them (SETUP_CODE in .env).
+async function setupNeeded() {
+  return (await pool.query('SELECT count(*)::int AS n FROM users')).rows[0].n === 0;
+}
+function codeMatches(code) {
+  const want = String(process.env.SETUP_CODE || '').trim().toUpperCase();
+  const got = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!want || got.length !== want.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}
+
 // ---- routing -------------------------------------------------------------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
     if (url.pathname === '/healthz') return send(res, 200, 'ok');
+
+    // The install wizard (another site) checks whether this server is up yet.
+    if (url.pathname === '/api/setup' && req.method === 'GET') {
+      return send(res, 200, { ready: true, needed: await setupNeeded(), withCode: Boolean(process.env.SETUP_CODE) }, { 'Access-Control-Allow-Origin': '*' });
+    }
+    if (url.pathname === '/api/setup' && req.method === 'POST') {
+      if (tooManyFails(ip)) return send(res, 429, { error: 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.' });
+      if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return send(res, 403, { error: 'forbidden' });
+      if (!(await setupNeeded())) return send(res, 400, { error: 'ההגדרה הראשונית כבר בוצעה. היכנסו עם השם והסיסמה.' });
+      const b = await readJson(req);
+      if (!codeMatches(b.code)) {
+        const f = fails.get(ip) || { count: 0, at: 0 };
+        fails.set(ip, { count: f.count + 1, at: Date.now() });
+        return send(res, 401, { error: 'הקוד האישי לא נכון' });
+      }
+      const name = String(b.name || '').trim().slice(0, 30);
+      const pw = String(b.password || '');
+      if (!name) return send(res, 400, { error: 'צריך שם' });
+      if (pw.length < 8) return send(res, 400, { error: 'סיסמה של 8 תווים לפחות' });
+      const u = (await pool.query('INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id, name', [name, await hashPassword(pw)])).rows[0];
+      const s = await createSession(pool, u.id);
+      return send(res, 200, { user: u }, {
+        'Set-Cookie': `${COOKIE}=${s.token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${s.maxAge}`,
+      });
+    }
 
     if (url.pathname === '/api/login' && req.method === 'POST') {
       if (tooManyFails(ip)) return send(res, 429, { error: 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.' });

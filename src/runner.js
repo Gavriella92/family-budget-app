@@ -24,6 +24,8 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
     const results = [];
     for (const p of providers) {
       const t0 = Date.now();
+      // A login's first sync brings weeks of history – no notification for those
+      const firstTime = !(await pool.query('SELECT 1 FROM sync_runs WHERE provider=$1 AND success LIMIT 1', [p.id])).rowCount;
       const run = (await pool.query('INSERT INTO sync_runs (provider) VALUES ($1) RETURNING id', [p.id])).rows[0].id;
       // (an INTERRUPTED run is not a real failure; it's ignored in the app)
       const result = await runScraper(p, startDate);
@@ -38,6 +40,9 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
         continue;
       }
       const stored = await storeScrapeResult(pool, p, result);
+      if (firstTime && stored.inserted.length) {
+        await pool.query('UPDATE transactions SET notified_at = now() WHERE id = ANY($1::bigint[])', [stored.inserted.map((r) => r.id)]);
+      }
       await pool.query(
         'UPDATE sync_runs SET finished_at=now(), success=true, accounts=$2, txn_count=$3, new_count=$4 WHERE id=$1',
         [run, stored.accounts, stored.txnCount, stored.inserted.length],

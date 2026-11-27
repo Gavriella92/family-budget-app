@@ -161,3 +161,12 @@ CREATE TABLE IF NOT EXISTS fixed_items_ignored (pattern TEXT PRIMARY KEY);
 -- Fixed payments that can't be recognised by text (PayBox / Bit): no pattern, the family links each charge by hand
 ALTER TABLE fixed_items ALTER COLUMN pattern DROP NOT NULL;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_item_id INT REFERENCES fixed_items(id) ON DELETE SET NULL;
+
+-- Bank / card logins added from the app (encrypted with the key in data/credentials.key).
+-- Logins in .env keep working as before.
+CREATE TABLE IF NOT EXISTS accounts (
+  id          TEXT PRIMARY KEY,           -- e.g. leumi, visaCal_2 (same ids as .env logins)
+  company     TEXT NOT NULL,
+  creds       TEXT NOT NULL,              -- AES-256-GCM: base64(iv | tag | ciphertext)
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
