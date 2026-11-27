@@ -887,7 +887,7 @@ async function screenClassify() {
 // PayBox / Bit: link a transfer to a fixed payment (e.g. "לק או חוג") by hand
 function fixChips(t, items) {
   const manual = items.filter((i) => !i.pattern || String(i.id) === String(t.fixed_item_id));
-  return `<div class="chips fixchips">${manual.map((i) => `<button class="chip ${String(i.id) === String(t.fixed_item_id) ? 'on' : ''}" data-link="${t.id}" data-item="${i.id}">
+  return `<div class="chips fixchips">${manual.map((i) => `<button class="chip ${String(i.id) === String(t.fixed_item_id) ? 'on' : ''}" data-link="${t.id}" data-item="${i.id}" data-name="${esc(i.name)}">
       <span class="e">📌</span>${esc(i.name)}${i.expected ? ` <small class="muted">${ils(i.expected)}</small>` : ''}</button>`).join('')}
     <button class="chip ghost" data-link="${t.id}" data-item="new">＋ תשלום קבוע חדש</button>
     ${t.fixed_item_id ? `<button class="chip ghost" data-link="${t.id}" data-item="">✖ לא קבוע</button>` : ''}</div>`;
@@ -905,7 +905,7 @@ function bindFixChips(root, onDone) {
         toast(`📌 ${name} – נוסף לתשלומים הקבועים`);
       } else {
         await api(`/api/transactions/${txId}/fixed`, { method: 'POST', body: { itemId: b.dataset.item || null } });
-        toast(b.dataset.item ? `📌 ${b.textContent.trim().split('\n')[0]}` : 'הוסר מהתשלומים הקבועים');
+        toast(b.dataset.item ? `📌 ${b.dataset.name} – סומן כתשלום קבוע` : 'הוסר מהתשלומים הקבועים');
       }
       onDone(txId);
     };
