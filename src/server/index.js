@@ -1,0 +1,686 @@
+// Web app + API. Listens on 127.0.0.1:${PORT}; Caddy in front provides HTTPS.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createPool, migrate } from '../db.js';
+import { monthSummary } from '../budget.js';
+import { classify, isP2P, meaningfulMemo, norm } from '../classify.js';
+import { monthIncome, savingsOverview } from '../income.js';
+import { configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs } from '../providers.js';
+import { fixedStatus, monthForecast, detectFixedItems, fixedItemFromTx } from '../fixed.js';
+import { COOKIE, createSession, deleteSession, hashPassword, parseCookies, userFromToken, verifyPassword } from '../auth.js';
+import { vapidPublicKey, sendToAll } from '../push.js';
+
+const PORT = Number(process.env.PORT || 3100);
+const HOST = process.env.HOST || '0.0.0.0';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(here, '..', '..', 'public');
+
+const pool = createPool();
+await migrate(pool);
+
+// ---- helpers -------------------------------------------------------------
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+function send(res, status, body, headers = {}) {
+  const isObj = typeof body === 'object' && !Buffer.isBuffer(body);
+  res.writeHead(status, {
+    'Content-Type': isObj ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    ...headers,
+  });
+  res.end(isObj ? JSON.stringify(body) : body);
+}
+
+async function readJson(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > 64 * 1024) throw Object.assign(new Error('too large'), { status: 413 });
+    chunks.push(c);
+  }
+  if (!chunks.length) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+}
+
+function monthParam(url) {
+  const m = url.searchParams.get('month');
+  return m && /^\d{4}-\d{2}$/.test(m) ? new Date(`${m}-15T12:00:00+02:00`) : new Date();
+}
+
+// Login throttling (per IP): 10 failures → 15 minutes lock.
+const fails = new Map();
+function tooManyFails(ip) {
+  const f = fails.get(ip);
+  return f && f.count >= 10 && Date.now() - f.at < 15 * 60 * 1000;
+}
+
+async function serveStatic(req, res, pathname) {
+  let file = pathname === '/' ? '/index.html' : pathname;
+  file = path.normalize(file).replace(/^(\.\.[/\\])+/, '');
+  const full = path.join(PUBLIC, file);
+  if (!full.startsWith(PUBLIC)) return send(res, 404, 'not found');
+  try {
+    const data = await fs.readFile(full);
+    const ext = path.extname(full);
+    res.writeHead(200, {
+      'Content-Type': TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.png' ? 'public, max-age=604800' : 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      ...(file === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}),
+    });
+    res.end(data);
+  } catch {
+    // SPA: unknown paths get the app
+    if (!path.extname(file)) return serveStatic(req, res, '/index.html');
+    send(res, 404, 'not found');
+  }
+}
+
+const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date, t.description, t.memo, t.status,
+  t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
+  t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
+  pc.name AS parent_name, pc.icon AS parent_icon, c.is_fallback, u.name AS categorized_by_name,
+  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id`;
+const TX_JOINS = `LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
+  LEFT JOIN users u ON u.id = t.categorized_by LEFT JOIN income_sources isrc ON isrc.id = t.income_source_id`;
+
+// ---- API -----------------------------------------------------------------
+async function api(req, res, url, user) {
+  const p = url.pathname;
+  const m = req.method;
+
+  if (p === '/api/me' && m === 'GET') {
+    // the family's logins, plus ids that only appear in old lines (a login removed from .env)
+    const providers = (await configuredProviders(pool)).map((c) => ({ id: c.id, label: c.label, kind: c.kind }));
+    const labels = await accountLabels(pool);
+    const known = new Set(providers.map((x) => x.id));
+    for (const { provider } of (await pool.query('SELECT DISTINCT provider FROM transactions')).rows) {
+      if (!known.has(provider)) providers.push({ id: provider, label: labels[provider] || defaultLabel(provider), kind: isBankId(provider) ? 'bank' : 'card', removed: true });
+    }
+    return send(res, 200, { user, providers });
+  }
+
+  // Names of the accounts as the family calls them ("כאל של דנה")
+  if (p === '/api/account-labels' && m === 'POST') {
+    const b = await readJson(req);
+    const id = String(b.id || '');
+    if (!/^[A-Za-z]+(_\d+)?$/.test(id)) return send(res, 400, { error: 'חשבון לא מוכר' });
+    const labels = await accountLabels(pool);
+    const label = String(b.label || '').trim().slice(0, 30);
+    if (label) labels[id] = label; else delete labels[id];
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('account_labels', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(labels)]);
+    return send(res, 200, { ok: true });
+  }
+
+  // Family members who can log in
+  if (p === '/api/users' && m === 'GET') {
+    const { rows } = await pool.query('SELECT id, name, created_at FROM users ORDER BY id');
+    return send(res, 200, { users: rows, me: user.id });
+  }
+  if (p === '/api/users' && m === 'POST') {
+    const b = await readJson(req);
+    const name = String(b.name || '').trim().slice(0, 30);
+    const pw = String(b.password || '');
+    if (!name) return send(res, 400, { error: 'צריך שם' });
+    if (pw.length < 8) return send(res, 400, { error: 'סיסמה של 8 תווים לפחות' });
+    const exists = (await pool.query('SELECT id FROM users WHERE lower(name)=lower($1)', [name])).rows[0];
+    // a family member can be added, and you can change your own password – not someone else's
+    if (exists && String(exists.id) !== String(user.id)) return send(res, 400, { error: 'כבר יש משתמש בשם הזה' });
+    const hash = await hashPassword(pw);
+    if (exists) {
+      await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [exists.id, hash]);
+      return send(res, 200, { ok: true, updated: true });
+    }
+    await pool.query('INSERT INTO users (name, password_hash) VALUES ($1, $2)', [name, hash]);
+    return send(res, 200, { ok: true, created: true });
+  }
+
+  if (p === '/api/summary' && m === 'GET') {
+    const when = monthParam(url);
+    const rows = await monthSummary(pool, when);
+    const total = rows.filter((r) => r.budget !== null).reduce((s, r) => ({ budget: s.budget + Number(r.budget), spent: s.spent + Number(r.spent) }), { budget: 0, spent: 0 });
+    return send(res, 200, { month: when.toISOString().slice(0, 7), categories: rows, total });
+  }
+
+  if (p === '/api/categories' && m === 'GET') {
+    const { rows } = await pool.query('SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order FROM categories ORDER BY sort_order, id');
+    return send(res, 200, { categories: rows });
+  }
+
+  if (p === '/api/categories' && m === 'POST') {
+    const body = await readJson(req);
+    const name = String(body.name || '').trim().slice(0, 40);
+    if (!name) return send(res, 400, { error: 'צריך שם' });
+    const parentId = body.parent_id ? Number(body.parent_id) : null;
+    if (parentId) {
+      const parent = (await pool.query('SELECT id FROM categories WHERE id=$1 AND parent_id IS NULL AND NOT is_fallback', [parentId])).rows[0];
+      if (!parent) return send(res, 400, { error: 'קטגוריית אב לא תקינה' });
+    }
+    try {
+      const r = await pool.query(
+        `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget)
+         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3 AND NOT is_fallback), 1), $4)
+         RETURNING id`,
+        [name, String(body.icon || '').slice(0, 8) || null, parentId, body.monthly_budget ? Number(body.monthly_budget) : null]);
+      if (!parentId) await pool.query('UPDATE categories SET sort_order = (SELECT max(sort_order) + 1 FROM categories) WHERE is_fallback');
+      return send(res, 200, { id: r.rows[0].id });
+    } catch (e) {
+      if (e.code === '23505') return send(res, 400, { error: 'כבר יש קטגוריה בשם הזה' });
+      throw e;
+    }
+  }
+
+  let mm = p.match(/^\/api\/categories\/(\d+)$/);
+  if (mm && m === 'PUT') {
+    const body = await readJson(req);
+    const id = Number(mm[1]);
+    if ('monthly_budget' in body) {
+      const budget = body.monthly_budget === null || body.monthly_budget === '' ? null : Number(body.monthly_budget);
+      if (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 10_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
+      await pool.query('UPDATE categories SET monthly_budget=$2 WHERE id=$1 AND NOT is_fallback', [id, budget]);
+    }
+    if (body.name) {
+      try {
+        await pool.query('UPDATE categories SET name=$2 WHERE id=$1', [id, String(body.name).trim().slice(0, 40)]);
+      } catch (e) {
+        if (e.code === '23505') return send(res, 400, { error: 'כבר יש קטגוריה בשם הזה' });
+        throw e;
+      }
+    }
+    if ('icon' in body) await pool.query('UPDATE categories SET icon=$2 WHERE id=$1', [id, String(body.icon || '').slice(0, 8) || null]);
+    return send(res, 200, { ok: true });
+  }
+
+  if (mm && m === 'DELETE') {
+    const id = Number(mm[1]);
+    const cat = (await pool.query('SELECT * FROM categories WHERE id=$1', [id])).rows[0];
+    if (!cat || cat.is_fallback) return send(res, 400, { error: 'אי אפשר למחוק' });
+    // Lines and rules move to the parent (for a sub-section) or to "אחר".
+    const target = cat.parent_id ?? (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
+    const ids = (await pool.query('SELECT id FROM categories WHERE id=$1 OR parent_id=$1', [id])).rows.map((r) => r.id);
+    await pool.query(`UPDATE transactions SET category_id=$2, category_source = CASE WHEN category_source='user' THEN 'user' ELSE 'fallback' END WHERE category_id = ANY($1::int[])`, [ids, target]);
+    await pool.query('DELETE FROM rules WHERE category_id = ANY($1::int[]) AND created_by = \'seed\'', [ids]);
+    await pool.query('UPDATE rules SET category_id=$2 WHERE category_id = ANY($1::int[])', [ids, target]);
+    await pool.query('DELETE FROM categories WHERE id=$1', [id]);
+    await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/transactions' && m === 'GET' && url.searchParams.get('ids')) {
+    const ids = url.searchParams.get('ids').split(',').filter((x) => /^\d+$/.test(x)).slice(0, 200);
+    const { rows } = await pool.query(
+      `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS} WHERE t.id = ANY($1::bigint[]) ORDER BY t.txn_date DESC, t.id DESC`, [ids]);
+    return send(res, 200, { transactions: rows });
+  }
+  if (p === '/api/transactions' && m === 'GET') {
+    const when = monthParam(url);
+    const cat = url.searchParams.get('category');
+    const params = [when];
+    let extra = '';
+    if (cat === 'other' && url.searchParams.get('recent') === '1') {
+      // everything still waiting, from the last ~3 months, whatever month it counts in
+      const { rows } = await pool.query(
+        `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
+          WHERE c.is_fallback AND NOT t.excluded AND t.txn_date > now() - interval '90 days'
+          ORDER BY t.txn_date DESC, t.id DESC LIMIT 300`);
+      return send(res, 200, { transactions: rows });
+    }
+    if (cat === 'other') extra = ' AND c.is_fallback AND NOT t.excluded';
+    else if (cat === 'excluded') extra = ' AND t.excluded';
+    else if (cat && /^\d+$/.test(cat)) {
+      params.push(Number(cat));
+      extra = url.searchParams.get('direct') === '1'
+        ? ' AND t.category_id = $2 AND NOT t.excluded'
+        : ' AND t.category_id IN (SELECT id FROM categories WHERE id = $2 OR parent_id = $2) AND NOT t.excluded';
+    }
+    else if (cat === 'all') extra = '';
+    else if (cat === 'income') {
+      const src = url.searchParams.get('source');
+      extra = ` AND t.excluded AND t.exclude_reason = 'income'`;
+      if (src === 'other') extra += ' AND t.income_source_id IS NULL';
+      else if (src && /^\d+$/.test(src)) { params.push(Number(src)); extra += ' AND t.income_source_id = $2'; }
+    }
+    else extra = ' AND NOT t.excluded';
+    const { rows } = await pool.query(
+      `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
+        WHERE date_trunc('month', COALESCE(t.budget_date, t.txn_date) AT TIME ZONE 'Asia/Jerusalem')
+            = date_trunc('month', $1::timestamptz AT TIME ZONE 'Asia/Jerusalem')${extra}
+        ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 1000`, params);
+    return send(res, 200, { transactions: rows });
+  }
+
+  mm = p.match(/^\/api\/transactions\/(\d+)$/);
+  if (mm && m === 'GET') {
+    const { rows } = await pool.query(
+      `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS} WHERE t.id=$1`,
+      [Number(mm[1])]);
+    if (!rows.length) return send(res, 404, { error: 'not found' });
+    const r = rows[0];
+    const raw = (await pool.query('SELECT raw FROM transactions WHERE id=$1', [r.id])).rows[0].raw;
+    return send(res, 200, { transaction: r, details: rawDetails(raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description) });
+  }
+
+  mm = p.match(/^\/api\/transactions\/(\d+)\/fixed$/);
+  if (mm && m === 'POST') {
+    const b = await readJson(req);
+    const { linkTxToItem, syncItemCategories } = await import('../fixed.js');
+    if (!(await linkTxToItem(pool, Number(mm[1]), b.itemId ? Number(b.itemId) : null))) return send(res, 400, { error: 'תשלום לא קיים' });
+    await classifyOne(Number(mm[1]));
+    await syncItemCategories(pool);
+    return send(res, 200, { ok: true });
+  }
+  mm = p.match(/^\/api\/transactions\/(\d+)\/category$/);
+  if (mm && m === 'POST') {
+    const id = Number(mm[1]);
+    const body = await readJson(req);
+    const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1', [id])).rows[0];
+    if (!tx) return send(res, 404, { error: 'not found' });
+
+    if (body.exclude) {
+      await pool.query(`UPDATE transactions SET excluded=true, exclude_reason='user', category_source='user', categorized_by=$2, budget_amount=NULL, fixed_item_id=NULL, updated_at=now() WHERE id=$1`, [id, user.id]);
+      return send(res, 200, { ok: true });
+    }
+    const cat = (await pool.query('SELECT id FROM categories WHERE id=$1', [Number(body.categoryId)])).rows[0];
+    if (!cat) return send(res, 400, { error: 'קטגוריה לא קיימת' });
+    await pool.query(
+      `UPDATE transactions SET category_id=$2, category_source='user', categorized_by=$3, excluded=false, exclude_reason=NULL,
+         fixed_item_id = CASE WHEN EXISTS (SELECT 1 FROM categories c JOIN categories f ON f.name='לקבועים' AND f.parent_id IS NULL
+                                           WHERE c.id=$2 AND (c.id=f.id OR c.parent_id=f.id)) THEN fixed_item_id END,
+         updated_at=now() WHERE id=$1`,
+      [id, cat.id, user.id]);
+    // Make sure budget_amount is filled (a previously excluded line had none).
+    await classifyOne(id);
+    { const { syncItemCategories } = await import('../fixed.js'); await syncItemCategories(pool); }
+
+    let remembered = null;
+    if (body.remember) {
+      const memo = meaningfulMemo(tx.memo);
+      if (isP2P(tx.description)) {
+        // PayBox / Bit: remember by the receiver name in the memo, never by "PAYBOX" alone.
+        if (memo) remembered = await addRule({ merchant: /paybox|פייבוקס/i.test(tx.description) ? 'paybox' : 'bit', memo, categoryId: cat.id, user });
+      } else {
+        remembered = await addRule({ merchant: tx.description, account: body.remember === 'card' ? tx.account_number : null, categoryId: cat.id, user });
+      }
+      if (remembered) await classify(pool, { sinceDays: 400 });
+    }
+    return send(res, 200, { ok: true, remembered: Boolean(remembered) });
+  }
+
+  if (p === '/api/search' && m === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (q.length < 2) return send(res, 200, { transactions: [] });
+    const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    const { rows } = await pool.query(
+      `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
+        WHERE t.description ILIKE $1 OR t.memo ILIKE $1 OR c.name ILIKE $1 OR pc.name ILIKE $1
+           OR to_char(abs(t.charged_amount), 'FM999999990') = $2
+        ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 150`, [like, q.replace(/[₪,\s]/g, '')]);
+    return send(res, 200, { transactions: rows });
+  }
+
+  if (p === '/api/savings' && m === 'GET') {
+    const { budgetContext, openMonth } = await import('../classify.js');
+    const ctx = await budgetContext(pool);
+    // In charge-date mode the "current" month is the open bill; otherwise the calendar month.
+    return send(res, 200, await savingsOverview(pool, { months: 6, openMonth: ctx.mode === 'charge' ? openMonth(ctx) : undefined }));
+  }
+
+  if ((p === '/api/fixed' || p === '/api/forecast') && m === 'GET') {
+    const { budgetContext, openMonth } = await import('../classify.js');
+    const ctx = await budgetContext(pool);
+    const opts = { currentMonth: openMonth(ctx) };
+    if (p === '/api/fixed') return send(res, 200, { items: await fixedStatus(pool, monthParam(url), opts) });
+    return send(res, 200, await monthForecast(pool, monthParam(url), opts));
+  }
+  if (p === '/api/fixed-items' && m === 'POST') {
+    const b = await readJson(req);
+    // manual: no pattern – charges are linked by hand (PayBox / Bit)
+    const pattern = b.manual ? null : String(b.pattern || b.name || '').trim().slice(0, 80);
+    if (!String(b.name || pattern || '').trim()) return send(res, 400, { error: 'צריך שם' });
+    if (!b.manual && !pattern) return send(res, 400, { error: 'צריך מילה לזיהוי' });
+    let catId = b.category_id ? Number(b.category_id) : null;
+    if (!catId) catId = (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
+    let newId;
+    try {
+      await pool.query(
+        `INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, category_id, sort_order, user_edited)
+         VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT max(sort_order) + 1 FROM fixed_items), 1), true) RETURNING id`,
+        [String(b.name || pattern).trim().slice(0, 60), pattern, b.expected_amount ? Number(b.expected_amount) : null,
+          b.expected_day ? Number(b.expected_day) : null, catId]).then((r) => { newId = r.rows[0].id; });
+    } catch (e) { if (e.code === '23505') return send(res, 400, { error: 'כבר קיימת הוצאה קבועה עם המילה הזו' }); throw e; }
+    if (b.linkTx) { const { linkTxToItem } = await import('../fixed.js'); await linkTxToItem(pool, Number(b.linkTx), newId); }
+    return send(res, 200, { ok: true, id: newId });
+  }
+  if (p === '/api/fixed-items/detect' && m === 'POST') return send(res, 200, await detectFixedItems(pool));
+  if (p === '/api/fixed-items/from-tx' && m === 'POST') {
+    const b = await readJson(req);
+    const id = await fixedItemFromTx(pool, Number(b.txId));
+    return send(res, 200, { ok: true, added: Boolean(id) });
+  }
+  mm = p.match(/^\/api\/fixed-items\/(\d+)$/);
+  if (mm && m === 'PUT') {
+    const b = await readJson(req);
+    const id = Number(mm[1]);
+    const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+    if ('expected_amount' in b) await pool.query('UPDATE fixed_items SET expected_amount=$2 WHERE id=$1', [id, num(b.expected_amount)]);
+    if ('expected_day' in b) {
+      const d = num(b.expected_day);
+      if (d !== null && (d < 1 || d > 31)) return send(res, 400, { error: 'יום לא תקין' });
+      await pool.query('UPDATE fixed_items SET expected_day=$2 WHERE id=$1', [id, d]);
+    }
+    if (b.category_id) {
+      const { setItemCategory } = await import('../fixed.js');
+      if (!(await setItemCategory(pool, id, Number(b.category_id)))) return send(res, 400, { error: 'תת־נושא לא תקין' });
+    }
+    if (b.name) await pool.query('UPDATE fixed_items SET name=$2 WHERE id=$1', [id, String(b.name).trim().slice(0, 60)]);
+    if (b.pattern) await pool.query('UPDATE fixed_items SET pattern=$2 WHERE id=$1', [id, String(b.pattern).trim().slice(0, 80)]);
+    await pool.query('UPDATE fixed_items SET user_edited=true WHERE id=$1', [id]);
+    return send(res, 200, { ok: true });
+  }
+  if (mm && m === 'DELETE') {
+    const del = await pool.query('DELETE FROM fixed_items WHERE id=$1 RETURNING pattern', [Number(mm[1])]);
+    // remember, so automatic detection doesn't add it again
+    if (del.rowCount) await pool.query('INSERT INTO fixed_items_ignored (pattern) VALUES ($1) ON CONFLICT DO NOTHING', [del.rows[0].pattern]);
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/income' && m === 'GET') {
+    return send(res, 200, { month: monthParam(url).toISOString().slice(0, 7), ...(await monthIncome(pool, monthParam(url))) });
+  }
+
+  if (p === '/api/income-sources' && m === 'POST') {
+    const b = await readJson(req);
+    const name = String(b.name || '').trim().slice(0, 40);
+    if (!name) return send(res, 400, { error: 'צריך שם' });
+    try {
+      await pool.query(
+        `INSERT INTO income_sources (name, icon, expected_amount, patterns, sort_order)
+         VALUES ($1, $2, $3, $4, COALESCE((SELECT max(sort_order) + 1 FROM income_sources), 1))`,
+        [name, String(b.icon || '💰').slice(0, 8), b.expected_amount ? Number(b.expected_amount) : null, String(b.patterns || '').slice(0, 300) || null]);
+    } catch (e) { if (e.code === '23505') return send(res, 400, { error: 'כבר קיים מקור בשם הזה' }); throw e; }
+    await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true });
+  }
+
+  mm = p.match(/^\/api\/income-sources\/(\d+)$/);
+  if (mm && m === 'PUT') {
+    const b = await readJson(req);
+    const id = Number(mm[1]);
+    if ('expected_amount' in b) {
+      const v = b.expected_amount === '' || b.expected_amount === null ? null : Number(b.expected_amount);
+      if (v !== null && (!Number.isFinite(v) || v < 0)) return send(res, 400, { error: 'סכום לא תקין' });
+      await pool.query('UPDATE income_sources SET expected_amount=$2 WHERE id=$1', [id, v]);
+    }
+    if ('patterns' in b) await pool.query('UPDATE income_sources SET patterns=$2 WHERE id=$1', [id, String(b.patterns || '').slice(0, 300) || null]);
+    if (b.name) await pool.query('UPDATE income_sources SET name=$2 WHERE id=$1', [id, String(b.name).trim().slice(0, 40)]);
+    if ('patterns' in b) await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true });
+  }
+  if (mm && m === 'DELETE') {
+    await pool.query('DELETE FROM income_sources WHERE id=$1', [Number(mm[1])]);
+    await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/income-sources' && m === 'GET') {
+    const { rows } = await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id');
+    return send(res, 200, { sources: rows });
+  }
+
+  mm = p.match(/^\/api\/transactions\/(\d+)\/income$/);
+  if (mm && m === 'POST') {
+    const id = Number(mm[1]);
+    const b = await readJson(req);
+    const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1', [id])).rows[0];
+    if (!tx || Number(tx.charged_amount) <= 0) return send(res, 400, { error: 'זו לא הכנסה' });
+    const who = (tx.memo || '').match(/המבצע:\s*([^.]+)/)?.[1]?.trim();
+    const key = who || tx.description;
+    if (b.notIncome) {
+      await pool.query(`UPDATE transactions SET excluded=true, exclude_reason='internal_transfer', income_source_id=NULL, category_source='user', categorized_by=$2 WHERE id=$1`, [id, user.id]);
+      if (b.remember) {
+        await addRule({ merchant: who ? '' : tx.description, memo: who ? norm(who) : null, categoryId: null, user, exclude: 'internal_transfer' });
+        await classify(pool, { sinceDays: 400 });
+      }
+      return send(res, 200, { ok: true });
+    }
+    const srcId = b.sourceId ? Number(b.sourceId) : null;
+    const { incomeMonthDate, incomeShiftDay } = await import('../classify.js');
+    await pool.query(
+      `UPDATE transactions SET excluded=true, exclude_reason='income', income_source_id=$2, category_source='user', categorized_by=$3, budget_date=$4 WHERE id=$1`,
+      [id, srcId, user.id, incomeMonthDate(tx.txn_date, await incomeShiftDay(pool))]);
+    if (b.remember && srcId) {
+      const src = (await pool.query('SELECT patterns FROM income_sources WHERE id=$1', [srcId])).rows[0];
+      const list = (src?.patterns || '').split('|').map((x) => x.trim()).filter(Boolean);
+      if (!list.some((x) => norm(x) === norm(key))) {
+        list.push(key);
+        await pool.query('UPDATE income_sources SET patterns=$2 WHERE id=$1', [srcId, list.join('|').slice(0, 300)]);
+        await classify(pool, { sinceDays: 400 });
+      }
+    }
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/settings' && m === 'GET') {
+    const v = (await pool.query(`SELECT value FROM app_meta WHERE key='income_shift_day'`)).rows[0]?.value;
+    const { budgetContext, openMonth } = await import('../classify.js');
+    const ctx = await budgetContext(pool);
+    return send(res, 200, {
+      income_shift_day: v === undefined ? 25 : Number(v),
+      month_mode: ctx.mode,
+      open_month: openMonth(ctx),
+      billing_days: Object.fromEntries(ctx.billingDay),
+    });
+  }
+  if (p === '/api/settings' && m === 'PUT') {
+    const b = await readJson(req);
+    if (b.month_mode === 'charge' || b.month_mode === 'purchase') {
+      await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [b.month_mode]);
+      await classify(pool, { sinceDays: 3650 });
+    }
+    if ('income_shift_day' in b) {
+      const d = Number(b.income_shift_day);
+      if (!Number.isInteger(d) || d < 0 || d > 31) return send(res, 400, { error: 'יום לא תקין' });
+      if (d > 0 && d < 10) return send(res, 400, { error: 'יום נמוך מדי – זה יעביר כמעט כל הכנסה לחודש הבא. מומלץ 20–28, או 0 כדי לא להעביר.' });
+      await pool.query(`INSERT INTO app_meta (key, value) VALUES ('income_shift_day', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [String(d)]);
+      // Re-date income lines (also ones set by hand)
+      const { incomeMonthDate } = await import('../classify.js');
+      const { rows } = await pool.query(`SELECT id, txn_date FROM transactions WHERE exclude_reason='income'`);
+      for (const r of rows) await pool.query('UPDATE transactions SET budget_date=$2 WHERE id=$1', [r.id, incomeMonthDate(r.txn_date, d)]);
+    }
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/rules' && m === 'GET') {
+    const { rows } = await pool.query(
+      `SELECT r.id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, c.name AS category_name,
+              (SELECT count(*) FROM transactions t WHERE t.rule_id = r.id)::int AS uses
+         FROM rules r LEFT JOIN categories c ON c.id = r.category_id
+        WHERE r.created_by IS DISTINCT FROM 'seed' ORDER BY r.created_at DESC`);
+    return send(res, 200, { rules: rows });
+  }
+
+  mm = p.match(/^\/api\/rules\/(\d+)$/);
+  if (mm && m === 'DELETE') {
+    await pool.query(`DELETE FROM rules WHERE id=$1 AND created_by IS DISTINCT FROM 'seed'`, [Number(mm[1])]);
+    await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/status' && m === 'GET') {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT ON (provider) provider, started_at, finished_at, success, error_type, error_message, new_count,
+              (SELECT max(started_at) FROM sync_runs s2 WHERE s2.provider = r.provider AND s2.success) AS last_ok_at
+         FROM sync_runs r
+        WHERE success IS NOT NULL AND error_type IS DISTINCT FROM 'INTERRUPTED'  -- runs cut off by a restart/deploy are ignored
+        ORDER BY provider, started_at DESC`);
+    const running = (await pool.query(
+      `SELECT count(*)::int AS n FROM sync_runs WHERE success IS NULL AND started_at > now() - interval '15 minutes'`)).rows[0].n > 0;
+    const devices = (await pool.query('SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id=$1', [user.id])).rows[0].n;
+    const labels = Object.fromEntries((await configuredProviders(pool)).map((c) => [c.id, c.label]));
+    for (const r of rows) r.label = labels[r.provider] || null;
+    return send(res, 200, { providers: rows, running, myDevices: devices, syncTimes: (process.env.SYNC_TIMES || '07:40,13:40,20:40') });
+  }
+
+  if (p === '/api/push/key' && m === 'GET') return send(res, 200, { key: await vapidPublicKey(pool) });
+
+  if (p === '/api/push/subscribe' && m === 'POST') {
+    const sub = await readJson(req);
+    if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth || !/^https:\/\//.test(sub.endpoint)) return send(res, 400, { error: 'bad subscription' });
+    await pool.query(
+      `INSERT INTO push_subscriptions (user_id, endpoint, keys, user_agent) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, keys=EXCLUDED.keys, user_agent=EXCLUDED.user_agent`,
+      [user.id, sub.endpoint, { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, (req.headers['user-agent'] || '').slice(0, 200)]);
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/push/test' && m === 'POST') {
+    const r = await sendToAll(pool, { title: 'בדיקת התראה ✅', body: `${user.name} שלח/ה בדיקה. ככה ייראו ההתראות על הוצאות.`, url: '/#month', tag: 'test' });
+    return send(res, 200, r);
+  }
+
+  return send(res, 404, { error: 'not found' });
+}
+
+async function classifyOne(id) {
+  const { budgetFields, budgetContext } = await import('../classify.js');
+  const row = (await pool.query('SELECT * FROM transactions WHERE id=$1', [id])).rows[0];
+  const b = budgetFields(row, await budgetContext(pool));
+  await pool.query('UPDATE transactions SET budget_amount=$2, budget_date=$3, is_estimate=$4 WHERE id=$1', [id, b.budget_amount, b.budget_date, b.is_estimate]);
+}
+
+async function addRule({ merchant, memo = null, account = null, categoryId, user, exclude = null }) {
+  if (exclude) {
+    const r = await pool.query(
+      `INSERT INTO rules (priority, merchant_pattern, memo_pattern, account_number, category_id, exclude_reason, created_by) VALUES (10, $1, $2, $3, NULL, $4, $5) RETURNING id`,
+      [merchant, memo, account, exclude, user.name]);
+    return r.rows[0].id;
+  }
+  const existing = await pool.query(
+    `SELECT id FROM rules WHERE created_by IS DISTINCT FROM 'seed' AND lower(merchant_pattern)=lower($1)
+       AND memo_pattern IS NOT DISTINCT FROM $2 AND account_number IS NOT DISTINCT FROM $3`, [merchant, memo, account]);
+  if (existing.rowCount) {
+    await pool.query('UPDATE rules SET category_id=$2, created_by=$3, exclude_reason=NULL WHERE id=$1', [existing.rows[0].id, categoryId, user.name]);
+    return existing.rows[0].id;
+  }
+  const r = await pool.query(
+    `INSERT INTO rules (priority, merchant_pattern, memo_pattern, account_number, category_id, created_by) VALUES (10, $1, $2, $3, $4, $5) RETURNING id`,
+    [merchant, memo, account, categoryId, user.name]);
+  return r.rows[0].id;
+}
+
+// ---- routing -------------------------------------------------------------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://local');
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  try {
+    if (url.pathname === '/healthz') return send(res, 200, 'ok');
+
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      if (tooManyFails(ip)) return send(res, 429, { error: 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.' });
+      const { name, password } = await readJson(req);
+      const u = (await pool.query('SELECT * FROM users WHERE lower(name)=lower($1)', [String(name || '').trim()])).rows[0];
+      if (!u || !(await verifyPassword(String(password || ''), u.password_hash))) {
+        const f = fails.get(ip) || { count: 0, at: 0 };
+        fails.set(ip, { count: f.count + 1, at: Date.now() });
+        return send(res, 401, { error: 'שם או סיסמה שגויים' });
+      }
+      fails.delete(ip);
+      const s = await createSession(pool, u.id);
+      return send(res, 200, { user: { id: u.id, name: u.name } }, {
+        'Set-Cookie': `${COOKIE}=${s.token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${s.maxAge}`,
+      });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      const token = parseCookies(req.headers.cookie)[COOKIE];
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        await deleteSession(pool, token);
+        return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+      }
+      const user = await userFromToken(pool, token);
+      if (!user) return send(res, 401, { error: 'login required' });
+      // Basic CSRF guard for state-changing calls: must come from our own page.
+      if (req.method !== 'GET' && req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') {
+        return send(res, 403, { error: 'forbidden' });
+      }
+      return await api(req, res, url, user);
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+    return await serveStatic(req, res, url.pathname);
+  } catch (e) {
+    console.error(e);
+    send(res, e.status || 500, { error: e.status ? e.message : 'server error' });
+  }
+});
+
+server.listen(PORT, HOST, () => console.log(`family-budget web on http://${HOST}:${PORT}`));
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { server.close(); pool.end().finally(() => process.exit(0)); });
+
+// Extra fields the card company sent (shown under "פרטים נוספים"). Only short, readable values.
+// Hebrew labels for the fields the banks / card companies send. Anything not listed is hidden
+// (technical codes), unless its value is Hebrew text.
+const LABELS = {
+  merchantname: 'שם בית העסק', merchantcommercialname: 'שם מסחרי', merchant: null,
+  address: 'כתובת בית העסק', merchantaddress: 'כתובת בית העסק', city: 'עיר',
+  merchantphone: 'טלפון בית העסק', merchantphoneno: 'טלפון בית העסק', phone: 'טלפון',
+  categoryname: 'ענף', branchcodedesc: 'ענף', sectorname: 'ענף',
+  purchasedate: 'תאריך רכישה', trnpurchasedate: 'תאריך רכישה', purchasetime: 'שעת רכישה',
+  paymentdate: 'תאריך חיוב', debcrddate: 'תאריך חיוב', processingdate: 'תאריך עיבוד', valuedate: 'תאריך ערך', eventdate: 'תאריך',
+  originalamount: 'סכום העסקה', amount: 'סכום העסקה', trnamt: 'סכום העסקה', amountils: 'סכום בשקלים',
+  actualpaymentamount: 'סכום לחיוב', amtbeforeconvandindex: 'סכום לפני המרה', amountleft: 'יתרה לתשלום',
+  eventamount: 'סכום', currentbalance: 'יתרה בחשבון אחרי הפעולה',
+  originalcurrency: 'מטבע', trncurrencysymbol: 'מטבע',
+  plan: null, planname: 'סוג עסקה', trntypename: 'סוג עסקה', transtypecommentdetails: 'הערות',
+  comments: 'הערות', comment: 'הערות', memo: 'הערות',
+  numofpayments: 'מספר תשלומים', totalpayments: 'מספר תשלומים', curpaymentnum: 'תשלום מספר', paymentnumber: 'תשלום מספר',
+  shortcardnumber: 'כרטיס', cardlast4digits: 'כרטיס', username: 'בעל הכרטיס', cardholdername: 'בעל הכרטיס',
+  authorizationnumber: 'מספר אישור', refnbr: 'אסמכתא', referencenumber: 'אסמכתא', voucher: 'אסמכתא',
+  activitydescription: 'תיאור הפעולה', partyname: 'שם הצד השני', partyheadline: 'פרטי הצד השני',
+  messageheadline: 'כותרת', messagedetail: 'פרטים', beneficiaryname: 'שם המוטב',
+  contrabanknumber: 'בנק של הצד השני', contrabranchnumber: 'סניף של הצד השני', contraaccountnumber: 'חשבון של הצד השני',
+};
+const CURRENCY = { ILS: '₪ שקל', USD: '$ דולר', EUR: '€ אירו', GBP: '£ ליש"ט' };
+
+function fmtValue(label, s) {
+  if (label === 'מטבע') return CURRENCY[s] || (/^\d+$/.test(s) ? null : s);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (m) return `${+m[3]}.${+m[2]}.${m[1]}${m[4] && `${m[4]}:${m[5]}` !== '00:00' ? ` ${m[4]}:${m[5]}` : ''}`;
+  return s;
+}
+
+function rawDetails(raw, prefix = '', out = [], seen = new Set()) {
+  if (!raw || typeof raw !== 'object' || out.length >= 30) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === null || v === '' || typeof v === 'boolean' || v === 0) continue;
+    if (typeof v === 'object') { if (!Array.isArray(v)) rawDetails(v, k, out, seen); continue; }
+    const s = String(v).trim();
+    if (!s || s.length > 80) continue;
+    const key = k.toLowerCase();
+    let label = LABELS[key];
+    if (label === undefined) label = /[֐-׿]/.test(s) && !/date|time/i.test(k) ? 'פרט נוסף' : null;
+    if (!label) continue;
+    let val = fmtValue(label, s);
+    if (label === 'כרטיס') val = `•••• ${val}`;
+    // the same amount / name is often sent under several fields – show it once
+    const same = (x) => x.replace(/["'\s]/g, '');
+    if (!val || seen.has(`${label}|${val}`) || (label !== 'פרט נוסף' && out.some(([l]) => l === label))) continue;
+    if (AMOUNTS.has(label) && out.some(([l, x]) => AMOUNTS.has(l) && Number(x) === Number(val))) continue;
+    if (NAMES.has(label) && out.some(([l, x]) => NAMES.has(l) && same(x) === same(val))) continue;
+    seen.add(`${label}|${val}`);
+    out.push([label, val]);
+  }
+  if (prefix) return out;
+  return out.sort((a, b) => order(a[0]) - order(b[0]))
+    .map(([l, v]) => [l, AMOUNTS.has(l) && /^-?[\d.]+$/.test(v) ? `₪${Number(v).toLocaleString('he-IL', { maximumFractionDigits: 2 })}` : v]);
+}
+const AMOUNTS = new Set(['סכום העסקה', 'סכום בשקלים', 'סכום לחיוב', 'סכום לפני המרה', 'יתרה לתשלום', 'סכום']);
+const NAMES = new Set(['שם בית העסק', 'שם מסחרי']);
+const ORDER = ['שם בית העסק', 'שם מסחרי', 'ענף', 'תיאור הפעולה', 'הערות', 'סוג עסקה', 'תאריך רכישה', 'שעת רכישה', 'תאריך חיוב',
+  'סכום העסקה', 'סכום לחיוב', 'מטבע', 'מספר תשלומים', 'תשלום מספר', 'יתרה לתשלום', 'כרטיס', 'בעל הכרטיס'];
+const order = (l) => { const i = ORDER.indexOf(l); return i < 0 ? 99 : i; };

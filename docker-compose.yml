@@ -1,0 +1,87 @@
+# Family budget: sync service, web app, HTTPS (Caddy) and – for a new install – its own Postgres.
+# scripts/install.sh writes everything needed into .env:
+#   COMPOSE_PROFILES=db        → start the "db" service below
+#   DB_NETWORK=family-budget-net
+#   SITE_ADDRESS, POSTGRES_PASSWORD, DATABASE_URL
+# (An install that uses an existing Postgres container leaves COMPOSE_PROFILES empty and
+#  points DB_NETWORK at that container's network.)
+name: family-budget
+
+x-common: &common
+  build: .
+  image: family-budget:latest
+  env_file: .env
+  environment:
+    TZ: Asia/Jerusalem
+    FAILURE_SCREENSHOT_DIR: /app/data/screenshots
+  volumes:
+    - ./data:/app/data
+  shm_size: 1gb
+  networks:
+    - appnet
+
+services:
+  # Own Postgres (only with COMPOSE_PROFILES=db)
+  db:
+    image: postgres:16-alpine
+    profiles: ["db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: family_budget
+      POSTGRES_DB: family_budget
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - appnet
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+  # Always-on scheduler: syncs 3 times a day (SYNC_TIMES in .env to change).
+  sync:
+    <<: *common
+    command: ["node", "src/cli/daemon.js"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+  # The app + API (only reachable from this server; Caddy below exposes it over HTTPS)
+  web:
+    <<: *common
+    command: ["node", "src/server/index.js"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3100"
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+  # HTTPS with an automatic Let's Encrypt certificate for SITE_ADDRESS
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env (scripts/install.sh)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
+
+  # For manual commands: docker compose run --rm worker node src/cli/<script>.js
+  worker:
+    <<: *common
+    profiles: ["tools"]
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pgdata:
+
+networks:
+  appnet:
+    external: true
+    name: ${DB_NETWORK:-family-budget-net}

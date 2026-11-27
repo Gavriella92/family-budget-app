@@ -1,0 +1,66 @@
+// Long-running scheduler: syncs at fixed times (Israel time).
+// SYNC_TIMES="07:40,13:40,20:40" (default). Started by `docker compose up -d`.
+import { createPool, migrate } from '../db.js';
+import { syncAll } from '../runner.js';
+
+const times = (process.env.SYNC_TIMES || '07:40,13:40,20:40').split(',').map((t) => t.trim()).filter(Boolean);
+const days = Number(process.env.SYNC_DAYS || 45);
+const log = (...a) => console.log(new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jerusalem' }), ...a);
+
+function nowIL() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date());
+  const g = (t) => parts.find((p) => p.type === t).value;
+  return { date: `${g('year')}-${g('month')}-${g('day')}`, hm: `${g('hour')}:${g('minute')}` };
+}
+
+const pool = createPool();
+await migrate(pool);
+// A sync that was running when the container stopped (e.g. during an update) never finished.
+await pool.query(`UPDATE sync_runs SET success=false, error_type='INTERRUPTED', error_message='הסנכרון נקטע (הפעלה מחדש)', finished_at=now()
+                   WHERE success IS NULL AND started_at < now() - interval '15 minutes'`);
+// After every deploy: re-apply the (possibly new) rules and month logic to all history.
+try {
+  const { classify } = await import('../classify.js');
+  const r = await classify(pool, { sinceDays: 3650 });
+  log(`Re-classified history: ${r.changed} of ${r.checked} lines updated`);
+} catch (e) { log(`Re-classify failed: ${e.message}`); }
+log(`Scheduler started. Sync times (Israel): ${times.join(', ')}`);
+
+const done = new Set();
+let running = false;
+
+async function tick() {
+  const { date, hm } = nowIL();
+  const slot = `${date} ${hm}`;
+  if (!times.includes(hm) || done.has(slot) || running) return;
+  done.add(slot);
+  running = true;
+  log(`Sync started (${hm})`);
+  try {
+    const r = await syncAll(pool, { days, log: (m) => log(m) });
+    // Sites that only timed out (Cal does this now and then) get one more try 20 minutes later.
+    const slow = (r.results || []).filter((x) => !x.success && /timeout/i.test(`${x.errorType} ${x.errorMessage}`) && !x.hint);
+    if (slow.length) {
+      log(`Will retry in 20 minutes: ${slow.map((x) => x.provider.id).join(', ')}`);
+      setTimeout(async () => {
+        if (running) return;
+        running = true;
+        try {
+          for (const x of slow) await syncAll(pool, { only: x.provider.id, days, log: (m) => log(`[retry] ${m}`) });
+        } catch (e) { log(`Retry crashed: ${e.message}`); } finally { running = false; }
+      }, 20 * 60 * 1000);
+    }
+  } catch (e) {
+    log(`Sync crashed: ${e.stack || e.message}`);
+  } finally {
+    running = false;
+    log('Sync finished');
+  }
+}
+
+setInterval(() => { tick().catch((e) => log(e)); }, 20 * 1000);
+if (process.env.SYNC_ON_START === 'true') { done.add('start'); running = true; syncAll(pool, { days, log }).finally(() => { running = false; }); }
+
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { log('Stopping'); await pool.end().catch(() => {}); process.exit(0); });

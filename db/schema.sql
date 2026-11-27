@@ -1,0 +1,163 @@
+-- Family budget schema. Idempotent: safe to run on every start.
+
+CREATE TABLE IF NOT EXISTS categories (
+  id             SERIAL PRIMARY KEY,
+  name           TEXT NOT NULL UNIQUE,
+  monthly_budget NUMERIC(12,2),          -- NULL = no budget (e.g. "אחר")
+  sort_order     INT NOT NULL DEFAULT 0,
+  is_fallback    BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Only one fallback ("אחר") category.
+CREATE UNIQUE INDEX IF NOT EXISTS categories_one_fallback
+  ON categories (is_fallback) WHERE is_fallback;
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id                  BIGSERIAL PRIMARY KEY,
+  provider            TEXT NOT NULL,          -- hapoalim | max | visaCal
+  account_number      TEXT NOT NULL,          -- bank account or card last 4
+  dedupe_key          TEXT NOT NULL UNIQUE,
+  identifier          TEXT,
+  txn_type            TEXT,                   -- normal | installments
+  status              TEXT NOT NULL,          -- pending | completed
+  txn_date            TIMESTAMPTZ NOT NULL,
+  processed_date      TIMESTAMPTZ,
+  description         TEXT NOT NULL,
+  memo                TEXT,
+  original_amount     NUMERIC(12,2) NOT NULL,
+  original_currency   TEXT,
+  charged_amount      NUMERIC(12,2) NOT NULL, -- negative = money out
+  charged_currency    TEXT,
+  installment_number  INT,
+  installment_total   INT,
+  scraper_category    TEXT,                   -- category suggested by the card company, if any
+  category_id         INT REFERENCES categories(id),
+  category_source     TEXT,                   -- rule | merchant | user | fallback
+  excluded            BOOLEAN NOT NULL DEFAULT FALSE,
+  exclude_reason      TEXT,                   -- card_settlement | ...
+  raw                 JSONB,
+  first_seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  notified_at         TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS transactions_date_idx ON transactions (txn_date);
+CREATE INDEX IF NOT EXISTS transactions_account_idx ON transactions (provider, account_number);
+
+-- Classification rules (used from stage 2 on). Most specific wins (lowest priority number).
+CREATE TABLE IF NOT EXISTS rules (
+  id               SERIAL PRIMARY KEY,
+  priority         INT NOT NULL DEFAULT 100,
+  merchant_pattern TEXT NOT NULL,             -- case-insensitive substring of description
+  memo_pattern     TEXT,                      -- optional substring of memo (e.g. PayBox receiver)
+  account_number   TEXT,                      -- optional card last 4 / bank account
+  category_id      INT NOT NULL REFERENCES categories(id),
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id            BIGSERIAL PRIMARY KEY,
+  provider      TEXT NOT NULL,
+  started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at   TIMESTAMPTZ,
+  success       BOOLEAN,
+  error_type    TEXT,
+  error_message TEXT,
+  accounts      INT,
+  txn_count     INT,
+  new_count     INT
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Stage 2 additions -------------------------------------------------------
+-- budget_amount: what this line costs the budget (positive = spent, negative = refund).
+-- budget_date:   which month it belongs to (installments → the month they are charged).
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS budget_amount NUMERIC(12,2);
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS budget_date   TIMESTAMPTZ;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS is_estimate   BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS rule_id       INT REFERENCES rules(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS transactions_budget_date_idx ON transactions (budget_date);
+
+-- A rule either assigns a category or excludes the line (e.g. transfer to own account).
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS exclude_reason TEXT;
+ALTER TABLE rules ALTER COLUMN category_id DROP NOT NULL;
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS seed_key TEXT UNIQUE;  -- built-in rules, so they're added once
+
+-- Stage 3: app users, sessions, push ---------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+  id            SERIAL PRIMARY KEY,
+  name          TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash  TEXT PRIMARY KEY,               -- sha256 of the cookie value
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id          SERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint    TEXT NOT NULL UNIQUE,
+  keys        JSONB NOT NULL,
+  user_agent  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_ok_at  TIMESTAMPTZ
+);
+
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS categorized_by INT REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS transactions_notify_idx ON transactions (notified_at) WHERE notified_at IS NULL;
+
+-- Sub-sections (e.g. inside "לקבועים") and emoji icons ----------------------
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS parent_id INT REFERENCES categories(id) ON DELETE CASCADE;
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon TEXT;
+
+-- Income ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS income_sources (
+  id              SERIAL PRIMARY KEY,
+  name            TEXT NOT NULL UNIQUE,
+  icon            TEXT,
+  expected_amount NUMERIC(12,2),          -- planned monthly amount (optional)
+  patterns        TEXT,                   -- words that identify it in the bank line, separated by |
+  sort_order      INT NOT NULL DEFAULT 0,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS income_source_id INT REFERENCES income_sources(id) ON DELETE SET NULL;
+
+-- Latest balance per account (from each sync) ---------------------------------
+CREATE TABLE IF NOT EXISTS account_balances (
+  provider       TEXT NOT NULL,
+  account_number TEXT NOT NULL,
+  balance        NUMERIC(14,2) NOT NULL,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (provider, account_number)
+);
+
+-- Expected fixed payments (mortgage, loans, school, insurance, subscriptions…) -------
+CREATE TABLE IF NOT EXISTS fixed_items (
+  id              SERIAL PRIMARY KEY,
+  name            TEXT NOT NULL,
+  pattern         TEXT NOT NULL,           -- matched (case-insensitive) in the line's description or memo
+  expected_amount NUMERIC(12,2),
+  expected_day    INT,                     -- day of month it usually leaves
+  category_id     INT REFERENCES categories(id) ON DELETE SET NULL,
+  sort_order      INT NOT NULL DEFAULT 0,
+  auto            BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS fixed_items_pattern ON fixed_items (lower(pattern));
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS user_edited BOOLEAN NOT NULL DEFAULT FALSE;
+-- Patterns the family removed from the list, so automatic detection doesn't bring them back
+CREATE TABLE IF NOT EXISTS fixed_items_ignored (pattern TEXT PRIMARY KEY);
+-- Fixed payments that can't be recognised by text (PayBox / Bit): no pattern, the family links each charge by hand
+ALTER TABLE fixed_items ALTER COLUMN pattern DROP NOT NULL;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_item_id INT REFERENCES fixed_items(id) ON DELETE SET NULL;

@@ -1,0 +1,268 @@
+// Fixed monthly payments: what's expected, what already left, what's still to come,
+// and a forecast of what will be left at the end of the month.
+import { norm, isP2P } from './classify.js';
+import { monthSummary } from './budget.js';
+import { monthIncome } from './income.js';
+
+const MONTH = `date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem'`;
+const ym = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+const dayIL = (d) => Number(new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(8, 10));
+const r2 = (x) => Math.round(x * 100) / 100;
+
+async function fixedParent(pool) {
+  return (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
+}
+
+const matches = (item, t) => {
+  // linked by hand (PayBox / Bit) – only to that item
+  if (t.fixed_item_id) return String(t.fixed_item_id) === String(item.id);
+  const p = norm(item.pattern);
+  if (!p || isP2P(t.description)) return false;
+  if (norm(t.description).includes(p) || norm(t.memo).includes(p)) return true;
+  // Same merchant written a little differently ("SPOTIFYIL STOCKHOLM" vs "SPOTIFY P4E6C0 STOCKHOLM").
+  const d = norm(derivePattern(t.description));
+  return d.length >= 5 && p.length >= 5 && /^[a-z]/.test(d) && (p.startsWith(d) || d.startsWith(p));
+};
+
+/** Items with their status in a month. Any difference of ₪1+ is "changed" (shown); more than ₪5 and 3% is "big" (push alert). */
+export async function fixedStatus(pool, when = new Date(), { today = new Date(), currentMonth } = {}) {
+  const items = (await pool.query(
+    `SELECT f.*, c.name AS category_name, c.icon AS category_icon FROM fixed_items f
+       LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
+  const { rows: txs } = await pool.query(
+    `SELECT id, description, memo, fixed_item_id, budget_amount, txn_date, budget_date FROM transactions
+      WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
+  const month = ym(when);
+  const nowMonth = currentMonth || ym(today);
+  const out = items.map((it) => {
+    const hit = txs.filter((t) => matches(it, t));
+    const paid = r2(hit.reduce((s, t) => s + Number(t.budget_amount || 0), 0));
+    const expected = it.expected_amount === null ? null : Number(it.expected_amount);
+    let status;
+    if (hit.length) status = 'paid';
+    else if (month < nowMonth) status = 'missed';
+    else if (month === nowMonth && it.expected_day && dayIL(today) > it.expected_day + 3) status = 'late';
+    else status = 'pending';
+    const diff = hit.length && expected !== null ? r2(paid - expected) : 0;
+    const changed = Math.abs(diff) >= 1;
+    const big = Math.abs(diff) > 5 && Math.abs(diff) > Math.abs(expected || 0) * 0.03;
+    return {
+      id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
+      icon: it.category_icon, expected, expected_day: it.expected_day, status, paid, diff, changed, big,
+      paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
+      lines: hit.map((t) => String(t.id)),
+    };
+  });
+  return out;
+}
+
+/**
+ * Forecast for a month: income (actual if arrived, otherwise expected) minus
+ *  - fixed: what already left + expected items that haven't left yet,
+ *  - budgeted variable categories: the larger of budget and actual,
+ *  - everything else (cash, unclassified…): actual.
+ */
+export async function monthForecast(pool, when = new Date(), opts = {}) {
+  const month = ym(when);
+  const nowMonth = opts.currentMonth || ym(new Date());
+  const future = month >= nowMonth;
+  const [summary, income, items, fixedId] = await Promise.all([
+    monthSummary(pool, when), monthIncome(pool, when), fixedStatus(pool, when, opts), fixedParent(pool)]);
+
+  const incomeLines = income.sources.map((s) => {
+    const actual = Number(s.actual);
+    const expected = s.expected === null ? null : Number(s.expected);
+    const value = s.lines > 0 || !future ? actual : (expected ?? 0);
+    return { name: s.name, icon: s.icon, actual, expected, value, arrived: s.lines > 0 };
+  });
+  const otherIncome = Number(income.other.actual);
+  const incomeTotal = r2(incomeLines.reduce((s, x) => s + x.value, 0) + otherIncome);
+
+  const fixedCat = summary.find((c) => c.id === fixedId);
+  const fixedActual = fixedCat ? Number(fixedCat.spent) : 0;
+  const pendingItems = future ? items.filter((i) => i.status !== 'paid' && i.expected) : [];
+  const fixedPending = r2(pendingItems.reduce((s, i) => s + i.expected, 0));
+
+  const others = summary.filter((c) => c.id !== fixedId).map((c) => {
+    const spent = Number(c.spent);
+    const budget = c.budget === null ? null : Number(c.budget);
+    const value = future && budget !== null ? Math.max(budget, spent) : spent;
+    return { id: c.id, name: c.name, icon: c.icon, spent, budget, value };
+  });
+  const othersTotal = r2(others.reduce((s, x) => s + x.value, 0));
+  const expenses = r2(fixedActual + fixedPending + othersTotal);
+  return {
+    month,
+    future,
+    income: { total: incomeTotal, lines: incomeLines, other: otherIncome },
+    fixed: { actual: fixedActual, pending: fixedPending, pendingItems: pendingItems.map((i) => ({ name: i.name, expected: i.expected, day: i.expected_day })), total: r2(fixedActual + fixedPending) },
+    categories: others,
+    expenses,
+    left: r2(incomeTotal - expenses),
+  };
+}
+
+/**
+ * A stable word to recognise a payment month after month.
+ * Card lines often carry a changing code ("SPOTIFY P4982E16C0 STOCKHOLM SE"), so for Latin
+ * descriptions we keep the first word; Hebrew descriptions are kept without numbers.
+ */
+export function derivePattern(description) {
+  const d = String(description || '').replace(/\s+/g, ' ').trim();
+  if (/[A-Za-z]/.test(d) && !/[\u0590-\u05FF]/.test(d)) {
+    const words = d.split(' ');
+    const first = words[0].replace(/[*]+$/, '');
+    // payment gateways carry the real merchant in the next word ("PAYPAL *FACEBOOK", "GOOGLE *YouTube")
+    if (/^(PAYPAL|GOOGLE|AMZN|AMAZON|PAYBOX|BIT|SQ|SP|PADDLE|STRIPE)$/i.test(first) && words[1]) return `${words[0]} ${words[1]}`;
+    return first.length >= 3 ? first : words.slice(0, 2).join(' ');
+  }
+  return d.replace(/[0-9]{3,}/g, '').replace(/\s+/g, ' ').trim();
+}
+export const prettyName = (description) => String(description || '')
+  .replace(/\b[A-Z0-9]*\d[A-Z0-9]{3,}\b/g, '').replace(/\s+/g, ' ').trim();
+
+
+/**
+ * Build/extend the list of fixed payments from history: every merchant in "לקבועים" becomes an
+ * expected monthly payment. Runs after every sync; items the family deleted are not re-added.
+ */
+/** Keep each item under the sub-section of its latest charge (the family may move a charge to another sub-section). */
+export async function syncItemCategories(pool) {
+  const fixedId = await fixedParent(pool);
+  if (!fixedId) return 0;
+  const items = (await pool.query('SELECT id, pattern, category_id FROM fixed_items')).rows;
+  const { rows: txs } = await pool.query(
+    `SELECT t.description, t.memo, t.fixed_item_id, t.category_id FROM transactions t JOIN categories c ON c.id = t.category_id
+      WHERE NOT t.excluded AND (c.id = $1 OR c.parent_id = $1) AND t.txn_date > now() - interval '120 days'
+      ORDER BY t.txn_date DESC, t.id DESC`, [fixedId]);
+  let n = 0;
+  for (const it of items) {
+    const t = txs.find((x) => matches(it, x));
+    // a charge left under "לקבועים" itself never pulls an item out of the sub-section it was put in
+    if (t && String(t.category_id) !== String(it.category_id) && String(t.category_id) !== String(fixedId)) {
+      await pool.query('UPDATE fixed_items SET category_id=$2 WHERE id=$1', [it.id, t.category_id]);
+      n++;
+    }
+  }
+  return n;
+}
+
+/** Put an item (and its recent charges) under a sub-section of "לקבועים". */
+export async function setItemCategory(pool, id, categoryId) {
+  const fixedId = await fixedParent(pool);
+  const cat = (await pool.query('SELECT id FROM categories WHERE id=$1 AND (id=$2 OR parent_id=$2)', [categoryId, fixedId])).rows[0];
+  if (!cat) return false;
+  const it = (await pool.query('SELECT id, pattern FROM fixed_items WHERE id=$1', [id])).rows[0];
+  if (!it) return false;
+  await pool.query('UPDATE fixed_items SET category_id=$2 WHERE id=$1', [id, cat.id]);
+  const { rows } = await pool.query(
+    `SELECT t.id, t.description, t.memo, t.fixed_item_id FROM transactions t JOIN categories c ON c.id = t.category_id
+      WHERE NOT t.excluded AND (c.id = $1 OR c.parent_id = $1) AND t.txn_date > now() - interval '120 days'`, [fixedId]);
+  const ids = rows.filter((t) => matches(it, t)).map((t) => t.id);
+  if (ids.length) {
+    await pool.query(`UPDATE transactions SET category_id=$2, category_source='user', updated_at=now() WHERE id = ANY($1::bigint[])`, [ids, cat.id]);
+  }
+  return true;
+}
+
+/** Link a charge (usually PayBox / Bit) to a fixed payment by hand; itemId null unlinks. */
+export async function linkTxToItem(pool, txId, itemId) {
+  if (!itemId) {
+    await pool.query('UPDATE transactions SET fixed_item_id=NULL WHERE id=$1', [txId]);
+    return true;
+  }
+  const it = (await pool.query('SELECT id, category_id FROM fixed_items WHERE id=$1', [itemId])).rows[0];
+  if (!it) return false;
+  const cat = it.category_id ?? await fixedParent(pool);
+  await pool.query(
+    `UPDATE transactions SET fixed_item_id=$2, category_id=$3, category_source='user', excluded=false, exclude_reason=NULL, updated_at=now() WHERE id=$1`,
+    [txId, it.id, cat]);
+  return true;
+}
+
+/** Old automatic items made from "PAYBOX"/"BIT" would catch every transfer – remove them. */
+export async function removeP2PAutoItems(pool) {
+  await pool.query(`DELETE FROM fixed_items WHERE auto AND NOT user_edited AND pattern ~* '^(paybox|bit|פייבוקס|ביט)'`);
+}
+
+export async function detectFixedItems(pool) {
+  const fixedId = await fixedParent(pool);
+  if (!fixedId) return { added: 0 };
+  const { rows } = await pool.query(
+    `SELECT t.description, t.memo, t.fixed_item_id, t.provider, t.category_id, t.budget_amount, t.txn_date, t.installment_total, c.name AS sub
+       FROM transactions t JOIN categories c ON c.id = t.category_id
+      WHERE NOT t.excluded AND (c.id = $1 OR c.parent_id = $1) AND t.txn_date > now() - interval '120 days'
+      ORDER BY t.txn_date`, [fixedId]);
+  const ignored = new Set((await pool.query('SELECT pattern FROM fixed_items_ignored')).rows.map((r) => norm(r.pattern)));
+  const existing = (await pool.query('SELECT pattern FROM fixed_items')).rows.map((r) => norm(r.pattern));
+  const groups = new Map();
+  for (const t of rows) {
+    if (isP2P(t.description) || t.fixed_item_id) continue;
+    const key = derivePattern(t.description);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  let added = 0;
+  let order = (await pool.query('SELECT COALESCE(max(sort_order), 0) AS m FROM fixed_items')).rows[0].m;
+  for (const [pattern, list] of groups) {
+    const np = norm(pattern);
+    if (ignored.has(np)) continue;
+    // already covered by an item (same word, or an older item with the full description)
+    if (existing.some((e) => e === np || e.includes(np) || np.includes(e))) continue;
+    const last = list.at(-1);
+    // Everything the family keeps under "לקבועים" is treated as a fixed payment.
+    // (A one-off, like a car repair, belongs in another category – or can be removed from the list.)
+    // expected = everything that matched in the latest month (e.g. a mortgage paid in two lines)
+    const lastMonth = ym(last.txn_date);
+    const amount = r2(list.filter((t) => ym(t.txn_date) === lastMonth).reduce((a, t) => a + Number(t.budget_amount || 0), 0));
+    if (amount <= 0) continue;
+    const r = await pool.query(
+      `INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, category_id, sort_order, auto)
+       VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT (lower(pattern)) DO NOTHING`,
+      [prettyName(last.description) || pattern, pattern, amount, dayIL(last.txn_date), last.category_id, ++order]);
+    added += r.rowCount;
+    existing.push(np);
+  }
+  await syncItemCategories(pool);
+  return { added };
+}
+
+/**
+ * One-time repair for items detected by the first version: stable pattern (no changing codes)
+ * and expected amount = all lines of the latest month. Items the family edited are left alone.
+ */
+export async function repairAutoItems(pool) {
+  const items = (await pool.query('SELECT * FROM fixed_items WHERE auto AND NOT user_edited')).rows;
+  for (const it of items) {
+    const pattern = derivePattern(it.pattern);
+    const { rows } = await pool.query(
+      `SELECT budget_amount, txn_date, description, memo FROM transactions
+        WHERE NOT excluded AND txn_date > now() - interval '120 days' ORDER BY txn_date`);
+    const hits = rows.filter((t) => norm(t.description).includes(norm(pattern)) || norm(t.memo).includes(norm(pattern)));
+    if (!hits.length) continue;
+    const lastMonth = ym(hits.at(-1).txn_date);
+    const amount = r2(hits.filter((t) => ym(t.txn_date) === lastMonth).reduce((a, t) => a + Number(t.budget_amount || 0), 0));
+    try {
+      await pool.query('UPDATE fixed_items SET pattern=$2, expected_amount=$3, name=$4 WHERE id=$1',
+        [it.id, pattern, amount > 0 ? amount : it.expected_amount, prettyName(it.name) || it.name]);
+    } catch (e) {
+      if (e.code === '23505') await pool.query('DELETE FROM fixed_items WHERE id=$1', [it.id]); // duplicate of another item
+      else throw e;
+    }
+  }
+}
+
+/** Add one line's payment to the fixed list (from the "➕ קבוע" button). */
+export async function fixedItemFromTx(pool, txId) {
+  const t = (await pool.query('SELECT * FROM transactions WHERE id=$1', [txId])).rows[0];
+  if (!t) return null;
+  const pattern = derivePattern(t.description);
+  await pool.query('DELETE FROM fixed_items_ignored WHERE lower(pattern)=lower($1)', [pattern]);
+  const r = await pool.query(
+    `INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, category_id, sort_order, user_edited)
+     VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT max(sort_order) + 1 FROM fixed_items), 1), true)
+     ON CONFLICT (lower(pattern)) DO NOTHING RETURNING id`,
+    [prettyName(t.description) || pattern, pattern, t.budget_amount, dayIL(t.txn_date), t.category_id]);
+  return r.rowCount ? r.rows[0].id : null;
+}

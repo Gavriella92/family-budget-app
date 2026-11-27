@@ -1,0 +1,71 @@
+import { BANK_SQL_RE } from './providers.js';
+// Income per month, and income vs. expenses.
+const MONTH = `date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem'`;
+
+export async function monthIncome(pool, when = new Date()) {
+  const { rows: sources } = await pool.query(
+    `SELECT s.id, s.name, s.icon, s.expected_amount AS expected, s.patterns, s.sort_order,
+            COALESCE(SUM(t.charged_amount), 0)::numeric(12,2) AS actual, COUNT(t.id)::int AS lines
+       FROM income_sources s
+       LEFT JOIN transactions t ON t.income_source_id = s.id AND t.excluded AND t.exclude_reason = 'income'
+        AND t.budget_date >= ${MONTH} AND t.budget_date < ${MONTH} + interval '1 month'
+      GROUP BY s.id ORDER BY s.sort_order, s.id`, [when]);
+  const other = (await pool.query(
+    `SELECT COALESCE(SUM(charged_amount), 0)::numeric(12,2) AS actual, COUNT(*)::int AS lines
+       FROM transactions WHERE excluded AND exclude_reason = 'income' AND income_source_id IS NULL
+        AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when])).rows[0];
+  const expenses = (await pool.query(
+    `SELECT COALESCE(SUM(budget_amount), 0)::numeric(12,2) AS spent FROM transactions
+      WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when])).rows[0].spent;
+  const total = sources.reduce((s, r) => s + Number(r.actual), 0) + Number(other.actual);
+  const expected = sources.reduce((s, r) => s + Number(r.expected || 0), 0);
+  return {
+    sources,
+    other,
+    total: Math.round(total * 100) / 100,
+    expected,
+    expenses: Number(expenses),
+    balance: Math.round((total - Number(expenses)) * 100) / 100,
+  };
+}
+
+/**
+ * Savings: income minus expenses for the last N months, what can be moved aside now,
+ * and the bank balance with the card charges that haven't left the account yet.
+ */
+export async function savingsOverview(pool, { months = 6, now = new Date(), openMonth } = {}) {
+  const ym = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const cur = openMonth || ym(now);
+  const list = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const [y, m] = cur.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 - i, 15, 10));
+    const inc = await monthIncome(pool, d);
+    list.push({ month: ym(d), income: inc.total, expenses: inc.expenses, saved: inc.balance, current: i === 0 });
+  }
+  // only months that have data count towards the total
+  const withData = list.filter((x) => x.income || x.expenses);
+  const closed = withData.filter((x) => !x.current);
+  const lastClosed = closed.at(-1) || null;
+
+  const bank = (await pool.query(
+    `SELECT provider, account_number, balance, updated_at FROM account_balances WHERE provider ~ '${BANK_SQL_RE}' ORDER BY provider, account_number`)).rows
+    .map((r) => ({ ...r, balance: Number(r.balance) }));
+  // Card purchases that haven't been charged to the bank yet (pending, or charge date still ahead)
+  const upcoming = (await pool.query(
+    `SELECT COALESCE(SUM(budget_amount), 0)::numeric(12,2) AS amount, min(processed_date) FILTER (WHERE processed_date > now()) AS next_date
+       FROM transactions
+      WHERE provider !~ '${BANK_SQL_RE}' AND NOT excluded
+        AND (status = 'pending' OR processed_date > now())`)).rows[0];
+  const bankTotal = bank.reduce((s, r) => s + r.balance, 0);
+  return {
+    months: list,
+    total: Math.round(closed.reduce((s, x) => s + x.saved, 0) * 100) / 100,
+    lastClosed,
+    bank,
+    bankTotal,
+    upcomingCards: Number(upcoming.amount),
+    nextCardCharge: upcoming.next_date,
+    afterCards: Math.round((bankTotal - Number(upcoming.amount)) * 100) / 100,
+  };
+}

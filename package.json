@@ -1,0 +1,21 @@
+{
+  "name": "family-budget",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Family expense tracker on top of israeli-bank-scrapers",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "check": "node src/cli/check.js",
+    "migrate": "node src/cli/migrate.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "israeli-bank-scrapers": "^6.13.0",
+    "pg": "^8.23.1",
+    "puppeteer": "^24.43.1",
+    "web-push": "^3.6.7"
+  }
+}

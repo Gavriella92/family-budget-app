@@ -1,0 +1,409 @@
+// Needs a throwaway Postgres: TEST_DATABASE_URL=postgres://... npm test
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { migrate } from '../src/db.js';
+import { normalizeAccount, storeScrapeResult } from '../src/sync.js';
+
+const url = process.env.TEST_DATABASE_URL;
+let pool;
+
+before(async () => {
+  if (!url) return;
+  pool = new pg.Pool({ connectionString: url });
+  await pool.query('DROP TABLE IF EXISTS app_meta, rules, transactions, sync_runs, categories CASCADE');
+  await migrate(pool);
+  // most tests below reason in purchase-date months; the charge-date test switches mode itself
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode', 'purchase') ON CONFLICT (key) DO UPDATE SET value='purchase'`);
+});
+after(async () => pool && pool.end());
+
+const card = { id: 'visaCal', company: 'visaCal', kind: 'card' };
+const bank = { id: 'hapoalim', company: 'hapoalim', kind: 'bank' };
+const txn = (o) => ({
+  type: 'normal', date: '2026-11-20T10:00:00.000Z', processedDate: '2026-12-10T00:00:00.000Z',
+  originalAmount: -100, originalCurrency: 'ILS', chargedAmount: -100, description: 'אושר עד', status: 'completed', ...o,
+});
+
+test('settlement lines in the bank are excluded, normal ones are not', () => {
+  const rows = normalizeAccount('hapoalim', 'bank', {
+    accountNumber: '12-345-678',
+    txns: [txn({ description: 'מקס איט פיננסים' }), txn({ description: 'כאל' }), txn({ description: 'משכנתא' }), txn({ description: 'מיכאל כהן' })],
+  });
+  assert.deepEqual(rows.map((r) => r.excluded), [true, true, false, false]);
+});
+
+test('identical purchases on the same day get distinct keys', () => {
+  const rows = normalizeAccount('visaCal', 'card', { accountNumber: '5152', txns: [txn({}), txn({})] });
+  assert.notEqual(rows[0].dedupe_key, rows[1].dedupe_key);
+});
+
+test('seed categories', { skip: !url }, async () => {
+  const { rows } = await pool.query('SELECT name, monthly_budget, is_fallback FROM categories WHERE parent_id IS NULL ORDER BY sort_order');
+  assert.equal(rows.length, 7);
+  assert.equal(rows[1].name, 'סופר');
+  assert.equal(rows[1].monthly_budget, null);   // a new family sets its own budgets
+  // the budgets the rest of these tests assume (as a family would set them in the app)
+  await pool.query(`UPDATE categories SET monthly_budget = CASE name WHEN 'לקבועים' THEN 17000 WHEN 'סופר' THEN 5000
+    WHEN 'דלק, מוביט וחניונים' THEN 2000 WHEN 'ביגוד ומסעדות' THEN 1300 WHEN 'בזבוזים משתנים' THEN 1000 END
+    WHERE parent_id IS NULL AND name IN ('לקבועים', 'סופר', 'דלק, מוביט וחניונים', 'ביגוד ומסעדות', 'בזבוזים משתנים')`);
+  assert.equal(rows[5].name, 'מזומן');
+  assert.equal(rows[6].is_fallback, true);
+});
+
+test('re-running a scrape does not duplicate', { skip: !url }, async () => {
+  const res = { success: true, accounts: [{ accountNumber: '5152', txns: [txn({ identifier: 'A1' }), txn({ description: 'פז', chargedAmount: -250 })] }] };
+  const a = await storeScrapeResult(pool, card, res);
+  const b = await storeScrapeResult(pool, card, res);
+  assert.equal(a.inserted.length, 2);
+  assert.equal(b.inserted.length, 0);
+  assert.equal(b.updated, 2);
+});
+
+test('pending purchase becomes completed in place (counted once)', { skip: !url }, async () => {
+  const pending = txn({ description: 'שופרסל', chargedAmount: -321.5, status: 'pending', date: '2026-11-22T08:00:00.000Z' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [pending] }] });
+  const done = { ...pending, status: 'completed', identifier: 'Z9', date: '2026-11-23T00:00:00.000Z' };
+  const r = await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [done] }] });
+  assert.equal(r.inserted.length, 0);
+  assert.equal(r.promoted, 1);
+  const { rows } = await pool.query("SELECT status, identifier FROM transactions WHERE description='שופרסל'");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'completed');
+  assert.equal(rows[0].identifier, 'Z9');
+});
+
+test('installments of the same deal are separate rows', { skip: !url }, async () => {
+  const mk = (n) => txn({ identifier: 'INST1', type: 'installments', description: 'מחסני חשמל', installments: { number: n, total: 3 } });
+  const r = await storeScrapeResult(pool, { id: 'max', company: 'max', kind: 'card' }, { accounts: [{ accountNumber: '3391', txns: [mk(1), mk(2)] }] });
+  assert.equal(r.inserted.length, 2);
+});
+
+test('bank settlement saved as excluded', { skip: !url }, async () => {
+  await storeScrapeResult(pool, bank, { accounts: [{ accountNumber: '12-345-678', txns: [txn({ description: 'מקס איט פיננסים', chargedAmount: -4200 })] }] });
+  const { rows } = await pool.query("SELECT excluded, exclude_reason FROM transactions WHERE provider='hapoalim'");
+  assert.deepEqual(rows[0], { excluded: true, exclude_reason: 'card_settlement' });
+});
+
+// ---- Stage 2: classification and budget ----
+import { classify, matchRule, budgetFields, norm } from '../src/classify.js';
+import { monthSummary } from '../src/budget.js';
+
+test('norm strips quotes so הו"ק matches הוק', () => {
+  assert.ok(norm('הו"ק הלואה קרן').includes(norm('הוק הלו')));
+});
+
+test('more specific rule wins (account+merchant over merchant)', () => {
+  const rules = [
+    { id: 1, priority: 100, merchant_pattern: 'paybox', memo_pattern: null, account_number: null, category_id: 9 },
+    { id: 2, priority: 100, merchant_pattern: 'paybox', memo_pattern: null, account_number: '4580', category_id: 1 },
+  ];
+  assert.equal(matchRule(rules, { description: 'PAYBOX TEL AVIV IL', account_number: '4580' }).id, 2);
+  assert.equal(matchRule(rules, { description: 'PAYBOX TEL AVIV IL', account_number: '3391' }).id, 1);
+});
+
+test('pending zero-amount line uses original amount as estimate', () => {
+  const b = budgetFields({ excluded: false, status: 'pending', charged_amount: 0, original_amount: -100, original_currency: 'USD', txn_date: new Date() });
+  assert.equal(b.is_estimate, true);
+  assert.equal(b.budget_amount, 370);
+  const ils = budgetFields({ excluded: false, status: 'pending', charged_amount: 0, original_amount: -168, original_currency: 'ILS', txn_date: new Date() });
+  assert.equal(ils.budget_amount, 168);
+});
+
+test('installment counts in its charge month', () => {
+  const b = budgetFields({ excluded: false, status: 'completed', charged_amount: -100, installment_number: 3,
+    txn_date: new Date('2026-08-01'), processed_date: new Date('2026-11-10') });
+  assert.equal(b.budget_date.toISOString().slice(0, 7), '2026-11');
+});
+
+test('end to end: classify real-looking lines and summarize the month', { skip: !url }, async () => {
+  process.env.INTERNAL_TRANSFER_PATTERNS = 'דנה כהן';
+  const d = (day) => `2026-09-${String(day).padStart(2, '0')}T10:00:00.000Z`;
+  await storeScrapeResult(pool, { id: 'max', company: 'max', kind: 'card' }, { accounts: [{ accountNumber: '4580', txns: [
+    txn({ description: 'אושר עד', chargedAmount: -1200, date: d(20), identifier: 'm1' }),
+    txn({ description: 'WOLT', chargedAmount: -80, date: d(21), identifier: 'm2' }),
+    txn({ description: 'פז אריאל', chargedAmount: -300, date: d(21), identifier: 'm3' }),
+    txn({ description: 'PAYBOX TEL AVIV IL', chargedAmount: -50, date: d(21), identifier: 'm4' }),
+    txn({ description: 'הראל-ביטוח בריאות', memo: 'הוראת קבע', chargedAmount: -248.73, date: d(10), identifier: 'm5' }),
+    txn({ description: 'כספומט לאומי עסקים', chargedAmount: -4000, date: d(11), identifier: 'm6' }),
+    txn({ description: 'KSP כפר סבא', chargedAmount: 0, originalAmount: -168, originalCurrency: 'ILS', status: 'pending', date: d(26) }),
+    txn({ description: 'PAYPAL *SHEIN', chargedAmount: 29.8, memo: 'ביטול עסקה', date: d(2), identifier: 'm7' }),
+  ] }] });
+  await storeScrapeResult(pool, { id: 'hapoalim', company: 'hapoalim', kind: 'bank' }, { accounts: [{ accountNumber: '12-600-1', txns: [
+    txn({ description: 'לאומי למשכנתאו', chargedAmount: -7423, date: d(1), identifier: 'b1' }),
+    txn({ description: 'הו"ק הלואה קרן', chargedAmount: -2000, date: d(1), identifier: 'b2' }),
+    txn({ description: "העב' לאחר-נייד", memo: 'לטובת: דנה כהן.', chargedAmount: -5470, date: d(23), identifier: 'b3' }),
+    txn({ description: 'קצבת ילדים', chargedAmount: 437, date: d(19), identifier: 'b4' }),
+    txn({ description: 'מקס איט פיננסי', chargedAmount: -8846, date: d(1), identifier: 'b5' }),
+  ] }] });
+  await classify(pool, { sinceDays: 3650 });
+  const got = Object.fromEntries((await pool.query(
+    `SELECT t.description, COALESCE(c.name, t.exclude_reason) AS cat FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
+      WHERE t.identifier LIKE 'm%' OR t.identifier LIKE 'b%' OR t.description='KSP כפר סבא'`)).rows.map((r) => [r.description, r.cat]));
+  assert.equal(got['אושר עד'], 'סופר');
+  assert.equal(got['WOLT'], 'ביגוד ומסעדות');
+  assert.equal(got['פז אריאל'], 'דלק, מוביט וחניונים');
+  assert.equal(got['PAYBOX TEL AVIV IL'], 'אחר'); // PayBox always waits to be tagged
+  assert.equal(got['הראל-ביטוח בריאות'], 'ביטוחים ובריאות');
+  assert.equal(got['כספומט לאומי עסקים'], 'מזומן');
+  assert.equal(got['לאומי למשכנתאו'], 'דיור');
+  assert.equal(got['הו"ק הלואה קרן'], 'הלוואות');
+  assert.equal(got["העב' לאחר-נייד"], 'internal_transfer');
+  assert.equal(got['קצבת ילדים'], 'income');
+  assert.equal(got['מקס איט פיננסי'], 'card_settlement');
+  assert.equal(got['KSP כפר סבא'], 'בזבוזים משתנים');
+
+  const sum = Object.fromEntries((await monthSummary(pool, new Date('2026-09-15'))).map((r) => [r.name, r]));
+  assert.equal(sum['סופר'].spent, 1200);
+  assert.equal(sum['סופר'].remaining, 3800);
+  assert.equal(sum['מזומן'].spent, 4000);
+  assert.equal(sum['לקבועים'].spent, 7423 + 2000 + 248.73);
+});
+
+test('a hand-set category survives re-classification and re-sync', { skip: !url }, async () => {
+  const id = (await pool.query("SELECT id FROM transactions WHERE description='PAYBOX TEL AVIV IL' AND identifier='m4'")).rows[0].id;
+  const fixed = (await pool.query("SELECT id FROM categories WHERE name='לקבועים'")).rows[0].id;
+  await pool.query("UPDATE transactions SET category_id=$2, category_source='user' WHERE id=$1", [id, fixed]);
+  await classify(pool, { sinceDays: 3650 });
+  await storeScrapeResult(pool, { id: 'max', company: 'max', kind: 'card' }, { accounts: [{ accountNumber: '4580', txns: [
+    txn({ description: 'PAYBOX TEL AVIV IL', chargedAmount: -50, date: '2026-09-21T10:00:00.000Z', identifier: 'm4' })] }] });
+  await classify(pool, { sinceDays: 3650 });
+  const r = (await pool.query('SELECT category_id, category_source FROM transactions WHERE id=$1', [id])).rows[0];
+  assert.deepEqual(r, { category_id: fixed, category_source: 'user' });
+});
+
+test('stage-2 fixes: bank income excluded even if stored earlier, ATM beats shop name', { skip: !url }, async () => {
+  // Simulate a row stored by the older code (not excluded).
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, charged_amount)
+    VALUES ('hapoalim','12-600-1','old-income','completed','2026-08-31T10:00:00Z','משכורת-נט',11006,11006),
+           ('max','7127','old-atm','completed','2026-08-07T10:00:00Z','כספומט מחסני הש צופים',-708.9,-708.9),
+           ('hapoalim','12-600-1','old-loan','completed','2026-08-05T10:00:00Z','הלוואה חדשה',30000,30000)`);
+  await classify(pool, { sinceDays: 3650 });
+  const r = Object.fromEntries((await pool.query(
+    `SELECT dedupe_key, COALESCE(c.name, t.exclude_reason) AS cat FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
+      WHERE dedupe_key LIKE 'old-%'`)).rows.map((x) => [x.dedupe_key, x.cat]));
+  assert.deepEqual(r, { 'old-income': 'income', 'old-atm': 'מזומן', 'old-loan': 'income' });
+});
+
+test('built-in rules: sub-sections of fixed, cash beats shop name', { skip: !url }, async () => {
+  const rules = (await pool.query('SELECT r.*, c.name FROM rules r LEFT JOIN categories c ON c.id=r.category_id')).rows;
+  const cat = (description, memo) => matchRule(rules, { description, memo, account_number: '4580' })?.name;
+  assert.equal(cat('MYMAX', 'טעינה'), 'דמי כיס');
+  assert.equal(cat('הראל-ביטוח בריאות', 'הוראת קבע'), 'ביטוחים ובריאות');
+  assert.equal(cat('משהו חדש', 'הוראת קבע'), 'לקבועים');
+  assert.equal(cat('כספומט מחסני הש צופים', null), 'מזומן');
+});
+
+test('summary rolls sub-sections up into their parent', { skip: !url }, async () => {
+  const sum = await monthSummary(pool, new Date('2026-09-15'));
+  const fixed = sum.find((r) => r.name === 'לקבועים');
+  const subTotal = fixed.children.reduce((a, c) => a + c.spent, 0) + fixed.direct_spent;
+  assert.ok(Math.abs(fixed.spent - subTotal) < 0.01);
+  assert.ok(fixed.children.find((c) => c.name === 'דיור').spent >= 7423);
+});
+
+// ---- income ----
+import { matchIncomeSource, incomeMonthDate } from '../src/classify.js';
+import { monthIncome } from '../src/income.js';
+
+test('income: salary at month end counts for next month', () => {
+  assert.equal(ilMonth(incomeMonthDate('2026-10-31T08:00:00Z', 25)), '2026-11');
+  assert.equal(ilMonth(incomeMonthDate('2026-12-28T08:00:00Z', 25)), '2027-01');
+  assert.equal(ilMonth(incomeMonthDate('2026-11-10T08:00:00Z', 25)), '2026-11');
+  assert.equal(ilMonth(incomeMonthDate('2026-10-31T08:00:00Z', 0)), '2026-10');
+});
+function ilMonth(d) { return new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7); }
+
+test('income: sources match by words; own money is not income', { skip: !url }, async () => {
+  // the family names its salaries in the app
+  await pool.query(`INSERT INTO income_sources (name, icon, patterns, sort_order) VALUES
+    ('משכורת יוסי', '💼', 'אלפא', 0), ('משכורת דנה', '💼', 'עמותת בטא', 0)`);
+  const sources = (await pool.query('SELECT * FROM income_sources ORDER BY sort_order')).rows;
+  const name = (row) => sources.find((s) => s.id === matchIncomeSource(sources, row))?.name ?? null;
+  assert.equal(name({ description: 'אלפא טכנולוגיות', memo: 'עבור: כהן יוסי' }), 'משכורת יוסי');
+  assert.equal(name({ description: 'משכורת-נט', memo: 'המבצע: עמותת בטא.' }), 'משכורת דנה');
+  assert.equal(name({ description: 'קצבת ילדים', memo: null }), 'קצבאות');
+  assert.equal(name({ description: 'משכורת-נט', memo: 'המבצע: חברה אחרת' }), 'משכורות');
+  assert.equal(name({ description: 'bit העברת כסף', memo: 'המבצע: שירה' }), 'ביט ופייבוקס שקיבלנו');
+  assert.equal(name({ description: 'החזר ביטוח', memo: null }), null);
+
+  await storeScrapeResult(pool, { id: 'hapoalim', company: 'hapoalim', kind: 'bank' }, { accounts: [{ accountNumber: '12-600-1', txns: [
+    txn({ description: 'אלפא טכנולוגיות', chargedAmount: 20000, date: '2026-07-30T08:00:00Z', identifier: 'i1' }),
+    txn({ description: 'קצבת ילדים', chargedAmount: 437, date: '2026-08-19T08:00:00Z', identifier: 'i2' }),
+    txn({ description: 'מפייבוקס שלי', chargedAmount: 5500, date: '2026-08-10T08:00:00Z', identifier: 'i3' }),
+    txn({ description: 'אושר עד', chargedAmount: -400, date: '2026-08-12T08:00:00Z', identifier: 'i4' }),
+  ] }] });
+  await classify(pool, { sinceDays: 3650 });
+  const inc = await monthIncome(pool, new Date('2026-08-15'));
+  const named = inc.sources.reduce((a, x) => a + Number(x.actual), 0);
+  assert.equal(named, 20000 + 437);                // salary from 30.7 counts in August; own PayBox is not income
+  assert.equal(Number(inc.other.actual), 30000);   // the loan from an earlier test lands in other income
+  assert.ok(inc.expenses >= 400);
+  assert.equal(inc.balance, Math.round((inc.total - inc.expenses) * 100) / 100);
+});
+
+// ---- months by charge date ----
+import { nextChargeDate, budgetContext } from '../src/classify.js';
+
+test('next charge date', () => {
+  const m = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  assert.equal(m(nextChargeDate(2, new Date('2026-11-27T10:00:00Z'))), '2026-12-02');
+  assert.equal(m(nextChargeDate(2, new Date('2026-12-01T10:00:00Z'))), '2026-12-02');
+  assert.equal(m(nextChargeDate(10, new Date('2026-12-15T10:00:00Z'))), '2027-01-10');
+  assert.equal(m(nextChargeDate(31, new Date('2027-02-03T10:00:00Z'))), '2027-02-28');
+});
+
+test('charge-date mode: card lines count in the month the card is charged', { skip: !url }, async () => {
+  await pool.query(`UPDATE app_meta SET value='charge' WHERE key='month_mode'`);
+  const card = { id: 'max', company: 'max', kind: 'card' };
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '9911', txns: [
+    txn({ description: 'אושר עד', chargedAmount: -300, date: '2026-10-20T10:00:00Z', processedDate: '2026-11-02T00:00:00Z', identifier: 'c1' }),
+    txn({ description: 'פז', chargedAmount: -200, date: '2026-09-25T10:00:00Z', processedDate: '2026-10-02T00:00:00Z', identifier: 'c0' }),
+    txn({ description: 'WOLT', chargedAmount: 0, originalAmount: -90, originalCurrency: 'ILS', status: 'pending',
+      date: new Date().toISOString(), processedDate: new Date().toISOString() }),
+  ] }] });
+  await storeScrapeResult(pool, { id: 'hapoalim', company: 'hapoalim', kind: 'bank' }, { accounts: [{ accountNumber: '12-600-1', txns: [
+    txn({ description: 'לאומי למשכנתאו', chargedAmount: -7423, date: '2026-10-01T08:00:00Z', processedDate: '2026-10-01T08:00:00Z', identifier: 'c2' }),
+  ] }] });
+  await classify(pool, { sinceDays: 3650 });
+  const ctx = await budgetContext(pool);
+  assert.equal(ctx.billingDay.get('max|9911'), 2);
+  const month = async (d) => (await pool.query(
+    `SELECT to_char(budget_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') AS m FROM transactions WHERE description=$1 AND account_number IN ('9911','12-600-1') ORDER BY (account_number='9911') DESC, id DESC LIMIT 1`, [d])).rows[0].m;
+  assert.equal(await month('אושר עד'), '2026-11-02');          // bought in October, charged Nov 2 → November
+  assert.equal(await month('לאומי למשכנתאו'), '2026-10-01');   // bank: its own date
+  const pend = await month('WOLT');                            // pending → next charge date (the 2nd)
+  assert.equal(pend.slice(8), '02');
+  await pool.query(`UPDATE app_meta SET value='purchase' WHERE key='month_mode'`);
+  await classify(pool, { sinceDays: 3650 });
+  assert.equal((await month('אושר עד')).slice(0, 7), '2026-10');
+});
+
+// ---- savings ----
+import { savingsOverview } from '../src/income.js';
+test('savings: balances are stored and months add up', { skip: !url }, async () => {
+  await storeScrapeResult(pool, { id: 'hapoalim', company: 'hapoalim', kind: 'bank' },
+    { accounts: [{ accountNumber: '12-600-1', balance: -1234.5, txns: [] }] });
+  const v = await savingsOverview(pool, { months: 3, openMonth: '2026-09' });
+  assert.equal(v.bank[0].balance, -1234.5);
+  assert.equal(v.months.length, 3);
+  assert.equal(v.months.at(-1).month, '2026-09');
+  for (const m of v.months) assert.equal(Math.round(m.saved), Math.round(m.income - m.expenses));
+  assert.equal(v.afterCards, Math.round((v.bankTotal - v.upcomingCards) * 100) / 100);
+});
+
+// ---- fixed payments & forecast ----
+import { fixedStatus, monthForecast, detectFixedItems } from '../src/fixed.js';
+import { notifyFixedChanges } from '../src/notify.js';
+
+test('fixed items: paid / pending / changed, forecast uses max(budget, actual), alerts once', { skip: !url }, async () => {
+  await pool.query(`UPDATE app_meta SET value='purchase' WHERE key='month_mode'`);
+  await pool.query('DELETE FROM fixed_items');
+  const now = new Date();
+  const ym = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const bank = { id: 'hapoalim', company: 'hapoalim', kind: 'bank' };
+  await storeScrapeResult(pool, bank, { accounts: [{ accountNumber: '12-600-9', txns: [
+    txn({ description: 'הוט נט', chargedAmount: -140, date: `${ym}-01T08:00:00Z`, identifier: 'f1' }),
+    txn({ description: 'אלפא טכנולוגיות', chargedAmount: 20000, date: `${ym}-01T08:00:00Z`, identifier: 'f2' }),
+  ] }] });
+  await classify(pool, { sinceDays: 60 });
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, expected_day) VALUES
+    ('הוט', 'הוט נט', 119, 1), ('משכנתא חדשה', 'משכנתא-בדיקה', 7000, 28)`);
+  const st = await fixedStatus(pool, now, { currentMonth: ym, today: new Date(`${ym}-10T10:00:00Z`) });
+  const hot = st.find((i) => i.name === 'הוט');
+  const mort = st.find((i) => i.name === 'משכנתא חדשה');
+  assert.equal(hot.status, 'paid'); assert.equal(hot.paid, 140); assert.equal(hot.changed, true);
+  assert.equal(mort.status, 'pending');
+
+  const f = await monthForecast(pool, now, { currentMonth: ym, today: new Date(`${ym}-10T10:00:00Z`) });
+  assert.equal(f.fixed.pending, 7000);
+  const sup = f.categories.find((c) => c.name === 'סופר');
+  assert.equal(sup.value, Math.max(5000, sup.spent));
+  assert.equal(f.left, Math.round((f.income.total - f.expenses) * 100) / 100);
+
+  const sent = [];
+  const send = async (_p, msg) => { sent.push(msg); return { sent: 1 }; };
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_alert_baseline', 'x') ON CONFLICT DO NOTHING`);
+  await notifyFixedChanges(pool, { send, log: () => {} });
+  await notifyFixedChanges(pool, { send, log: () => {} });
+  assert.equal(sent.filter((m) => m.title.includes('הוט')).length, 1);
+  assert.match(sent[0].body, /140/);
+});
+
+test('fixed detection: subscriptions found from one month, stable words, deleted ones stay deleted', { skip: !url }, async () => {
+  const { detectFixedItems, repairAutoItems } = await import('../src/fixed.js');
+  await pool.query('DELETE FROM fixed_items; DELETE FROM fixed_items_ignored');
+  const card = { id: 'max', company: 'max', kind: 'card' };
+  const now = new Date();
+  const d = (n) => new Date(now.getTime() - n * 864e5).toISOString();
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '3391', txns: [
+    txn({ description: 'SPOTIFY P4982E16C0 STOCKHOLM SE', chargedAmount: -40, date: d(5), identifier: 'sp1' }),
+    txn({ description: 'NETFLIX.COM LOS GATOS NL', chargedAmount: -70, date: d(6), identifier: 'nf1' }),
+    txn({ description: 'הוט מובייל בע"מ', chargedAmount: -99.6, date: d(7), identifier: 'hm1' }),
+    txn({ description: 'הוט מובייל בע"מ', chargedAmount: -15.03, date: d(7), identifier: 'hm2' }),
+    txn({ description: 'מוסך הגליל', chargedAmount: -610, date: d(8), identifier: 'car1' }),
+  ] }] });
+  await classify(pool, { sinceDays: 60 });
+  // an item from the first version: full description, last line only
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, auto) VALUES ('הוט מובייל בע"מ', 'הוט מובייל בע"מ', 15.03, true)`);
+  await repairAutoItems(pool);
+  await detectFixedItems(pool);
+  const items = Object.fromEntries((await pool.query('SELECT pattern, expected_amount FROM fixed_items')).rows.map((r) => [r.pattern, Number(r.expected_amount)]));
+  assert.equal(items.SPOTIFY, 40);
+  assert.equal(items['NETFLIX.COM'], 70);
+  assert.equal(items['הוט מובייל בע"מ'], 114.63);
+  assert.equal(items['מוסך הגליל'], 610);             // everything under לקבועים is a fixed payment
+  // deleting keeps it out
+  const sp = (await pool.query(`SELECT id FROM fixed_items WHERE pattern='SPOTIFY'`)).rows[0].id;
+  await pool.query(`DELETE FROM fixed_items WHERE id=$1`, [sp]);
+  await pool.query(`INSERT INTO fixed_items_ignored (pattern) VALUES ('SPOTIFY')`);
+  await detectFixedItems(pool);
+  assert.equal((await pool.query(`SELECT count(*)::int n FROM fixed_items WHERE pattern='SPOTIFY'`)).rows[0].n, 0);
+});
+
+test('fixed item follows the sub-section its charge was moved to', { skip: !url }, async () => {
+  const { syncItemCategories } = await import('../src/fixed.js');
+  const pool = new pg.Pool({ connectionString: url });
+  const cat = async (n) => (await pool.query('SELECT id FROM categories WHERE name=$1', [n])).rows[0].id;
+  const [top, edu] = [await cat('לקבועים'), await cat('חינוך וחוגים')];
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, category_id, budget_amount)
+    VALUES ('max','1','ik1','completed', now() - interval '2 days','אייקון כס הוק',-159,'ILS',-159,$1,159)`, [edu]);
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, category_id) VALUES ('אייקון','אייקון כס',159,$1)`, [top]);
+  await syncItemCategories(pool);
+  const { rows } = await pool.query(`SELECT category_id FROM fixed_items WHERE pattern='אייקון כס'`);
+  assert.equal(String(rows[0].category_id), String(edu));
+  await pool.end();
+});
+
+test('fixed item matches the same merchant written differently', { skip: !url }, async () => {
+  const { fixedStatus } = await import('../src/fixed.js');
+  const pool = new pg.Pool({ connectionString: url });
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, budget_amount, budget_date)
+    VALUES ('max','1','spx','completed', now(),'SPOTIFY P4E6C0 STOCKHOLM SE',-40,'ILS',-40,40, now())`);
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount) VALUES ('ספוטיפיי','SPOTIFYIL',40) ON CONFLICT DO NOTHING`);
+  const it = (await fixedStatus(pool, new Date())).find((i) => i.pattern === 'SPOTIFYIL');
+  assert.equal(it.status, 'paid');
+  await pool.end();
+});
+
+test('PayBox always waits for tagging; manual fixed item counts only linked transfers', { skip: !url }, async () => {
+  const { fixedStatus, linkTxToItem } = await import('../src/fixed.js');
+  const { classify } = await import('../src/classify.js');
+  const pool = new pg.Pool({ connectionString: url });
+  const fb = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
+  await pool.query(`INSERT INTO rules (match_field, pattern, category_id) SELECT 'merchant', 'paybox', id FROM categories WHERE name='סופר'`).catch(() => {});
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('max','1','pb1','completed', now(),'PAYBOX',-120,'ILS',-120),('max','1','pb2','completed', now(),'PAYBOX',-50,'ILS',-50) RETURNING id`);
+  const [a, b2] = ins.rows.map((r) => r.id);
+  await classify(pool, { ids: [a, b2] });
+  const cats = (await pool.query('SELECT category_id FROM transactions WHERE id = ANY($1::bigint[])', [[a, b2]])).rows;
+  assert.ok(cats.every((r) => String(r.category_id) === String(fb)));
+  const it = (await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount) VALUES ('לק', NULL, 120) RETURNING id`)).rows[0].id;
+  let st = (await fixedStatus(pool, new Date())).find((x) => x.id === it);
+  assert.equal(st.status, 'pending');
+  await linkTxToItem(pool, a, it);
+  await classify(pool, { ids: [a] });
+  st = (await fixedStatus(pool, new Date())).find((x) => x.id === it);
+  assert.equal(st.status, 'paid'); assert.equal(st.paid, 120);
+  await pool.end();
+});

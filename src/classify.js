@@ -1,0 +1,261 @@
+// Classification + budget math for stored transactions.
+import { settlementRegex } from './config.js';
+import { isBankId, BANK_SQL_RE } from './providers.js';
+
+const ILS = new Set(['ILS', 'NIS', '₪', 'ש"ח', 'שח']);
+
+
+/** Lowercase, drop quotes/geresh/dots-in-abbreviations noise, collapse spaces. */
+export function norm(s) {
+  return (s ?? '').toString().toLowerCase().replace(/["'״׳`]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function fxRates() {
+  // Rough rates, only for pending foreign purchases until the real charge arrives.
+  const src = process.env.FX_RATES || 'USD=3.7,EUR=4.0,GBP=4.7';
+  return Object.fromEntries(src.split(',').map((p) => p.split('=')).map(([k, v]) => [k.trim().toUpperCase(), Number(v)]));
+}
+
+/**
+ * Which month a line counts in.
+ *  - "charge" mode (default): card purchases count in the month the card bill is charged
+ *    (e.g. Max on the 2nd). Pending purchases go to the card's next charge date.
+ *  - "purchase" mode: by purchase date (installments still by their charge month).
+ * Bank lines always count on their own date.
+ */
+export async function budgetContext(pool) {
+  const mode = (await pool.query(`SELECT value FROM app_meta WHERE key='month_mode'`)).rows[0]?.value || 'charge';
+  const { rows } = await pool.query(
+    `SELECT provider, account_number,
+            mode() WITHIN GROUP (ORDER BY extract(day FROM processed_date AT TIME ZONE 'Asia/Jerusalem'))::int AS day
+       FROM transactions
+      WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed' AND processed_date IS NOT NULL
+        AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date <> (txn_date AT TIME ZONE 'Asia/Jerusalem')::date
+        AND txn_date > now() - interval '200 days'
+      GROUP BY provider, account_number`);
+  const billingDay = new Map(rows.map((r) => [`${r.provider}|${r.account_number}`, r.day]));
+  return { mode, billingDay, now: new Date() };
+}
+
+const ilParts = (d) => {
+  const s = new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  return { y: Number(s.slice(0, 4)), m: Number(s.slice(5, 7)), d: Number(s.slice(8, 10)) };
+};
+const ilNoon = (y, m, d) => {
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return new Date(`${y}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}T12:00:00+02:00`);
+};
+
+/** The first date on/after `from` whose day-of-month is `day` (Israel time). */
+export function nextChargeDate(day, from) {
+  const f = ilParts(from);
+  if (f.d <= day) return ilNoon(f.y, f.m, day);
+  return f.m === 12 ? ilNoon(f.y + 1, 1, day) : ilNoon(f.y, f.m + 1, day);
+}
+
+function budgetDate(row, ctx) {
+  const isCard = !isBankId(row.provider);
+  if (ctx?.mode === 'charge' && isCard) {
+    const p = row.processed_date && ilParts(row.processed_date);
+    const t = ilParts(row.txn_date);
+    const processedLater = p && (p.y * 400 + p.m * 32 + p.d) > (t.y * 400 + t.m * 32 + t.d);
+    if (row.status === 'completed' && row.processed_date) return new Date(row.processed_date);
+    if (processedLater) return new Date(row.processed_date);
+    const day = ctx.billingDay?.get(`${row.provider}|${row.account_number}`) ?? 2;
+    const from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
+    return nextChargeDate(day, from);
+  }
+  return row.installment_number && row.processed_date ? row.processed_date : row.txn_date;
+}
+
+/**
+ * What a row costs the budget and in which month it counts.
+ * Pending card lines often have charged_amount 0: use the original amount
+ * (converted roughly if foreign) and mark it as an estimate.
+ */
+export function budgetFields(row, ctx = null) {
+  if (row.excluded) return { budget_amount: null, budget_date: row.txn_date, is_estimate: false };
+  let amount = Number(row.charged_amount);
+  let estimate = false;
+  if (row.status === 'pending' && amount === 0 && Number(row.original_amount) !== 0) {
+    const cur = (row.original_currency || 'ILS').toUpperCase();
+    const rate = ILS.has(cur) || ILS.has(row.original_currency) ? 1 : fxRates()[cur];
+    amount = rate ? Number(row.original_amount) * rate : 0;
+    estimate = true;
+  }
+  return { budget_amount: Math.round(-amount * 100) / 100, budget_date: budgetDate(row, ctx), is_estimate: estimate };
+}
+
+/** The month the family is "currently spending in" (where new purchases land). */
+export function openMonth(ctx) {
+  const now = ctx.now || new Date();
+  if (ctx.mode !== 'charge' || !ctx.billingDay.size) return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  // most common billing day among the cards
+  const counts = {};
+  for (const d of ctx.billingDay.values()) counts[d] = (counts[d] || 0) + 1;
+  const day = Number(Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]);
+  return nextChargeDate(day, now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+}
+
+function specificity(r) {
+  // account > merchant > memo; a merchant+memo rule beats merchant-only, which beats memo-only
+  return (r.account_number ? 4 : 0) + (r.merchant_pattern ? 2 : 0) + (r.memo_pattern ? 1 : 0);
+}
+
+/** Pick the best rule for a row, or null. */
+export function matchRule(rules, row) {
+  const desc = norm(row.description);
+  const memo = norm(row.memo);
+  const hits = rules.filter((r) =>
+    (!r.merchant_pattern || desc.includes(norm(r.merchant_pattern))) &&
+    (!r.memo_pattern || memo.includes(norm(r.memo_pattern))) &&
+    (!r.account_number || r.account_number === row.account_number));
+  const byFamily = (r) => (r.created_by && r.created_by !== 'seed' ? 1 : 0);
+  hits.sort((a, b) =>
+    byFamily(b) - byFamily(a) || // rules you made in the app beat the built-in ones
+    specificity(b) - specificity(a) ||
+    a.priority - b.priority ||
+    norm(b.merchant_pattern).length - norm(a.merchant_pattern).length ||
+    a.id - b.id);
+  return hits[0] || null;
+}
+
+function internalTransferRegex() {
+  const src = process.env.INTERNAL_TRANSFER_PATTERNS;
+  return src ? new RegExp(src.split('|').map((x) => x.trim()).filter(Boolean).join('|'), 'i') : null;
+}
+
+/**
+ * (Re)classify rows that a person hasn't set by hand.
+ * Lines excluded by the sync itself (card settlements, bank income) stay excluded.
+ */
+// Money into the bank that is ours moving around, not income.
+const BUILTIN_INTERNAL_IN = /מפייבוקס שלי|מביט שלי|מחשבון חיסכון|פירעון פיקדון|פרעון פקדון/;
+
+/** Which income source a bank credit belongs to (null = "הכנסות אחרות"). */
+export function matchIncomeSource(sources, row) {
+  const text = norm(`${row.description} ${row.memo ?? ''}`);
+  for (const s of sources) {
+    const words = (s.patterns || '').split(/[|,]/).map(norm).filter(Boolean);
+    if (words.some((w) => text.includes(w))) return s.id;
+  }
+  return null;
+}
+
+/** Salary that lands at the end of a month is for the next month's budget. */
+export function incomeMonthDate(txnDate, shiftDay) {
+  const d = new Date(txnDate);
+  const il = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Jerusalem' }));
+  if (shiftDay && il.getDate() >= shiftDay) {
+    // 12:00 on the 1st of the next month, Israel time (safe from DST edges)
+    const y = il.getMonth() === 11 ? il.getFullYear() + 1 : il.getFullYear();
+    const m = (il.getMonth() + 1) % 12;
+    return new Date(`${y}-${String(m + 1).padStart(2, '0')}-01T12:00:00+02:00`);
+  }
+  return d;
+}
+
+export async function incomeShiftDay(pool) {
+  const v = (await pool.query(`SELECT value FROM app_meta WHERE key='income_shift_day'`)).rows[0]?.value;
+  return v === undefined ? 25 : Number(v) || 0;
+}
+
+export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
+  const rules = (await pool.query('SELECT * FROM rules')).rows;
+  const sources = (await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id')).rows;
+  const shiftDay = await incomeShiftDay(pool);
+  const ctx = await budgetContext(pool);
+  const fallback = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0]?.id ?? null;
+  const internal = internalTransferRegex();
+  const settlement = settlementRegex();
+
+  const where = ids
+    ? 'id = ANY($1::bigint[])'
+    : `txn_date >= now() - ($1::int * interval '1 day')`;
+  const { rows } = await pool.query(
+    `SELECT * FROM transactions WHERE ${where}`,
+    [ids ?? sinceDays],
+  );
+
+  let changed = 0;
+  for (const row of rows) {
+    if (row.category_source === 'user') {
+      // Set by hand: keep the choice, only refresh which month/amount it counts as.
+      const b = budgetFields(row, ctx);
+      if (row.exclude_reason === 'income') b.budget_date = incomeMonthDate(row.txn_date, shiftDay);
+      const same = (row.budget_amount === null ? b.budget_amount === null : Number(row.budget_amount) === b.budget_amount) &&
+        row.is_estimate === b.is_estimate && String(row.budget_date) === String(b.budget_date);
+      if (!same) {
+        await pool.query('UPDATE transactions SET budget_amount=$2, budget_date=$3, is_estimate=$4 WHERE id=$1',
+          [row.id, row.excluded && row.exclude_reason !== 'income' ? null : b.budget_amount, b.budget_date, b.is_estimate]);
+        changed++;
+      }
+      continue;
+    }
+    const next = { excluded: row.excluded, exclude_reason: row.exclude_reason, category_id: null, category_source: null, rule_id: null, income_source_id: null };
+    const isBank = isBankId(row.provider);
+    const charged = Number(row.charged_amount);
+    if (isBank && charged > 0) {
+      // Money into the bank: income (salary, allowances, Bit received) unless it's our own money moving.
+      next.excluded = true;
+      const own = matchRule(rules.filter((r) => r.exclude_reason), row);
+      if (own || BUILTIN_INTERNAL_IN.test(row.description) || (internal && internal.test(`${row.description} ${row.memo ?? ''}`))) {
+        next.exclude_reason = 'internal_transfer';
+        next.rule_id = own?.id ?? null;
+      } else {
+        next.exclude_reason = 'income';
+        next.income_source_id = matchIncomeSource(sources, row);
+      }
+    } else if (isBank && charged < 0 && settlement.test(row.description)) {
+      next.excluded = true;
+      next.exclude_reason = 'card_settlement';
+    } else if (internal && isBank && internal.test(`${row.description} ${row.memo ?? ''}`)) {
+      next.excluded = true;
+      next.exclude_reason = 'internal_transfer';
+    } else {
+      next.excluded = false;
+      next.exclude_reason = null;
+      // PayBox / Bit: the card only says "PAYBOX", so the family tags every transfer by hand.
+      const rule = isP2P(row.description) ? null : matchRule(rules, row);
+      if (rule?.exclude_reason) {
+        next.excluded = true;
+        next.exclude_reason = rule.exclude_reason;
+        next.rule_id = rule.id;
+      } else if (rule) {
+        next.category_id = rule.category_id;
+        next.category_source = 'rule';
+        next.rule_id = rule.id;
+      } else {
+        next.category_id = fallback;
+        next.category_source = 'fallback';
+      }
+    }
+    const b = budgetFields({ ...row, ...next }, ctx);
+    if (next.exclude_reason === 'income') b.budget_date = incomeMonthDate(row.txn_date, shiftDay);
+    const same = row.excluded === next.excluded && row.exclude_reason === next.exclude_reason &&
+      (row.income_source_id ?? null) === next.income_source_id &&
+      row.category_id === next.category_id && row.category_source === next.category_source &&
+      row.rule_id === next.rule_id &&
+      (row.budget_amount === null ? b.budget_amount === null : Number(row.budget_amount) === b.budget_amount) &&
+      row.is_estimate === b.is_estimate && String(row.budget_date) === String(b.budget_date);
+    if (same) continue;
+    await pool.query(
+      `UPDATE transactions SET excluded=$2, exclude_reason=$3, category_id=$4, category_source=$5, rule_id=$6,
+         budget_amount=$7, budget_date=$8, is_estimate=$9, income_source_id=$10, updated_at=now() WHERE id=$1`,
+      [row.id, next.excluded, next.exclude_reason, next.category_id, next.category_source, next.rule_id,
+        b.budget_amount, b.budget_date, b.is_estimate, next.income_source_id],
+    );
+    changed++;
+  }
+  return { checked: rows.length, changed };
+}
+
+const P2P = /paybox|פייבוקס|(^|[^a-z])bit([^a-z]|$)|(^|\s)ביט(\s|$)/i;
+export function isP2P(description) {
+  return P2P.test(description || '');
+}
+/** A memo worth matching on (not "?", "-", "8" …). */
+export function meaningfulMemo(memo) {
+  const m = norm(memo);
+  return m.replace(/[^\p{L}]/gu, '').length >= 2 ? m : null;
+}
