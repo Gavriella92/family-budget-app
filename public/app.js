@@ -74,7 +74,8 @@ async function api(path, opts = {}) {
   return data;
 }
 
-const barClass = (pct) => (pct >= 100 ? 'bad' : pct >= 85 ? 'warn' : '');
+// red only when really over the budget; amber when getting close
+const barClass = (pct) => (pct > 100.5 ? 'bad' : pct >= 85 ? 'warn' : '');
 
 function ring(pct) {
   const r = 50; const c = 2 * Math.PI * r;
@@ -500,7 +501,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
     <div class="subrow head"><span class="e">${esc(icon)}</span>
       <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${lines}</span> ${flag} ${diffFlag}</span>
         <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
-        ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}</div>
+        ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}</div>
       <span class="chev small">‹</span></div>
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${items.length ? `<div class="fixed-items">${items.map(fixedItemRow).join('')}</div>` : ''}
