@@ -4,39 +4,47 @@ import { sendToAll } from './push.js';
 const n = (x) => Math.round(Number(x)).toLocaleString('he-IL');
 const MAX_SINGLE = 4; // more new lines than this in one sync → one combined notification
 
-function summaryLines(summary) {
+// One short line per category: "🛒 סופר: נשאר 1,200" / "⚠️ ביגוד ומסעדות: חריגה 230"
+function statusLine(r) {
+  const icon = r.icon ? `${r.icon} ` : '';
+  if (r.budget === null) return `${icon}${r.name}: הוצא ‏${n(r.spent)}`;
+  return r.remaining >= 0 ? `${icon}${r.name}: נשאר ‏${n(r.remaining)}` : `${icon}${r.name}: ⚠️ חריגה ‏${n(-r.remaining)}`;
+}
+
+function summaryLines(summary, skipId = null) {
   return summary
+    .filter((r) => String(r.id) !== String(skipId))
     .filter((r) => r.budget !== null || (Number(r.spent) !== 0 && !r.is_fallback))
-    .map(formatSummaryLine);
+    .map(statusLine);
 }
 
 /** Build the notification for one new expense (exported for tests). */
 export function buildExpenseMessage(row, summary) {
   const { top: cat, child } = findInSummary(summary, row.category_id);
   const amount = `‏${n(row.budget_amount)} ₪${row.is_estimate ? ' (משוער)' : ''}`;
-  const lines = summaryLines(summary);
+  const where = `ב„${row.description}”`;
   if (!cat || cat.is_fallback) {
     return {
-      title: 'הוצאה חדשה – לאיזו קטגוריה?',
-      body: [`${row.description} ${amount} · לחצו לבחירת קטגוריה`, ...lines].join('\n'),
+      title: `❓ ${amount} ${where}`,
+      body: ['לאיזו קטגוריה? לחצו לבחירה', '', 'מצב החודש:', ...summaryLines(summary)].join('\n'),
       url: `/#tx/${row.id}`,
       tag: `tx-${row.id}`,
     };
   }
-  const status = cat.budget === null ? `הוצאו החודש ${n(cat.spent)}` : `נוצלו ${n(cat.spent)} מתוך ${n(cat.budget)}`;
-  const where = child ? ` (${child.name})` : '';
+  const catName = `${cat.icon ? `${cat.icon} ` : ''}${cat.name}${child ? ` › ${child.name}` : ''}`;
+  let status;
+  if (cat.budget === null) status = `הוצאתם החודש ‏${n(cat.spent)} ₪`;
+  else if (cat.remaining >= 0) status = `נוצלו ‏${n(cat.spent)} מתוך ‏${n(cat.budget)} · נשאר ‏${n(cat.remaining)} ₪`;
+  else status = `נוצלו ‏${n(cat.spent)} מתוך ‏${n(cat.budget)} · ⚠️ חריגה ‏${n(-cat.remaining)} ₪`;
+  const others = summaryLines(summary, cat.id);
   return {
-    title: `${cat.icon ? `${cat.icon} ` : ''}הוצאה חדשה ב${cat.name}${where}`,
-    body: [`${row.description} ${amount} · ${status}`, ...lines.filter((l) => !l.startsWith(`${cat.name}:`))].join('\n'),
+    title: `${amount} ${where}`,
+    body: [`${catName}`, status, ...(others.length ? ['', 'שאר הקטגוריות:', ...others] : [])].join('\n'),
     url: `/#tx/${row.id}`,
     tag: `tx-${row.id}`,
   };
 }
 
-/**
- * Notify about lines that appeared since the last time. The first run only sets
- * a baseline (so you don't get hundreds of notifications for old history).
- */
 /**
  * Test notification that looks exactly like a real one: the latest real expense in a category
  * with a budget (not a fixed payment), shown against this month's numbers.
@@ -53,7 +61,7 @@ export async function buildSampleMessage(pool) {
   const row = rows[0];
   if (!row) return null;
   const msg = buildExpenseMessage(row, await monthSummary(pool, row.budget_date || new Date()));
-  return { ...msg, title: `🧪 דוגמה · ${msg.title}`, tag: 'test' };
+  return { ...msg, title: `🧪 דוגמה: ${msg.title}`, tag: 'test' };
 }
 
 export async function notifyNew(pool, { send = sendToAll, log = console.log } = {}) {
