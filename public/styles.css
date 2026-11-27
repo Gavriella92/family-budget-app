@@ -395,3 +395,10 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 #sheet .seg input { width: 18px; height: 18px; accent-color: var(--brand); margin: 0; }
 #sheet .hint { font-size: 13px; color: var(--muted); margin-top: -4px; }
 #sheet .btn { margin: 0; }
+#sheet .seg { background: none; padding: 0; grid-template-columns: 1fr; display: grid; }
+#sheet .emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+#sheet .emo { font-size: 22px; height: 44px; border-radius: 12px; border: 2px solid transparent; background: var(--bg2); cursor: pointer; padding: 0; }
+#sheet .emo.on { border-color: var(--brand); background: var(--brand-soft); }
+#sheet .error { color: var(--red); font-weight: 700; font-size: 14px; min-height: 0; }
+#sheet .error:empty { display: none; }
+#sheet .btn.danger { color: #fff; background: linear-gradient(135deg, #ef5b5f, #d9363b); box-shadow: 0 8px 20px rgba(229, 72, 77, .25); }

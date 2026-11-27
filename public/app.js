@@ -179,17 +179,18 @@ async function screenAccounts(arg) {
   };
   $app.querySelectorAll('[data-rename]').forEach((b) => {
     b.onclick = async () => {
-      const label = prompt('איך לקרוא לחשבון הזה? (למשל: כאל של דנה)', b.dataset.cur);
-      if (label === null) return;
-      await api('/api/account-labels', { method: 'POST', body: { id: b.dataset.rename, label } });
-      setProviders((await api('/api/me')).providers);
-      toast('✅ נשמר'); render(); updateSyncChip();
+      formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'label', label: 'איך לקרוא לו באפליקציה', value: b.dataset.cur, placeholder: 'למשל: כאל של דנה' }],
+        onSubmit: async (v) => {
+          await api('/api/account-labels', { method: 'POST', body: { id: b.dataset.rename, label: v.label } });
+          setProviders((await api('/api/me')).providers);
+          toast('✅ נשמר'); render(); updateSyncChip();
+        } });
     };
   });
 
   $app.querySelectorAll('[data-delacc]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm(`להסיר את ${b.dataset.name}? ההוצאות שכבר נמשכו נשארות.`)) return;
+      if (!(await confirmSheet({ title: `להסיר את ${b.dataset.name}?`, text: 'ההוצאות שכבר נמשכו נשארות באפליקציה.', ok: 'הסרה', danger: true }))) return;
       await api(`/api/accounts/${b.dataset.delacc}`, { method: 'DELETE' });
       setProviders((await api('/api/me')).providers); render();
     };
@@ -512,17 +513,80 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 
 // A line in "לקבועים" that isn't an expected monthly payment (e.g. removed from the list):
 // shown in the same list, marked as one-off, with a button to make it monthly.
+// ---------- sheets (instead of the browser's prompt/confirm boxes) ----------
+const EMOJIS = ['📁', '🛒', '🍽️', '⛽', '🚗', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
+function openSheet(inner, { onClose } = {}) {
+  document.getElementById('sheet')?.remove();
+  const el = document.createElement('div');
+  el.id = 'sheet';
+  el.innerHTML = `<div class="sheet-bg"></div><form class="sheet" autocomplete="off"><div class="grip"></div>${inner}</form>`;
+  document.body.appendChild(el);
+  const close = () => { el.classList.remove('on'); setTimeout(() => el.remove(), 200); onClose?.(); };
+  requestAnimationFrame(() => el.classList.add('on'));
+  el.querySelector('.sheet-bg').onclick = close;
+  el.querySelectorAll('[data-close]').forEach((b) => { b.onclick = close; });
+  return { el, form: el.querySelector('form'), close };
+}
+
+/**
+ * A small form in a bottom sheet. fields: [{ name, label, type: text|number|password|emoji|select, value, placeholder, options, hint, required }]
+ * onSubmit(values) may throw – the message shows in the sheet.
+ */
+function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit }) {
+  const field = (f) => {
+    if (f.type === 'emoji') {
+      const v = f.value || EMOJIS[0];
+      return `<div class="lbl">${esc(f.label)}</div>
+        <div class="emojis">${EMOJIS.map((e) => `<button type="button" class="emo ${e === v ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
+        <input type="hidden" name="${f.name}" value="${esc(v)}">`;
+    }
+    if (f.type === 'select') {
+      return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+    }
+    const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : 'text';
+    return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0"' : ''} ${f.required ? 'required' : ''}
+      ${f.type === 'password' ? 'autocomplete="new-password" minlength="8"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(f.value ?? '')}"></label>
+      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
+  };
+  const { el, form, close } = openSheet(`
+    <h3>${esc(title)}</h3>${intro ? `<div class="hint" style="margin-top:-4px">${esc(intro)}</div>` : ''}
+    ${fields.map(field).join('')}
+    <div class="error" id="shErr"></div>
+    <button class="btn brand block" type="submit">${esc(submit)}</button>
+    <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  el.querySelectorAll('[data-emo]').forEach((b) => {
+    b.onclick = () => {
+      el.querySelectorAll('[data-emo]').forEach((x) => x.classList.toggle('on', x === b));
+      b.closest('form').querySelector('input[type=hidden]').value = b.dataset.emo;
+    };
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    try { await onSubmit(values); close(); } catch (err) { el.querySelector('#shErr').textContent = err.message; btn.disabled = false; }
+  };
+  setTimeout(() => form.querySelector('input:not([type=hidden]), select')?.focus(), 250);
+}
+
+/** Yes/no in a bottom sheet → Promise<boolean> */
+function confirmSheet({ title, text = '', ok = 'אישור', danger = false }) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const { form, close } = openSheet(`
+      <h3>${esc(title)}</h3>${text ? `<div class="hint" style="font-size:15px;color:var(--ink2)">${esc(text)}</div>` : ''}
+      <button class="btn ${danger ? 'danger' : 'brand'} block" type="submit">${esc(ok)}</button>
+      <button class="btn ghost block" type="button" data-close>ביטול</button>`, { onClose: () => { if (!answered) resolve(false); } });
+    form.onsubmit = (e) => { e.preventDefault(); answered = true; resolve(true); close(); };
+  });
+}
+
 // Bottom sheet: add a fixed payment (by a word in the charge, or PayBox/Bit marked by hand)
 function fixedItemSheet({ manual = false, tx = null, onDone } = {}) {
-  document.getElementById('sheet')?.remove();
   const top = topLevel().find((c) => c.name === 'לקבועים');
   const day = tx ? new Date(tx.txn_date).toLocaleDateString('en-GB', { day: 'numeric', timeZone: 'Asia/Jerusalem' }) : '';
   const amount = tx ? Math.round(Math.abs(Number(tx.budget_amount ?? tx.charged_amount))) : '';
-  const el = document.createElement('div');
-  el.id = 'sheet';
-  el.innerHTML = `<div class="sheet-bg"></div>
-    <form class="sheet" autocomplete="off">
-      <div class="grip"></div>
+  const { el, form: f, close } = openSheet(`
       <h3>📋 תשלום קבוע חדש</h3>
       <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${tx && !manual ? esc(tx.description) : ''}"></label>
       <div class="two">
@@ -539,14 +603,7 @@ function fixedItemSheet({ manual = false, tx = null, onDone } = {}) {
       <div class="hint">${manual ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.'}</div>
       <div class="error" id="shErr"></div>
       <button class="btn brand block" type="submit">הוספה</button>
-      <button class="btn ghost block" type="button" id="shCancel">ביטול</button>
-    </form>`;
-  document.body.appendChild(el);
-  const f = el.querySelector('form');
-  const close = () => { el.classList.remove('on'); setTimeout(() => el.remove(), 200); };
-  requestAnimationFrame(() => el.classList.add('on'));
-  el.querySelector('.sheet-bg').onclick = close;
-  el.querySelector('#shCancel').onclick = close;
+      <button class="btn ghost block" type="button" data-close>ביטול</button>`);
   f.querySelectorAll('input[name=how]').forEach((r) => { r.onchange = () => {
     const m = f.how.value === 'manual';
     f.querySelector('.wordbox').hidden = m;
@@ -1190,9 +1247,11 @@ async function screenSettings() {
   };
   $app.querySelectorAll('[data-addsub]').forEach((b) => {
     b.onclick = async () => {
-      const name = prompt('שם התת־נושא:'); if (!name) return;
-      const icon = prompt('אימוג׳י (לא חובה):', '📌') || '';
-      try { await api('/api/categories', { method: 'POST', body: { name, icon, parent_id: Number(b.dataset.addsub) } }); await loadCategories(); render(); } catch (e) { toast(e.message); }
+      formSheet({ title: '＋ תת־נושא חדש', fields: [
+          { name: 'name', label: 'שם', placeholder: 'למשל: חוגים, ביטוחים', required: true },
+          { name: 'icon', label: 'אייקון', type: 'emoji', value: '📌' }],
+        submit: 'הוספה',
+        onSubmit: async (v) => { await api('/api/categories', { method: 'POST', body: { name: v.name, icon: v.icon, parent_id: Number(b.dataset.addsub) } }); await loadCategories(); render(); } });
     };
   });
   $app.querySelectorAll('[data-mode]').forEach((b) => {
@@ -1226,7 +1285,10 @@ async function screenSettings() {
     toast(r.added ? `נוספו ${r.added} תשלומים` : 'לא נמצאו תשלומים חדשים'); render();
   };
   $app.querySelectorAll('[data-delfix]').forEach((b) => {
-    b.onclick = async () => { await api(`/api/fixed-items/${b.dataset.delfix}`, { method: 'DELETE' }); render(); };
+    b.onclick = async () => {
+      if (!(await confirmSheet({ title: 'להסיר את התשלום הקבוע?', text: 'הוא לא יתווסף שוב לבד. החיובים עצמם נשארים.', ok: 'הסרה', danger: true }))) return;
+      await api(`/api/fixed-items/${b.dataset.delfix}`, { method: 'DELETE' }); render();
+    };
   });
   document.getElementById('saveIncome').onclick = async () => {
     for (const inp of $app.querySelectorAll('[data-expected]')) {
@@ -1243,36 +1305,45 @@ async function screenSettings() {
     toast('✅ ההכנסות נשמרו');
   };
   document.getElementById('addSrc').onclick = async () => {
-    const name = prompt('שם מקור ההכנסה (למשל: עבודה צדדית):'); if (!name) return;
-    const patterns = prompt('איך זה מופיע בבנק? (מילה מתוך שורת הזיכוי)', '') || '';
-    try { await api('/api/income-sources', { method: 'POST', body: { name, patterns, icon: '💰' } }); render(); } catch (e) { toast(e.message); }
+    formSheet({ title: '💼 מקור הכנסה חדש', fields: [
+        { name: 'name', label: 'שם', placeholder: 'למשל: משכורת דנה, עבודה צדדית', required: true },
+        { name: 'expected', label: 'כמה נכנס בחודש (בערך)', type: 'number', placeholder: '₪ – לא חובה' },
+        { name: 'patterns', label: 'מילה שמופיעה בשורת הזיכוי בבנק', placeholder: 'למשל: שם המעסיק', hint: 'כך האפליקציה תזהה את ההכנסה לבד. אפשר כמה מילים עם | ביניהן.' },
+        { name: 'icon', label: 'אייקון', type: 'emoji', value: '💼' }],
+      submit: 'הוספה',
+      onSubmit: async (v) => { await api('/api/income-sources', { method: 'POST', body: { name: v.name, patterns: v.patterns, icon: v.icon, expected_amount: v.expected || null } }); render(); } });
   };
   $app.querySelectorAll('[data-delsrc]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm('למחוק את מקור ההכנסה? הזיכויים שלו יעברו ל„הכנסות אחרות”.')) return;
+      if (!(await confirmSheet({ title: 'למחוק את מקור ההכנסה?', text: 'הזיכויים שלו יעברו ל„הכנסות אחרות”.', ok: 'מחיקה', danger: true }))) return;
       await api(`/api/income-sources/${b.dataset.delsrc}`, { method: 'DELETE' }); render();
     };
   });
   document.getElementById('addCat').onclick = async () => {
-    const name = prompt('שם הקטגוריה:'); if (!name) return;
-    const icon = prompt('אימוג׳י (לא חובה):', '📁') || '';
-    try { await api('/api/categories', { method: 'POST', body: { name, icon } }); await loadCategories(); render(); } catch (e) { toast(e.message); }
+    formSheet({ title: '＋ קטגוריה חדשה', fields: [
+        { name: 'name', label: 'שם', placeholder: 'למשל: חיות מחמד, חופשות', required: true },
+        { name: 'budget', label: 'תקציב חודשי', type: 'number', placeholder: '₪ – לא חובה' },
+        { name: 'icon', label: 'אייקון', type: 'emoji', value: '📁' }],
+      submit: 'הוספה',
+      onSubmit: async (v) => { await api('/api/categories', { method: 'POST', body: { name: v.name, icon: v.icon, monthly_budget: v.budget || null } }); await loadCategories(); render(); } });
   };
   $app.querySelectorAll('[data-delcat]').forEach((b) => {
     b.onclick = async () => {
       const c = categories.find((x) => String(x.id) === b.dataset.delcat);
-      if (!confirm(`למחוק את „${c?.name}”? ההוצאות שלו יעברו לקטגוריה הראשית.`)) return;
+      if (!(await confirmSheet({ title: `למחוק את „${c?.name}”?`, text: 'ההוצאות שלה יעברו לקטגוריה הראשית.', ok: 'מחיקה', danger: true }))) return;
       await api(`/api/categories/${b.dataset.delcat}`, { method: 'DELETE' }); await loadCategories(); render();
     };
   });
   document.getElementById('addUser').onclick = async () => {
-    const name = prompt('שם בן המשפחה:'); if (!name) return;
-    const password = prompt(`סיסמה ל${name} (8 תווים לפחות):`); if (!password) return;
-    try { await api('/api/users', { method: 'POST', body: { name, password } }); toast(`✅ ${name} יכול/ה להיכנס עכשיו`); render(); } catch (e) { toast(e.message); }
+    formSheet({ title: '👨‍👩‍👧 בן משפחה חדש', intro: 'כל אחד נכנס עם שם וסיסמה משלו, ורואה את אותם נתונים.', fields: [
+        { name: 'name', label: 'שם', required: true },
+        { name: 'password', label: 'סיסמה (8 תווים לפחות)', type: 'password', required: true }],
+      submit: 'הוספה',
+      onSubmit: async (v) => { await api('/api/users', { method: 'POST', body: v }); toast(`✅ ${v.name} יכול/ה להיכנס עכשיו`); render(); } });
   };
   document.getElementById('myPassword').onclick = async () => {
-    const password = prompt('סיסמה חדשה (8 תווים לפחות):'); if (!password) return;
-    try { await api('/api/users', { method: 'POST', body: { name: me.name, password } }); toast('🔑 הסיסמה עודכנה'); } catch (e) { toast(e.message); }
+    formSheet({ title: '🔑 סיסמה חדשה', fields: [{ name: 'password', label: 'סיסמה חדשה (8 תווים לפחות)', type: 'password', required: true }],
+      onSubmit: async (v) => { await api('/api/users', { method: 'POST', body: { name: me.name, password: v.password } }); toast('🔑 הסיסמה עודכנה'); } });
   };
   $app.querySelectorAll('[data-delrule]').forEach((b) => {
     b.onclick = async () => { await api(`/api/rules/${b.dataset.delrule}`, { method: 'DELETE' }); toast('הכלל נמחק'); render(); };
