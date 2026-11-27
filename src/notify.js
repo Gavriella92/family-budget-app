@@ -37,6 +37,25 @@ export function buildExpenseMessage(row, summary) {
  * Notify about lines that appeared since the last time. The first run only sets
  * a baseline (so you don't get hundreds of notifications for old history).
  */
+/**
+ * Test notification that looks exactly like a real one: the latest real expense in a category
+ * with a budget (not a fixed payment), shown against this month's numbers.
+ */
+export async function buildSampleMessage(pool) {
+  const { rows } = await pool.query(
+    `SELECT t.* FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
+      WHERE NOT t.excluded AND t.budget_amount > 0 AND NOT c.is_fallback
+        AND COALESCE(pc.name, c.name) <> 'לקבועים'
+        AND COALESCE(pc.monthly_budget, c.monthly_budget) IS NOT NULL
+      ORDER BY t.txn_date DESC, t.id DESC LIMIT 1`);
+  const row = rows[0];
+  if (!row) return null;
+  const msg = buildExpenseMessage(row, await monthSummary(pool, row.budget_date || new Date()));
+  return { ...msg, title: `🧪 דוגמה · ${msg.title}`, tag: 'test' };
+}
+
 export async function notifyNew(pool, { send = sendToAll, log = console.log } = {}) {
   const base = await pool.query(`SELECT value FROM app_meta WHERE key='notify_baseline'`);
   if (!base.rowCount) {

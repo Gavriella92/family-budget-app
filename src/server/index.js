@@ -605,7 +605,9 @@ async function api(req, res, url, user) {
   }
 
   if (p === '/api/push/test' && m === 'POST') {
-    const r = await sendToAll(pool, { title: 'בדיקת התראה ✅', body: `${user.name} שלח/ה בדיקה. ככה ייראו ההתראות על הוצאות.`, url: '/#month', tag: 'test' });
+    const { buildSampleMessage } = await import('../notify.js');
+    const sample = await buildSampleMessage(pool);
+    const r = await sendToAll(pool, sample || { title: 'בדיקת התראה ✅', body: `${user.name} שלח/ה בדיקה. כשתהיה הוצאה, ההתראה תראה את הקטגוריה ומה נשאר בכל התקציבים.`, url: '/#month', tag: 'test' });
     return send(res, 200, r);
   }
 

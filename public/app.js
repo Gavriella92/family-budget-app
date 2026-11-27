@@ -1116,7 +1116,7 @@ async function screenSettings() {
     <div class="card form">
       <div>${pushOn === 'on' ? '✅ התראות פעילות במכשיר הזה' : pushOn === 'denied' ? '🚫 ההתראות חסומות בהגדרות של Chrome לאתר הזה' : pushOn === 'unsupported' ? 'המכשיר לא תומך בהתראות. באנדרואיד: Chrome ← ⋮ ← הוספה למסך הבית.' : 'ההתראות כבויות במכשיר הזה'}</div>
       ${pushOn === 'off' ? '<button class="btn brand block" id="enablePush">הפעלת התראות</button>' : ''}
-      ${pushOn === 'on' ? '<button class="btn ghost block" id="testPush">שליחת התראת בדיקה</button>' : ''}
+      ${pushOn === 'on' ? '<button class="btn ghost block" id="testPush">🧪 שליחת התראה לדוגמה</button>' : ''}
     </div>
       </div>
     </div>
@@ -1235,7 +1235,7 @@ async function screenSettings() {
   });
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
   document.getElementById('testPush')?.addEventListener('click', async () => {
-    const r = await api('/api/push/test', { method: 'POST' }); toast(`נשלח ל-${r.sent} מכשירים`);
+    const r = await api('/api/push/test', { method: 'POST' }); toast(`🧪 נשלחה התראה לדוגמה ל־${r.sent} מכשירים`);
   });
   document.getElementById('saveBudgets').onclick = async () => {
     for (const inp of $app.querySelectorAll('[data-budget]')) {
