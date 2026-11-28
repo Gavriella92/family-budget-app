@@ -621,7 +621,8 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
       </div>
-      <label>תת־נושא<select name="cat">${fixedCatOptions(item?.category_id ?? top?.id)}</select></label>
+      <label>תת־נושא<select name="cat">${fixedCatOptions(item?.category_id ?? top?.id)}<option value="__new">＋ תת־נושא חדש…</option></select></label>
+      <label class="newcat" hidden>שם התת־נושא החדש<input name="newcat" type="text" placeholder="למשל: חוגים, חיות מחמד"></label>
       <div class="lbl">איך מזהים את החיוב?</div>
       <div class="seg">
         <label><input type="radio" name="how" value="word" ${manual ? '' : 'checked'}><span>🔎 לפי מילה מהחיוב</span></label>
@@ -646,13 +647,28 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
     f.querySelector('.wordbox').hidden = m;
     f.querySelector('.hint').textContent = m ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.';
   }; });
+  f.cat.onchange = () => {
+    const isNew = f.cat.value === '__new';
+    f.querySelector('.newcat').hidden = !isNew;
+    if (isNew) f.newcat.focus();
+  };
   f.name.oninput = () => { if (!f.pattern.dataset.touched) f.pattern.value = f.name.value; };
   f.pattern.oninput = () => { f.pattern.dataset.touched = '1'; };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const isManual = f.how.value === 'manual';
+    let catId = f.cat.value || null;
+    if (catId === '__new') {
+      const nm = f.newcat.value.trim();
+      if (!nm) { el.querySelector('#shErr').textContent = 'כתבו שם לתת־הנושא החדש'; return; }
+      try {
+        const r = await api('/api/categories', { method: 'POST', body: { name: nm, icon: '📌', parent_id: top.id } });
+        await loadCategories();
+        catId = r.id ?? categories.find((c) => c.name === nm && String(c.parent_id) === String(top.id))?.id;
+      } catch (err) { el.querySelector('#shErr').textContent = err.message; return; }
+    }
     const body = { name: f.name.value.trim(), expected_amount: f.amount.value || null, expected_day: f.day.value || null,
-      category_id: f.cat.value || null, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()) };
+      category_id: catId, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()) };
     if (tx) body.linkTx = tx.id;
     try {
       if (item) {
