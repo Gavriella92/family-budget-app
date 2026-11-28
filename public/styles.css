@@ -438,3 +438,9 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 .actions.logout { margin-top: 22px; }
 .set-sec.page { margin-top: 0; }
 .set-sec.page .set-body { border-top: 0; padding-top: 4px; }
+button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-align: start; }
+.fx-gh .fold { display: inline-block; margin-inline-start: 6px; transform: rotate(-90deg); transition: transform .15s; }
+.fx-group.shut .fold { transform: none; }
+.fx-group.shut .fx-row { display: none; }
+.fx-group.shut .fx-gh { padding-bottom: 10px; }
+.fx-row[hidden], .fx-group[hidden] { display: none; }

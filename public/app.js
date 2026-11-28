@@ -692,7 +692,7 @@ function fixedGroups(items) {
   if (orphan.length) groups.at(-1).list.push(...orphan);
   return groups.filter((g) => g.list.length).map(({ c, list }) => `
     <div class="fx-group">
-      <div class="fx-gh"><span>${esc(c.icon || '📌')} ${c.id === top.id ? 'בלי תת־נושא' : esc(c.name)}</span><small>${list.length} · ${ils(list.reduce((a, i) => a + (i.expected || 0), 0))}</small></div>
+      <button class="fx-gh" type="button" data-fold><span>${esc(c.icon || '📌')} ${c.id === top.id ? 'בלי תת־נושא' : esc(c.name)}</span><small>${list.length} · ${ils(list.reduce((a, i) => a + (i.expected || 0), 0))} <span class="fold">‹</span></small></button>
       ${list.map((i) => `
       <button class="fx-row" type="button" data-editfix="${i.id}" data-q="${esc(`${i.name} ${i.pattern || ''} ${c.name}`.toLowerCase())}">
         <span class="st">${FI_ICON[i.status] || '⏳'}</span>
@@ -737,15 +737,16 @@ function ruleSheet(r) {
 }
 
 // Saved rules grouped by where they send the shop
-function ruleGroups(rules) {
+const isFixedRule = (r) => !r.exclude_reason && (r.parent_name === 'לקבועים' || r.category_name === 'לקבועים');
+function ruleGroups(rules, { collapsed = false, cls = 'rule-group' } = {}) {
   if (!rules.length) return '';
   const target = (r) => (r.exclude_reason ? '🚫 לא נספרים בהוצאות'
     : `${r.parent_icon || r.category_icon || '📁'} ${r.parent_name ? `${r.parent_name} › ${r.category_name}` : (r.category_name || 'קטגוריה שנמחקה')}`);
   const groups = new Map();
   for (const r of rules) { const k = target(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   return [...groups.entries()].sort((a, b) => b[1].length - a[1].length).map(([k, list]) => `
-    <div class="fx-group rule-group">
-      <div class="fx-gh"><span>${esc(k)}</span><small>${list.length}</small></div>
+    <div class="fx-group ${cls} ${collapsed ? 'shut' : ''}">
+      <button class="fx-gh" type="button" data-fold><span>${esc(k)}</span><small>${list.length} <span class="fold">‹</span></small></button>
       ${list.map((r) => `
       <button class="fx-row" type="button" data-rule="${r.id}" data-q="${esc(`${r.merchant_pattern} ${r.memo_pattern || ''} ${k}`.toLowerCase())}">
         <span class="nm">${esc(r.merchant_pattern)}<small>${[r.memo_pattern ? `עם „${esc(r.memo_pattern)}”` : null, r.account_number ? `רק בכרטיס ${esc(r.account_number)}` : null,
@@ -1296,6 +1297,10 @@ async function screenSettings(arg) {
       <div class="muted" style="font-size:12px;line-height:1.6;padding:2px 14px 6px">לוחצים על תשלום כדי לערוך. כל חודש בודקים: ✅ ירד · ⏳ עוד לא.</div>
       ${fixedGroups(fx.items) || '<div class="empty" style="padding:20px">עוד אין תשלומים קבועים.</div>'}
       <div class="empty" id="fxNone" hidden style="padding:18px">לא נמצא תשלום כזה. אפשר להוסיף אותו ב„＋ חדש”.</div>
+      ${rules.rules.some((r) => isFixedRule(r) && !r.fixed_item) ? `
+      <div class="sgroup-t" style="margin:18px 14px 4px">🔗 בתי עסק נוספים שנספרים בקבועים</div>
+      <div class="muted" style="font-size:12px;padding:0 14px 4px">בלי סכום חודשי צפוי (למשל רישיון רכב פעם בשנה). לחיצה – לשנות או לשכוח.</div>
+      ${ruleGroups(rules.rules.filter((r) => isFixedRule(r) && !r.fixed_item), { collapsed: false, cls: 'fx-extra' })}` : ''}
       <div class="actions">
         <button class="btn ghost block" id="detectFixed">🔍 חיפוש תשלומים חדשים בהיסטוריה</button>
       </div>
@@ -1336,12 +1341,12 @@ async function screenSettings(arg) {
       </div>
     </div>
     <div class="card set-sec ${openSec.has('rules') ? 'open' : ''}" data-sec="rules">
-      <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.filter((r) => !r.fixed_item).length}</small><span class="chev">‹</span></button>
+      <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.filter((r) => !isFixedRule(r)).length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('rules') ? '' : 'hidden'}>
     <div class="muted" style="font-size:13px;line-height:1.6;padding:8px 14px 0">בתי עסק שלימדתם את האפליקציה לסווג (בבחירת קטגוריה עם „לזכור”). בית עסק שלא מופיע כאן נספר לבד ב„בזבוזים משתנים”.</div>
     ${rules.rules.length ? `<div class="fx-tools"><input type="search" id="ruleSearch" placeholder="🔍 חיפוש בית עסק" autocomplete="off"></div>` : ''}
-    ${rules.rules.some((r) => r.fixed_item) ? `<a class="banner" href="#settings/fixed" style="margin:10px 12px 0"><span class="em">📋</span><span class="grow">${rules.rules.filter((r) => r.fixed_item).length} בתי עסק של תשלומים קבועים (משכנתא, ביטוחים, חוגים…) מנוהלים ב„תשלומים קבועים”</span><span>‹</span></a>` : ''}
-    ${ruleGroups(rules.rules.filter((r) => !r.fixed_item)) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
+    ${rules.rules.some(isFixedRule) ? `<a class="banner" href="#settings/fixed" style="margin:10px 12px 0"><span class="em">📋</span><span class="grow">${rules.rules.filter(isFixedRule).length} בתי עסק שנספרים ב„לקבועים” נמצאים ב„תשלומים קבועים”</span><span>‹</span></a>` : ''}
+    ${ruleGroups(rules.rules.filter((r) => !isFixedRule(r)), { collapsed: true }) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
     <div class="empty" id="ruleNone" hidden style="padding:18px">לא נמצא בית עסק כזה</div>
       </div>
     </div>
@@ -1504,11 +1509,13 @@ async function screenSettings(arg) {
   $app.querySelectorAll('[data-rule]').forEach((b) => {
     b.onclick = () => ruleSheet(rules.rules.find((x) => String(x.id) === b.dataset.rule));
   });
+  $app.querySelectorAll('[data-fold]').forEach((h) => { h.onclick = () => h.closest('.fx-group').classList.toggle('shut'); });
   const ruleSearch = document.getElementById('ruleSearch');
   if (ruleSearch) ruleSearch.oninput = () => {
     const q = ruleSearch.value.trim().toLowerCase();
     let any = false;
     $app.querySelectorAll('.rule-group').forEach((g) => {
+      g.classList.toggle('shut', !q);
       let shown = 0;
       g.querySelectorAll('.fx-row').forEach((r) => { const hit = !q || r.dataset.q.includes(q); r.hidden = !hit; if (hit) shown++; });
       g.hidden = !shown; if (shown) any = true;
