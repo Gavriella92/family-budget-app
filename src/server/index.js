@@ -225,11 +225,19 @@ async function api(req, res, url, user) {
     const params = [when];
     let extra = '';
     if (cat === 'other' && url.searchParams.get('recent') === '1') {
-      // everything still waiting, from the last ~3 months, whatever month it counts in
+      // everything still waiting, from the last ~3 months, whatever month it counts in:
+      // untagged lines, and new lines that landed in the default category (בזבוזים משתנים)
+      // without the family saying so – they count there but wait for a ✓ or another category
+      const { unknownCategoryId } = await import('../classify.js');
+      const def = await unknownCategoryId(pool);
+      const since = (await pool.query(`SELECT value FROM app_meta WHERE key='var_review_since'`)).rows[0]?.value || null;
       const { rows } = await pool.query(
-        `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
-          WHERE c.is_fallback AND NOT t.excluded AND t.txn_date > now() - interval '90 days'
-          ORDER BY t.txn_date DESC, t.id DESC LIMIT 300`);
+        `SELECT ${TX_FIELDS}, NOT c.is_fallback AS to_confirm FROM transactions t ${TX_JOINS}
+          WHERE NOT t.excluded AND t.txn_date > now() - interval '90 days'
+            AND (c.is_fallback OR (
+              t.category_id = $1 AND t.category_source <> 'user' AND $2::timestamptz IS NOT NULL AND t.txn_date >= $2::timestamptz
+              AND NOT EXISTS (SELECT 1 FROM rules rr WHERE rr.id = t.rule_id AND rr.created_by IS DISTINCT FROM 'seed')))
+          ORDER BY t.txn_date DESC, t.id DESC LIMIT 300`, [def, since]);
       return send(res, 200, { transactions: rows });
     }
     if (cat === 'other') extra = ' AND c.is_fallback AND NOT t.excluded';

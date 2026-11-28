@@ -1114,7 +1114,7 @@ async function screenClassify() {
   const p2pIds = new Set(txs.filter((t) => /paybox|פייבוקס|(^|[^a-z])bit([^a-z]|$)|(^|\s)ביט(\s|$)/i.test(t.description)).map((t) => String(t.id)));
   const fixedItems = p2pIds.size ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   if (!txs.length) {
-    $app.innerHTML = '<div class="empty"><span class="big">🎉</span>הכל מסווג!<br><span class="muted">כשתגיע הוצאה שלא זיהינו, היא תופיע כאן</span></div>';
+    $app.innerHTML = '<div class="empty"><span class="big">🎉</span>הכל מסווג!<br><span class="muted">כשתגיע הוצאה שלא זיהינו או שנספרה בבזבוזים, היא תופיע כאן לאישור</span></div>';
     return;
   }
   $app.innerHTML = `
@@ -1127,6 +1127,8 @@ async function screenClassify() {
             <div class="s">${esc([dayLabel(t.txn_date), source(t), t.memo].filter(Boolean).join(' · '))}</div></a>
           <div class="amt num">${ils(t.budget_amount)}</div>
         </div>
+        ${t.to_confirm ? `<div class="confirmrow"><span>${esc(t.category_icon || '🛍️')} נספר ב„${esc(t.category_name)}” – נכון?</span>
+          <button class="chip on" data-tx="${t.id}" data-cat="${t.category_id}" data-final="1">✓ כן</button></div>` : ''}
         ${p2pIds.has(String(t.id)) ? `<div class="fixrow" data-amount="${Math.round(t.budget_amount)}"><div class="lbl">📌 תשלום קבוע?</div>${fixChips(t, fixedItems)}</div>` : ''}
         <div data-chips>${chipsFor(t.id, null)}</div>
       </div>`).join('')}</div>`;

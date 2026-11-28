@@ -88,6 +88,8 @@ export async function migrate(pool) {
     const drop = all.filter((r) => r.created_by && r.created_by !== 'seed' && ruleIsRedundant(r, all, def)).map((r) => r.id);
     if (drop.length) await pool.query('DELETE FROM rules WHERE id = ANY($1::int[])', [drop]);
   }
+  // New spending that lands in בזבוזים משתנים waits for a ✓ – from now on (not old history)
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('var_review_since', now()::text) ON CONFLICT (key) DO NOTHING`);
   // PayBox/Bit wait for tagging only from now on (older transfers keep their categories)
   await pool.query(`INSERT INTO app_meta (key, value) VALUES ('p2p_manual_since', now()::text) ON CONFLICT (key) DO NOTHING`);
   if ((await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_p2p_v3', '1') ON CONFLICT (key) DO NOTHING`)).rowCount) {

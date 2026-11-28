@@ -444,3 +444,6 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .fx-group.shut .fx-row { display: none; }
 .fx-group.shut .fx-gh { padding-bottom: 10px; }
 .fx-row[hidden], .fx-group[hidden] { display: none; }
+.confirmrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 12px;
+  border-radius: 16px; background: var(--brand-soft); font-weight: 700; font-size: 14px; }
+.confirmrow .chip { margin: 0; }
