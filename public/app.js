@@ -1070,7 +1070,8 @@ function chipsFor(txId, selectedId) {
   if (kids.length) {
     html += `<div class="subchips"><div class="lbl">איזה תת־נושא?</div><div class="chips" style="margin-top:0">${kids.map((k) =>
       `<button class="chip ${k.id === selectedId ? 'on' : ''}" data-tx="${txId}" data-cat="${k.id}" data-final="1"><span class="e">${esc(k.icon || '•')}</span>${esc(k.name)}</button>`).join('')}
-      <button class="chip ghost" data-tx="${txId}" data-cat="${selTop}" data-final="1">בלי תת־נושא</button></div></div>`;
+      <button class="chip ghost" data-tx="${txId}" data-cat="${selTop}" data-final="1">בלי תת־נושא</button>
+      <button class="chip ghost" data-newsub="${selTop}" data-txid="${txId}">＋ תת־נושא חדש</button></div></div>`;
   }
   return html;
 }
@@ -1081,6 +1082,30 @@ async function assign(txId, catId, { remember, exclude } = {}) {
 }
 
 function bindChips(root, { onDone, rememberFn }) {
+  root.querySelectorAll('[data-newsub]').forEach((b) => {
+    b.onclick = () => {
+      const parentId = Number(b.dataset.newsub);
+      const txId = b.dataset.txid;
+      const remember = rememberFn(txId);
+      let made = null;
+      formSheet({ title: '＋ תת־נושא חדש', intro: `תחת „${categories.find((c) => c.id === parentId)?.name || ''}”. ההוצאה תסווג אליו מיד.`, fields: [
+          { name: 'name', label: 'שם', placeholder: 'למשל: חוגים, ביטוחים', required: true },
+          { name: 'icon', label: 'אייקון', type: 'emoji', value: '📌' }],
+        submit: 'הוספה וסיווג',
+        onSubmit: async (v) => {
+          const r = await api('/api/categories', { method: 'POST', body: { name: v.name.trim(), icon: v.icon, parent_id: parentId } });
+          await loadCategories();
+          const id = r.id ?? categories.find((c) => c.name === v.name.trim() && c.parent_id === parentId)?.id;
+          const a = await assign(txId, id, { remember });
+          made = { icon: v.icon, name: v.name.trim(), remembered: a.remembered };
+          setTimeout(async () => {
+            await (sheetBack || Promise.resolve());
+            toast(`${made.icon} ${made.name}${made.remembered ? ' · נזכור לפעם הבאה' : ''}`);
+            onDone(txId);
+          }, 0);
+        } });
+    };
+  });
   root.querySelectorAll('.chip[data-tx]').forEach((b) => {
     b.onclick = async () => {
       const txId = b.dataset.tx;
