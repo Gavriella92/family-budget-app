@@ -702,6 +702,25 @@ function fixedGroups(items) {
     </div>`).join('');
 }
 
+// Saved rules grouped by where they send the shop
+function ruleGroups(rules) {
+  if (!rules.length) return '';
+  const target = (r) => (r.exclude_reason ? '🚫 לא נספרים בהוצאות'
+    : `${r.parent_icon || r.category_icon || '📁'} ${r.parent_name ? `${r.parent_name} › ${r.category_name}` : (r.category_name || 'קטגוריה שנמחקה')}`);
+  const groups = new Map();
+  for (const r of rules) { const k = target(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  return [...groups.entries()].sort((a, b) => b[1].length - a[1].length).map(([k, list]) => `
+    <div class="fx-group rule-group">
+      <div class="fx-gh"><span>${esc(k)}</span><small>${list.length}</small></div>
+      ${list.map((r) => `
+      <button class="fx-row" type="button" data-rule="${r.id}" data-q="${esc(`${r.merchant_pattern} ${r.memo_pattern || ''} ${k}`.toLowerCase())}">
+        <span class="nm">${esc(r.merchant_pattern)}<small>${[r.memo_pattern ? `עם „${esc(r.memo_pattern)}”` : null, r.account_number ? `רק בכרטיס ${esc(r.account_number)}` : null,
+          r.uses ? `${r.uses} חיובים` : 'עוד לא היו חיובים', r.created_by ? `נשמר ע״י ${esc(r.created_by)}` : null].filter(Boolean).join(' · ')}</small></span>
+        <span class="chev">‹</span>
+      </button>`).join('')}
+    </div>`).join('');
+}
+
 function fixedCatOptions(selected) {
   const top = topLevel().find((c) => c.name === 'לקבועים');
   if (!top) return '';
@@ -1283,12 +1302,12 @@ async function screenSettings(arg) {
       </div>
     </div>
     <div class="card set-sec ${openSec.has('rules') ? 'open' : ''}" data-sec="rules">
-      <button class="set-head" type="button"><span class="t">🧠 כללים ששמרתם</span><small>${rules.rules.length}</small><span class="chev">‹</span></button>
+      <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('rules') ? '' : 'hidden'}>
-    <div class="card list">${rules.rules.map((r) => `
-      <div class="lrow"><span class="n" style="flex-wrap:wrap">${esc(r.merchant_pattern)}${r.memo_pattern ? ` · ${esc(r.memo_pattern)}` : ''} ← ${esc(r.category_name || '')}</span>
-        <button class="icon-btn" data-delrule="${r.id}" aria-label="מחיקה">🗑</button></div>`).join('') || '<div class="empty" style="padding:22px">כשבוחרים קטגוריה עם „לזכור”, הכלל יופיע כאן</div>'}
-    </div>
+    <div class="muted" style="font-size:13px;line-height:1.6;padding:8px 14px 0">בתי עסק שלימדתם את האפליקציה לסווג (בבחירת קטגוריה עם „לזכור”). בית עסק שלא מופיע כאן נספר לבד ב„בזבוזים משתנים”.</div>
+    ${rules.rules.length ? `<div class="fx-tools"><input type="search" id="ruleSearch" placeholder="🔍 חיפוש בית עסק" autocomplete="off"></div>` : ''}
+    ${ruleGroups(rules.rules) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
+    <div class="empty" id="ruleNone" hidden style="padding:18px">לא נמצא בית עסק כזה</div>
       </div>
     </div>
 
@@ -1309,7 +1328,7 @@ async function screenSettings(arg) {
       ${row('#settings/budget', '💰', '#fff4dc', 'תקציב חודשי', 'כמה מותר בכל קטגוריה', secValue('budget'))}
       ${row('#settings/fixed', '📋', '#e6f6ee', 'תשלומים קבועים', 'משכנתא, חשבונות, מנויים', secValue('fixed'))}
       ${row('#settings/income', '💼', '#eaf0ff', 'הכנסות', 'משכורות וקצבאות', secValue('income'))}
-      ${row('#settings/rules', '🧠', '#fde8f1', 'כללים ששמרתם', 'בתי עסק שהאפליקציה מכירה', secValue('rules'))}
+      ${row('#settings/rules', '🧠', '#fde8f1', 'בתי עסק שלימדתם', 'איזה בית עסק נספר באיזו קטגוריה', secValue('rules'))}
       ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
     </div>
     <div class="sgroup-t">⚙️ האפליקציה</div>
@@ -1447,9 +1466,27 @@ async function screenSettings(arg) {
     formSheet({ title: '🔑 סיסמה חדשה', fields: [{ name: 'password', label: 'סיסמה חדשה (8 תווים לפחות)', type: 'password', required: true }],
       onSubmit: async (v) => { await api('/api/users', { method: 'POST', body: { name: me.name, password: v.password } }); toast('🔑 הסיסמה עודכנה'); } });
   };
-  $app.querySelectorAll('[data-delrule]').forEach((b) => {
-    b.onclick = async () => { await api(`/api/rules/${b.dataset.delrule}`, { method: 'DELETE' }); toast('הכלל נמחק'); render(); };
+  $app.querySelectorAll('[data-rule]').forEach((b) => {
+    b.onclick = async () => {
+      const r = rules.rules.find((x) => String(x.id) === b.dataset.rule);
+      const where = r.exclude_reason ? 'לא נספר בהוצאות' : `נספר ב„${r.parent_name ? `${r.parent_name} › ` : ''}${r.category_name}”`;
+      const ok = await confirmSheet({ title: r.merchant_pattern, ok: '🗑 לשכוח את בית העסק', danger: true,
+        text: `כל חיוב מ„${r.merchant_pattern}”${r.memo_pattern ? ` עם „${r.memo_pattern}”` : ''} ${where}. אחרי שתשכחו, חיובים חדשים ממנו יסווגו כמו בית עסק רגיל: לפי מה שהאפליקציה מכירה, ואם לא – ב„בזבוזים משתנים”.` });
+      if (!ok) return;
+      await api(`/api/rules/${r.id}`, { method: 'DELETE' }); toast('נשכח'); render();
+    };
   });
+  const ruleSearch = document.getElementById('ruleSearch');
+  if (ruleSearch) ruleSearch.oninput = () => {
+    const q = ruleSearch.value.trim().toLowerCase();
+    let any = false;
+    $app.querySelectorAll('.rule-group').forEach((g) => {
+      let shown = 0;
+      g.querySelectorAll('.fx-row').forEach((r) => { const hit = !q || r.dataset.q.includes(q); r.hidden = !hit; if (hit) shown++; });
+      g.hidden = !shown; if (shown) any = true;
+    });
+    document.getElementById('ruleNone').hidden = any || !q;
+  };
   document.getElementById('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); me = null; showLogin(); };
 }
 

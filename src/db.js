@@ -80,6 +80,14 @@ export async function migrate(pool) {
     await repairAutoItems(pool);
     await detectFixedItems(pool);
   }
+  // Family rules that only repeat the default (בזבוזים משתנים) are noise – remove them once
+  if ((await pool.query(`INSERT INTO app_meta (key, value) VALUES ('rules_default_cleanup_v1', '1') ON CONFLICT (key) DO NOTHING`)).rowCount) {
+    const { unknownCategoryId, ruleIsRedundant } = await import('./classify.js');
+    const def = await unknownCategoryId(pool);
+    const all = (await pool.query('SELECT * FROM rules')).rows;
+    const drop = all.filter((r) => r.created_by && r.created_by !== 'seed' && ruleIsRedundant(r, all, def)).map((r) => r.id);
+    if (drop.length) await pool.query('DELETE FROM rules WHERE id = ANY($1::int[])', [drop]);
+  }
   // PayBox/Bit wait for tagging only from now on (older transfers keep their categories)
   await pool.query(`INSERT INTO app_meta (key, value) VALUES ('p2p_manual_since', now()::text) ON CONFLICT (key) DO NOTHING`);
   if ((await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_p2p_v3', '1') ON CONFLICT (key) DO NOTHING`)).rowCount) {

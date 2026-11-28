@@ -462,3 +462,13 @@ test('a shop nobody knows yet counts as variable spending (and can be changed)',
   const r = (await pool.query('SELECT c.name, t.category_source FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=$1', [ins.rows[0].id])).rows[0];
   assert.deepEqual([r.name, r.category_source], ['בזבוזים משתנים', 'guess']);
 });
+
+test('a saved rule that only repeats the default category is redundant, an override is not', { skip: !url }, async () => {
+  const { ruleIsRedundant, unknownCategoryId } = await import('../src/classify.js');
+  const def = await unknownCategoryId(pool);
+  const all = (await pool.query('SELECT * FROM rules')).rows;
+  const mk = (merchant) => ({ id: -1, merchant_pattern: merchant, memo_pattern: null, account_number: null, category_id: def, exclude_reason: null });
+  assert.equal(ruleIsRedundant(mk('ספרי אור החיים'), all, def), true);
+  assert.equal(ruleIsRedundant(mk('שופרסל דיל'), all, def), false); // would otherwise be סופר
+  assert.equal(ruleIsRedundant({ ...mk('x'), exclude_reason: 'user' }, all, def), false);
+});

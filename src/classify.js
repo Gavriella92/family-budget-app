@@ -160,6 +160,24 @@ export async function incomeShiftDay(pool) {
   return v === undefined ? 25 : Number(v) || 0;
 }
 
+/** Where a shop nobody knows yet goes (default בזבוזים משתנים; null = wait for tagging). */
+export async function unknownCategoryId(pool) {
+  const v = (await pool.query(`SELECT value FROM app_meta WHERE key='unknown_category'`)).rows[0]?.value;
+  if (v === 'fallback') return null;
+  if (v) return Number(v);
+  return (await pool.query(`SELECT id FROM categories WHERE name='בזבוזים משתנים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
+}
+
+/**
+ * A family rule that sends a shop to the default category is only needed when another rule
+ * would otherwise send it somewhere else.
+ */
+export function ruleIsRedundant(rule, allRules, defaultCat) {
+  if (!defaultCat || rule.exclude_reason || String(rule.category_id) !== String(defaultCat)) return false;
+  const others = allRules.filter((r) => String(r.id) !== String(rule.id));
+  return !matchRule(others, { description: rule.merchant_pattern || '', memo: rule.memo_pattern || '', account_number: rule.account_number || '' });
+}
+
 export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const rules = (await pool.query('SELECT * FROM rules')).rows;
   const p2pRules = rules.filter((r) => r.exclude_reason || (r.created_by && r.created_by !== 'seed' && r.memo_pattern));
@@ -172,10 +190,7 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const fallback = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0]?.id ?? null;
   // Where an unknown shop goes: app_meta unknown_category ('fallback' = wait for tagging),
   // default בזבוזים משתנים
-  const unknownSetting = (await pool.query(`SELECT value FROM app_meta WHERE key='unknown_category'`)).rows[0]?.value;
-  const unknownCat = unknownSetting === 'fallback' ? null
-    : unknownSetting ? Number(unknownSetting)
-    : (await pool.query(`SELECT id FROM categories WHERE name='בזבוזים משתנים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
+  const unknownCat = await unknownCategoryId(pool);
   const internal = internalTransferRegex();
   const settlement = settlementRegex();
 

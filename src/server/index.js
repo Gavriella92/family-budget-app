@@ -308,7 +308,7 @@ async function api(req, res, url, user) {
       } else {
         remembered = await addRule({ merchant: tx.description, account: body.remember === 'card' ? tx.account_number : null, categoryId: cat.id, user });
       }
-      if (remembered) await classify(pool, { sinceDays: 400 });
+      if (remembered && remembered !== 'default') await classify(pool, { sinceDays: 400 });
     }
     return send(res, 200, { ok: true, remembered: Boolean(remembered) });
   }
@@ -501,9 +501,10 @@ async function api(req, res, url, user) {
 
   if (p === '/api/rules' && m === 'GET') {
     const { rows } = await pool.query(
-      `SELECT r.id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, c.name AS category_name,
+      `SELECT r.id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, r.exclude_reason,
+              c.name AS category_name, c.icon AS category_icon, pc.name AS parent_name, pc.icon AS parent_icon,
               (SELECT count(*) FROM transactions t WHERE t.rule_id = r.id)::int AS uses
-         FROM rules r LEFT JOIN categories c ON c.id = r.category_id
+         FROM rules r LEFT JOIN categories c ON c.id = r.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
         WHERE r.created_by IS DISTINCT FROM 'seed' ORDER BY r.created_at DESC`);
     return send(res, 200, { rules: rows });
   }
@@ -634,6 +635,16 @@ async function addRule({ merchant, memo = null, account = null, categoryId, user
   const existing = await pool.query(
     `SELECT id FROM rules WHERE created_by IS DISTINCT FROM 'seed' AND lower(merchant_pattern)=lower($1)
        AND memo_pattern IS NOT DISTINCT FROM $2 AND account_number IS NOT DISTINCT FROM $3`, [merchant, memo, account]);
+  {
+    // the default category (בזבוזים משתנים) needs no rule – unless another rule would send the shop elsewhere
+    const { unknownCategoryId, ruleIsRedundant } = await import('../classify.js');
+    const all = (await pool.query('SELECT * FROM rules')).rows;
+    const probe = { id: existing.rows[0]?.id ?? -1, merchant_pattern: merchant, memo_pattern: memo, account_number: account, category_id: categoryId, exclude_reason: null };
+    if (ruleIsRedundant(probe, all, await unknownCategoryId(pool))) {
+      if (existing.rowCount) await pool.query('DELETE FROM rules WHERE id=$1', [existing.rows[0].id]);
+      return 'default';
+    }
+  }
   if (existing.rowCount) {
     await pool.query('UPDATE rules SET category_id=$2, created_by=$3, exclude_reason=NULL WHERE id=$1', [existing.rows[0].id, categoryId, user.name]);
     return existing.rows[0].id;
