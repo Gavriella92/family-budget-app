@@ -380,14 +380,17 @@ async function api(req, res, url, user) {
       if (!(await setItemCategory(pool, id, Number(b.category_id)))) return send(res, 400, { error: 'תת־נושא לא תקין' });
     }
     if (b.name) await pool.query('UPDATE fixed_items SET name=$2 WHERE id=$1', [id, String(b.name).trim().slice(0, 60)]);
-    if (b.pattern) await pool.query('UPDATE fixed_items SET pattern=$2 WHERE id=$1', [id, String(b.pattern).trim().slice(0, 80)]);
+    try {
+      if (b.manual === true) await pool.query('UPDATE fixed_items SET pattern=NULL WHERE id=$1', [id]);
+      else if (b.pattern) await pool.query('UPDATE fixed_items SET pattern=$2 WHERE id=$1', [id, String(b.pattern).trim().slice(0, 80)]);
+    } catch (e) { if (e.code === '23505') return send(res, 400, { error: 'כבר יש תשלום קבוע עם המילה הזו' }); throw e; }
     await pool.query('UPDATE fixed_items SET user_edited=true WHERE id=$1', [id]);
     return send(res, 200, { ok: true });
   }
   if (mm && m === 'DELETE') {
     const del = await pool.query('DELETE FROM fixed_items WHERE id=$1 RETURNING pattern', [Number(mm[1])]);
     // remember, so automatic detection doesn't add it again
-    if (del.rowCount) await pool.query('INSERT INTO fixed_items_ignored (pattern) VALUES ($1) ON CONFLICT DO NOTHING', [del.rows[0].pattern]);
+    if (del.rows[0]?.pattern) await pool.query('INSERT INTO fixed_items_ignored (pattern) VALUES ($1) ON CONFLICT DO NOTHING', [del.rows[0].pattern]);
     return send(res, 200, { ok: true });
   }
 

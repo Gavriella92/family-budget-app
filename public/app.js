@@ -582,28 +582,41 @@ function confirmSheet({ title, text = '', ok = 'אישור', danger = false }) {
 }
 
 // Bottom sheet: add a fixed payment (by a word in the charge, or PayBox/Bit marked by hand)
-function fixedItemSheet({ manual = false, tx = null, onDone } = {}) {
+function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {}) {
   const top = topLevel().find((c) => c.name === 'לקבועים');
-  const day = tx ? new Date(tx.txn_date).toLocaleDateString('en-GB', { day: 'numeric', timeZone: 'Asia/Jerusalem' }) : '';
-  const amount = tx ? Math.round(Math.abs(Number(tx.budget_amount ?? tx.charged_amount))) : '';
+  if (item) manual = !item.pattern;
+  const day = item ? (item.expected_day ?? '') : tx?.txn_date ? new Date(tx.txn_date).toLocaleDateString('en-GB', { day: 'numeric', timeZone: 'Asia/Jerusalem' }) : '';
+  const amount = item ? (item.expected ?? '') : tx ? Math.round(Math.abs(Number(tx.budget_amount ?? tx.charged_amount))) : '';
+  const name = item ? item.name : tx && !manual ? tx.description : '';
+  const pattern = item ? (item.pattern || '') : tx && !manual ? tx.description : '';
   const { el, form: f, close } = openSheet(`
-      <h3>📋 תשלום קבוע חדש</h3>
-      <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${tx && !manual ? esc(tx.description) : ''}"></label>
+      <h3>${item ? `✏️ ${esc(item.name)}` : '📋 תשלום קבוע חדש'}</h3>
+      ${item ? `<div class="hint" style="margin-top:-4px">${item.status === 'paid' ? `✅ ירד החודש: ${ils(item.paid)}` : item.status === 'late' ? '⚠️ עוד לא ירד החודש (באיחור)' : '⏳ עוד לא ירד החודש'}</div>` : ''}
+      <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${esc(name)}"></label>
       <div class="two">
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
       </div>
-      <label>תת־נושא<select name="cat">${fixedCatOptions(top?.id)}</select></label>
+      <label>תת־נושא<select name="cat">${fixedCatOptions(item?.category_id ?? top?.id)}</select></label>
       <div class="lbl">איך מזהים את החיוב?</div>
       <div class="seg">
         <label><input type="radio" name="how" value="word" ${manual ? '' : 'checked'}><span>🔎 לפי מילה מהחיוב</span></label>
         <label><input type="radio" name="how" value="manual" ${manual ? 'checked' : ''}><span>📌 פייבוקס/ביט – מסמנים בעצמנו</span></label>
       </div>
-      <label class="wordbox" ${manual ? 'hidden' : ''}>מילה שמופיעה בשורה בבנק/בכרטיס<input name="pattern" type="text" placeholder="למשל: הראל, פרטנר, עיריית" value="${tx && !manual ? esc(tx.description) : ''}"></label>
+      <label class="wordbox" ${manual ? 'hidden' : ''}>מילה שמופיעה בשורה בבנק/בכרטיס<input name="pattern" type="text" placeholder="למשל: הראל, פרטנר, עיריית" value="${esc(pattern)}"></label>
       <div class="hint">${manual ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.'}</div>
       <div class="error" id="shErr"></div>
-      <button class="btn brand block" type="submit">הוספה</button>
+      <button class="btn brand block" type="submit">${item ? 'שמירה' : 'הוספה'}</button>
+      ${item ? '<button class="btn ghost block" type="button" id="shDel" style="color:var(--red)">🗑 הסרת התשלום</button>' : ''}
       <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  if (item) {
+    f.pattern.dataset.touched = '1';
+    el.querySelector('#shDel').onclick = async () => {
+      close();
+      if (!(await confirmSheet({ title: `להסיר את „${item.name}”?`, text: 'הוא לא יתווסף שוב לבד. החיובים עצמם נשארים.', ok: 'הסרה', danger: true }))) return;
+      await api(`/api/fixed-items/${item.id}`, { method: 'DELETE' }); toast('הוסר'); onDone?.();
+    };
+  }
   f.querySelectorAll('input[name=how]').forEach((r) => { r.onchange = () => {
     const m = f.how.value === 'manual';
     f.querySelector('.wordbox').hidden = m;
@@ -618,11 +631,35 @@ function fixedItemSheet({ manual = false, tx = null, onDone } = {}) {
       category_id: f.cat.value || null, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()) };
     if (tx) body.linkTx = tx.id;
     try {
+      if (item) {
+        await api(`/api/fixed-items/${item.id}`, { method: 'PUT', body });
+        close(); toast('✅ נשמר'); onDone?.();
+        return;
+      }
       await api('/api/fixed-items', { method: 'POST', body });
       close(); toast(`📌 ${body.name} – נוסף לתשלומים הקבועים`); onDone?.();
     } catch (err) { el.querySelector('#shErr').textContent = err.message; }
   };
-  setTimeout(() => f.name.focus(), 250);
+  if (!item) setTimeout(() => f.name.focus(), 250);
+}
+
+// Fixed payments grouped by sub-section, one compact row each
+function fixedGroups(items) {
+  const top = topLevel().find((c) => c.name === 'לקבועים');
+  if (!top || !items.length) return '';
+  const groups = [...childrenOf(top.id), top].map((c) => ({ c, list: items.filter((i) => String(i.category_id ?? top.id) === String(c.id)) }));
+  const orphan = items.filter((i) => !groups.some((g) => g.list.includes(i)));
+  if (orphan.length) groups.at(-1).list.push(...orphan);
+  return groups.filter((g) => g.list.length).map(({ c, list }) => `
+    <div class="fx-group">
+      <div class="fx-gh"><span>${esc(c.icon || '📌')} ${c.id === top.id ? 'בלי תת־נושא' : esc(c.name)}</span><small>${list.length} · ${ils(list.reduce((a, i) => a + (i.expected || 0), 0))}</small></div>
+      ${list.map((i) => `
+      <button class="fx-row" type="button" data-editfix="${i.id}" data-q="${esc(`${i.name} ${i.pattern || ''} ${c.name}`.toLowerCase())}">
+        <span class="st">${FI_ICON[i.status] || '⏳'}</span>
+        <span class="nm">${esc(i.name)}<small>${[i.expected ? ils(i.expected) : 'בלי סכום', i.expected_day ? `ב־${i.expected_day} לחודש` : null, i.pattern ? null : '📌 פייבוקס/ביט'].filter(Boolean).join(' · ')}</small></span>
+        <span class="chev">‹</span>
+      </button>`).join('')}
+    </div>`).join('');
 }
 
 function fixedCatOptions(selected) {
@@ -1159,21 +1196,15 @@ async function screenSettings() {
     <div class="card set-sec ${openSec.has('fixed') ? 'open' : ''}" data-sec="fixed">
       <button class="set-head" type="button"><span class="t">📋 תשלומים קבועים</span><small>${fx.items.length} · ${ils(fx.items.reduce((a, i) => a + (i.expected || 0), 0))} בחודש</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('fixed') ? '' : 'hidden'}>
-      <div class="muted" style="font-size:12px;line-height:1.6;padding:10px 12px 0">כל תשלום כאן נבדק כל חודש: ✅ ירד / ⏳ עוד לא. אם ירד סכום שונה מהצפוי – תקבלו התראה. המילה לזיהוי צריכה להופיע בשורה בבנק או בכרטיס.</div>
-      <div class="card list">${fx.items.map((i) => `
-        <div class="lrow"><span class="n">${esc(i.icon || '•')} ${esc(i.name)}</span><button class="icon-btn" data-delfix="${i.id}" aria-label="מחיקה">🗑</button></div>
-        <div class="lrow child" style="gap:8px;flex-wrap:wrap">
-          <label class="mini-field">סכום<input type="number" inputmode="decimal" data-fix-amount="${i.id}" value="${i.expected ?? ''}" placeholder="—"></label>
-          <label class="mini-field">יום בחודש<input type="number" inputmode="numeric" min="1" max="31" data-fix-day="${i.id}" value="${i.expected_day ?? ''}" placeholder="—"></label>
-          ${i.pattern ? `<label class="mini-field wide">מילה לזיהוי<input type="text" data-fix-pattern="${i.id}" value="${esc(i.pattern)}"></label>`
-            : '<div class="mini-field wide">זיהוי<span style="color:var(--ink);font-size:13px;padding:8px 0">📌 מסמנים בעצמנו (פייבוקס/ביט)</span></div>'}
-          <label class="mini-field wide">תת־נושא<select data-fix-cat="${i.id}">${fixedCatOptions(i.category_id)}</select></label>
-        </div>`).join('') || '<div class="empty" style="padding:20px">עוד אין. אפשר לזהות אוטומטית מההיסטוריה או להוסיף ידנית.</div>'}
+      <div class="fx-tools">
+        <input type="search" id="fxSearch" placeholder="🔍 חיפוש תשלום" autocomplete="off">
+        <button class="btn brand" id="addFixed" type="button">＋ חדש</button>
       </div>
+      <div class="muted" style="font-size:12px;line-height:1.6;padding:2px 14px 6px">לוחצים על תשלום כדי לערוך. כל חודש בודקים: ✅ ירד · ⏳ עוד לא.</div>
+      ${fixedGroups(fx.items) || '<div class="empty" style="padding:20px">עוד אין תשלומים קבועים.</div>'}
+      <div class="empty" id="fxNone" hidden style="padding:18px">לא נמצא תשלום כזה. אפשר להוסיף אותו ב„＋ חדש”.</div>
       <div class="actions">
-        <button class="btn block" id="saveFixed">שמירת תשלומים קבועים</button>
-        <button class="btn ghost block" id="addFixed">＋ תשלום קבוע</button>
-        <button class="btn ghost block" id="detectFixed">🔍 זיהוי אוטומטי מההיסטוריה</button>
+        <button class="btn ghost block" id="detectFixed">🔍 חיפוש תשלומים חדשים בהיסטוריה</button>
       </div>
       </div>
     </div>
@@ -1264,22 +1295,21 @@ async function screenSettings() {
       render();
     };
   });
-  document.getElementById('saveFixed').onclick = async () => {
-    for (const i of fx.items) {
-      const a = $app.querySelector(`[data-fix-amount="${i.id}"]`).value;
-      const d = $app.querySelector(`[data-fix-day="${i.id}"]`).value;
-      const pt = $app.querySelector(`[data-fix-pattern="${i.id}"]`)?.value.trim();
-      const body = {};
-      if (String(i.expected ?? '') !== a) body.expected_amount = a === '' ? null : Number(a);
-      if (String(i.expected_day ?? '') !== d) body.expected_day = d === '' ? null : Number(d);
-      if (pt && pt !== i.pattern) body.pattern = pt;
-      const fc = $app.querySelector(`[data-fix-cat="${i.id}"]`).value;
-      if (fc && fc !== String(i.category_id ?? '')) body.category_id = Number(fc);
-      if (Object.keys(body).length) { try { await api(`/api/fixed-items/${i.id}`, { method: 'PUT', body }); } catch (e) { toast(e.message); return; } }
-    }
-    toast('✅ נשמר'); render();
-  };
   document.getElementById('addFixed').onclick = () => fixedItemSheet({ onDone: render });
+  $app.querySelectorAll('[data-editfix]').forEach((b) => {
+    b.onclick = () => fixedItemSheet({ item: fx.items.find((i) => String(i.id) === b.dataset.editfix), onDone: render });
+  });
+  const fxSearch = document.getElementById('fxSearch');
+  fxSearch.oninput = () => {
+    const q = fxSearch.value.trim().toLowerCase();
+    let any = false;
+    $app.querySelectorAll('.fx-group').forEach((g) => {
+      let shown = 0;
+      g.querySelectorAll('.fx-row').forEach((r) => { const hit = !q || r.dataset.q.includes(q); r.hidden = !hit; if (hit) shown++; });
+      g.hidden = !shown; if (shown) any = true;
+    });
+    document.getElementById('fxNone').hidden = any || !q;
+  };
   document.getElementById('detectFixed').onclick = async () => {
     const r = await api('/api/fixed-items/detect', { method: 'POST' });
     toast(r.added ? `נוספו ${r.added} תשלומים` : 'לא נמצאו תשלומים חדשים'); render();

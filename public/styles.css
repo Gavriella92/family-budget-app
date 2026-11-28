@@ -402,3 +402,18 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 #sheet .error { color: var(--red); font-weight: 700; font-size: 14px; min-height: 0; }
 #sheet .error:empty { display: none; }
 #sheet .btn.danger { color: #fff; background: linear-gradient(135deg, #ef5b5f, #d9363b); box-shadow: 0 8px 20px rgba(229, 72, 77, .25); }
+
+/* settings: fixed payments list */
+.fx-tools { display: flex; gap: 8px; padding: 12px 12px 6px; }
+.fx-tools input { flex: 1; min-width: 0; font: 600 15px var(--font); padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg2); color: var(--ink); }
+.fx-tools .btn { margin: 0; width: auto; min-height: 46px; padding: 0 16px; white-space: nowrap; }
+.fx-group { margin: 6px 12px 10px; border-radius: 18px; background: var(--bg2); overflow: hidden; }
+.fx-gh { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px 6px; font-weight: 800; font-size: 15px; }
+.fx-gh small { color: var(--muted); font-weight: 600; font-size: 13px; }
+.fx-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border: 0; border-top: 1px solid var(--line);
+  background: none; font: inherit; color: var(--ink); text-align: start; cursor: pointer; }
+.fx-row:active { background: var(--brand-soft); }
+.fx-row .st { font-size: 18px; }
+.fx-row .nm { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; }
+.fx-row .nm small { display: block; font-weight: 500; font-size: 13px; color: var(--muted); margin-top: 1px; }
+.fx-row .chev { color: var(--muted); }
