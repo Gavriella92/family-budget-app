@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFF</color>
+    <color name="ink">#1E2140</color>
+    <color name="muted">#6B7091</color>
+    <color name="brand">#6C6CF5</color>
+    <color name="good">#2FA86B</color>
+    <color name="bad">#E14B4B</color>
+    <color name="track">#ECEEF8</color>
+    <color name="bg">#EEF1FB</color>
+</resources>

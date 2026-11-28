@@ -1265,7 +1265,8 @@ async function incomeChooser(t) {
 // ---------- settings ----------
 const openSec = new Set(); // settings sections are closed by default
 async function screenSettings(arg) {
-  const [st, rules, inc, cfg, fx, us] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users')]);
+  const [st, rules, inc, cfg, fx, us, wd] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users'),
+    api('/api/widget-tokens').catch(() => ({ count: 0, apk: false }))]);
   const pushOn = await pushState();
   const tops = topLevel().filter((c) => !c.is_fallback);
   $app.innerHTML = `
@@ -1276,6 +1277,24 @@ async function screenSettings(arg) {
       <div>${pushOn === 'on' ? '✅ התראות פעילות במכשיר הזה' : pushOn === 'denied' ? '🚫 ההתראות חסומות בהגדרות של Chrome לאתר הזה' : pushOn === 'unsupported' ? 'המכשיר לא תומך בהתראות. באנדרואיד: Chrome ← ⋮ ← הוספה למסך הבית.' : 'ההתראות כבויות במכשיר הזה'}</div>
       ${pushOn === 'off' ? '<button class="btn brand block" id="enablePush">הפעלת התראות</button>' : ''}
       ${pushOn === 'on' ? '<button class="btn ghost block" id="testPush">🧪 שליחת התראה לדוגמה</button>' : ''}
+    </div>
+      </div>
+    </div>
+    <div class="card set-sec" data-sec="android">
+      <button class="set-head" type="button"><span class="t">📱 אפליקציה לטלפון</span><small>${wd.count ? `${wd.count} מחוברים` : ''}</small><span class="chev">‹</span></button>
+      <div class="set-body" hidden>
+    <div class="card form">
+      <div class="lbl" style="font-weight:700">1. התקנת האפליקציה (אנדרואיד)</div>
+      <div class="hint">אותה אפליקציה בדיוק, עם אייקון משלה, בלי שורת כתובת – ועם ווידג׳ט למסך הבית.</div>
+      ${wd.apk ? `<a class="btn brand block" href="/app.apk" download>⬇️ הורדת האפליקציה</a>
+      <div class="hint">אחרי ההורדה: לפתוח את הקובץ ← לאשר „התקנה ממקור לא ידוע” לכרום. אם Play Protect שואל – „התקנה בכל זאת”. בפתיחה הראשונה מדביקים את הכתובת: <b dir="ltr">${esc(location.origin)}</b> <button class="btn ghost" type="button" id="copyOrigin" style="padding:4px 10px;font-size:13px">העתקה</button></div>`
+        : '<div class="hint">⏳ קובץ ההתקנה עוד לא מוכן בשרת הזה.</div>'}
+    </div>
+    <div class="card form">
+      <div class="lbl" style="font-weight:700">2. חיבור הווידג׳ט</div>
+      <div class="hint">אחרי ההתקנה: לוחצים כאן מהטלפון, והאפליקציה תקבל קוד שמאפשר לווידג׳ט רק לקרוא את הסיכום (בלי לשנות כלום). אחר כך – לחיצה ארוכה על מסך הבית ← ווידג׳טים ← „התקציב שלנו”.</div>
+      <button class="btn brand block" type="button" id="connectWidget">🧩 חיבור הווידג׳ט בטלפון הזה</button>
+      ${wd.count ? `<button class="btn ghost block" type="button" id="revokeWidgets">ניתוק כל הווידג׳טים (${wd.count})</button>` : ''}
     </div>
       </div>
     </div>
@@ -1403,6 +1422,7 @@ async function screenSettings(arg) {
       ${row('#accounts', '🏦', '#e7f3ff', 'בנק, אשראי וסנכרון', 'חשבונות מחוברים', syncOk ? '✓ תקין' : '✗ בעיה', !syncOk)}
       ${row('#settings/push', '🔔', '#fff0e0', 'התראות', 'הודעה על כל הוצאה חדשה', secValue('push'))}
       ${row('#settings/users', '👨‍👩‍👧', '#f1ebff', 'בני משפחה', 'מי נכנס לאפליקציה וסיסמאות', secValue('users'))}
+      ${row('#settings/android', '📱', '#e3f6ef', 'אפליקציה לטלפון', 'אייקון משלה וווידג׳ט למסך הבית', secValue('android'))}
     </div>`;
   const secs = [...$app.querySelectorAll('.set-sec')];
   const logout = document.getElementById('logout').closest('.actions');
@@ -1423,6 +1443,20 @@ async function screenSettings(arg) {
     document.getElementById('setBack').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
   }
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
+  document.getElementById('copyOrigin')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.origin); toast('📋 הכתובת הועתקה'); } catch { toast(location.origin); }
+  });
+  document.getElementById('connectWidget')?.addEventListener('click', async () => {
+    const { token } = await api('/api/widget-tokens', { method: 'POST' });
+    const q = `server=${encodeURIComponent(location.origin)}&token=${encodeURIComponent(token)}`;
+    const back = encodeURIComponent(`${location.origin}/#settings/android`);
+    toast('פותח את האפליקציה…');
+    location.href = `intent://connect?${q}#Intent;scheme=familybudget;package=${wd.package || 'com.familybudget.app'};S.browser_fallback_url=${back};end`;
+  });
+  document.getElementById('revokeWidgets')?.addEventListener('click', async () => {
+    if (!(await confirmSheet({ title: 'לנתק את כל הווידג׳טים?', text: 'הווידג׳טים יפסיקו להתעדכן עד שתחברו אותם מחדש.', ok: 'ניתוק', danger: true }))) return;
+    await api('/api/widget-tokens', { method: 'DELETE' }); toast('נותקו'); render();
+  });
   document.getElementById('testPush')?.addEventListener('click', async () => {
     const r = await api('/api/push/test', { method: 'POST' }); toast(`🧪 נשלחה התראה לדוגמה ל־${r.sent} מכשירים`);
   });

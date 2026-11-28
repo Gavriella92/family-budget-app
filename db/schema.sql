@@ -170,3 +170,11 @@ CREATE TABLE IF NOT EXISTS accounts (
   creds       TEXT NOT NULL,              -- AES-256-GCM: base64(iv | tag | ciphertext)
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Home-screen widget (Android app): read-only tokens, one per phone
+CREATE TABLE IF NOT EXISTS widget_tokens (
+  token_hash  TEXT PRIMARY KEY,
+  user_id     INT REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used   TIMESTAMPTZ
+);

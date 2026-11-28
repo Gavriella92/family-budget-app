@@ -28,7 +28,7 @@ cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending du
 
 // ---- helpers -------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.apk': 'application/vnd.android.package-archive' };
 
 function send(res, status, body, headers = {}) {
   const isObj = typeof body === 'object' && !Buffer.isBuffer(body);
@@ -59,6 +59,47 @@ function monthParam(url) {
   return m && /^\d{4}-\d{2}$/.test(m) ? new Date(`${m}-15T12:00:00+02:00`) : new Date();
 }
 
+/** Lines waiting in the "לסיווג" tab: untagged, and new default-category lines the family hasn't confirmed */
+async function waitingTransactions(fields = `${TX_FIELDS}, NOT c.is_fallback AS to_confirm`) {
+  const { unknownCategoryId } = await import('../classify.js');
+  const def = await unknownCategoryId(pool);
+  const since = (await pool.query(`SELECT value FROM app_meta WHERE key='var_review_since'`)).rows[0]?.value || null;
+  const { rows } = await pool.query(
+    `SELECT ${fields} FROM transactions t ${TX_JOINS}
+      WHERE NOT t.excluded AND t.txn_date > now() - interval '90 days'
+        AND (c.is_fallback OR (
+          t.category_id = $1 AND t.category_source <> 'user' AND $2::timestamptz IS NOT NULL AND t.txn_date >= $2::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM rules rr WHERE rr.id = t.rule_id AND rr.created_by IS DISTINCT FROM 'seed')))
+      ORDER BY t.txn_date DESC, t.id DESC LIMIT 300`, [def, since]);
+  return rows;
+}
+
+const ANDROID_PACKAGE = 'com.familybudget.app';
+const ANDROID_CERT = '07:76:AA:1F:44:94:6F:62:81:0A:12:CC:51:D6:B5:54:96:E8:11:73:41:7F:C3:2E:FD:2D:90:03:03:ED:62:55';
+const sha256 = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
+
+/** The home-screen widget's numbers (read-only, by widget token) */
+async function widgetData() {
+  const { budgetContext, openMonth, unknownCategoryId } = await import('../classify.js');
+  const ctx = await budgetContext(pool);
+  const m = openMonth(ctx);
+  const rows = await monthSummary(pool, new Date(`${m}-15T12:00:00+02:00`));
+  const withBudget = rows.filter((r) => r.budget !== null);
+  const budget = withBudget.reduce((a, r) => a + Number(r.budget), 0);
+  const spent = withBudget.reduce((a, r) => a + Number(r.spent), 0);
+  const varId = await unknownCategoryId(pool);
+  const v = rows.find((r) => r.id === varId);
+  const over = withBudget.filter((r) => r.spent > Number(r.budget) + 0.5).map((r) => ({ name: r.name, icon: r.icon, over: Math.round(r.spent - Number(r.budget)) }));
+  const last = (await pool.query('SELECT max(finished_at) AS t FROM sync_runs WHERE success')).rows[0]?.t;
+  const waiting = (await waitingTransactions('t.id')).length;
+  const r0 = (x) => Math.round(Number(x) || 0);
+  return {
+    month: m, spent: r0(spent), budget: r0(budget), left: r0(budget - spent),
+    variable: v ? { name: v.name, icon: v.icon, spent: r0(v.spent), budget: v.budget === null ? null : r0(v.budget) } : null,
+    over, waiting, synced_at: last, updated_at: new Date().toISOString(),
+  };
+}
+
 // Login throttling (per IP): 10 failures → 15 minutes lock.
 const fails = new Map();
 function tooManyFails(ip) {
@@ -79,6 +120,7 @@ async function serveStatic(req, res, pathname) {
       'Cache-Control': ext === '.png' ? 'public, max-age=604800' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       ...(file === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}),
+      ...(ext === '.apk' ? { 'Content-Disposition': 'attachment; filename="family-budget.apk"' } : {}),
     });
     res.end(data);
   } catch {
@@ -142,6 +184,22 @@ async function api(req, res, url, user) {
     }
     await pool.query('INSERT INTO users (name, password_hash) VALUES ($1, $2)', [name, hash]);
     return send(res, 200, { ok: true, created: true });
+  }
+
+  if (p === '/api/widget-tokens' && m === 'GET') {
+    const n = (await pool.query('SELECT count(*)::int AS n FROM widget_tokens')).rows[0].n;
+    let apk = false;
+    try { await fs.access(path.join(PUBLIC, 'app.apk')); apk = true; } catch {}
+    return send(res, 200, { count: n, apk, package: ANDROID_PACKAGE });
+  }
+  if (p === '/api/widget-tokens' && m === 'POST') {
+    const token = crypto.randomBytes(24).toString('base64url');
+    await pool.query('INSERT INTO widget_tokens (token_hash, user_id) VALUES ($1, $2)', [sha256(token), user.id]);
+    return send(res, 200, { token });
+  }
+  if (p === '/api/widget-tokens' && m === 'DELETE') {
+    const r = await pool.query('DELETE FROM widget_tokens');
+    return send(res, 200, { removed: r.rowCount });
   }
 
   if (p === '/api/summary' && m === 'GET') {
@@ -230,17 +288,7 @@ async function api(req, res, url, user) {
       // everything still waiting, from the last ~3 months, whatever month it counts in:
       // untagged lines, and new lines that landed in the default category (בזבוזים משתנים)
       // without the family saying so – they count there but wait for a ✓ or another category
-      const { unknownCategoryId } = await import('../classify.js');
-      const def = await unknownCategoryId(pool);
-      const since = (await pool.query(`SELECT value FROM app_meta WHERE key='var_review_since'`)).rows[0]?.value || null;
-      const { rows } = await pool.query(
-        `SELECT ${TX_FIELDS}, NOT c.is_fallback AS to_confirm FROM transactions t ${TX_JOINS}
-          WHERE NOT t.excluded AND t.txn_date > now() - interval '90 days'
-            AND (c.is_fallback OR (
-              t.category_id = $1 AND t.category_source <> 'user' AND $2::timestamptz IS NOT NULL AND t.txn_date >= $2::timestamptz
-              AND NOT EXISTS (SELECT 1 FROM rules rr WHERE rr.id = t.rule_id AND rr.created_by IS DISTINCT FROM 'seed')))
-          ORDER BY t.txn_date DESC, t.id DESC LIMIT 300`, [def, since]);
-      return send(res, 200, { transactions: rows });
+      return send(res, 200, { transactions: await waitingTransactions() });
     }
     if (cat === 'other') extra = ' AND c.is_fallback AND NOT t.excluded';
     else if (cat === 'excluded') extra = ' AND t.excluded';
@@ -824,6 +872,17 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { user: { id: u.id, name: u.name } }, {
         'Set-Cookie': `${COOKIE}=${s.token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${s.maxAge}`,
       });
+    }
+
+    if (url.pathname === '/.well-known/assetlinks.json') {
+      return send(res, 200, [{ relation: ['delegate_permission/common.handle_all_urls'],
+        target: { namespace: 'android_app', package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: [ANDROID_CERT] } }]);
+    }
+    if (url.pathname === '/api/widget' && req.method === 'GET') {
+      const t = req.headers['x-widget-token'] || url.searchParams.get('t') || '';
+      const row = t && (await pool.query('UPDATE widget_tokens SET last_used=now() WHERE token_hash=$1 RETURNING user_id', [sha256(t)])).rows[0];
+      if (!row) return send(res, 401, { error: 'widget not connected' });
+      return send(res, 200, await widgetData(), { 'Cache-Control': 'no-store' });
     }
 
     if (url.pathname.startsWith('/api/')) {

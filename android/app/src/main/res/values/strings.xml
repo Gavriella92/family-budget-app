@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">התקציב שלנו</string>
+    <string name="widget_name">התקציב שלנו</string>
+    <string name="widget_desc">כמה הוצאתם החודש וכמה נשאר</string>
+    <string name="shortcut_server">שינוי כתובת השרת</string>
+</resources>

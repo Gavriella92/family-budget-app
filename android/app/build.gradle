@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+
+def signDir = rootProject.file('signing')
+def signPass = new File(signDir, 'password.txt').exists() ? new File(signDir, 'password.txt').text.trim() : null
+
+android {
+    namespace 'com.familybudget.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.familybudget.app'
+        minSdk 23
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+    signingConfigs {
+        release {
+            if (signPass) {
+                storeFile new File(signDir, 'release.jks')
+                storePassword signPass
+                keyAlias 'budget'
+                keyPassword signPass
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signPass ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

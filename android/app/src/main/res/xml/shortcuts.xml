@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="server" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_server">
+        <intent android:action="com.familybudget.app.SETUP"
+            android:targetPackage="com.familybudget.app"
+            android:targetClass="com.familybudget.app.EntryActivity" />
+    </shortcut>
+</shortcuts>
