@@ -506,6 +506,15 @@ async function api(req, res, url, user) {
               (SELECT count(*) FROM transactions t WHERE t.rule_id = r.id)::int AS uses
          FROM rules r LEFT JOIN categories c ON c.id = r.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
         WHERE r.created_by IS DISTINCT FROM 'seed' ORDER BY r.created_at DESC`);
+    // Shops of fixed payments are managed in "תשלומים קבועים" – mark them so the page can point there
+    const { norm } = await import('../classify.js');
+    const items = (await pool.query('SELECT name, pattern FROM fixed_items WHERE pattern IS NOT NULL')).rows;
+    for (const r of rows) {
+      if (r.exclude_reason || (r.parent_name !== 'לקבועים' && r.category_name !== 'לקבועים')) continue;
+      const m = norm(r.merchant_pattern);
+      const it = items.find((i) => { const p2 = norm(i.pattern); return p2 && (m.includes(p2) || p2.includes(m)); });
+      if (it) r.fixed_item = it.name;
+    }
     return send(res, 200, { rules: rows });
   }
 

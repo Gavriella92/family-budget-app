@@ -1336,11 +1336,12 @@ async function screenSettings(arg) {
       </div>
     </div>
     <div class="card set-sec ${openSec.has('rules') ? 'open' : ''}" data-sec="rules">
-      <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.length}</small><span class="chev">‹</span></button>
+      <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.filter((r) => !r.fixed_item).length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('rules') ? '' : 'hidden'}>
     <div class="muted" style="font-size:13px;line-height:1.6;padding:8px 14px 0">בתי עסק שלימדתם את האפליקציה לסווג (בבחירת קטגוריה עם „לזכור”). בית עסק שלא מופיע כאן נספר לבד ב„בזבוזים משתנים”.</div>
     ${rules.rules.length ? `<div class="fx-tools"><input type="search" id="ruleSearch" placeholder="🔍 חיפוש בית עסק" autocomplete="off"></div>` : ''}
-    ${ruleGroups(rules.rules) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
+    ${rules.rules.some((r) => r.fixed_item) ? `<a class="banner" href="#settings/fixed" style="margin:10px 12px 0"><span class="em">📋</span><span class="grow">${rules.rules.filter((r) => r.fixed_item).length} בתי עסק של תשלומים קבועים (משכנתא, ביטוחים, חוגים…) מנוהלים ב„תשלומים קבועים”</span><span>‹</span></a>` : ''}
+    ${ruleGroups(rules.rules.filter((r) => !r.fixed_item)) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
     <div class="empty" id="ruleNone" hidden style="padding:18px">לא נמצא בית עסק כזה</div>
       </div>
     </div>

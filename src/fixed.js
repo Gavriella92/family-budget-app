@@ -155,6 +155,12 @@ export async function setItemCategory(pool, id, categoryId) {
   const it = (await pool.query('SELECT id, pattern FROM fixed_items WHERE id=$1', [id])).rows[0];
   if (!it) return false;
   await pool.query('UPDATE fixed_items SET category_id=$2 WHERE id=$1', [id, cat.id]);
+  if (it.pattern) {
+    const fam = (await pool.query(`SELECT id, merchant_pattern FROM rules WHERE created_by IS DISTINCT FROM 'seed' AND exclude_reason IS NULL`)).rows;
+    const p2 = norm(it.pattern);
+    const same = fam.filter((r) => { const m = norm(r.merchant_pattern); return m.includes(p2) || p2.includes(m); }).map((r) => r.id);
+    if (same.length) await pool.query('UPDATE rules SET category_id=$2 WHERE id = ANY($1::int[])', [same, cat.id]);
+  }
   const { rows } = await pool.query(
     `SELECT t.id, t.description, t.memo, t.fixed_item_id FROM transactions t JOIN categories c ON c.id = t.category_id
       WHERE NOT t.excluded AND (c.id = $1 OR c.parent_id = $1) AND t.txn_date > now() - interval '120 days'`, [fixedId]);
