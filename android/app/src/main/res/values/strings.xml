@@ -3,5 +3,7 @@
     <string name="app_name">התקציב שלנו</string>
     <string name="widget_name">התקציב שלנו</string>
     <string name="widget_desc">כמה הוצאתם החודש וכמה נשאר</string>
+    <string name="widget_cats_name">התקציב – כל הקטגוריות</string>
+    <string name="widget_cats_desc">כל הקטגוריות עם אחוז ניצול</string>
     <string name="shortcut_server">שינוי כתובת השרת</string>
 </resources>

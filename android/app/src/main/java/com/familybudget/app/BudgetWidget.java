@@ -102,12 +102,12 @@ public class BudgetWidget extends AppWidgetProvider {
         return out.toString("UTF-8");
     }
 
-    private static String ils(long v) {
+    static String ils(long v) {
         NumberFormat f = NumberFormat.getIntegerInstance(Locale.US);
         return "₪" + f.format(Math.abs(v));
     }
 
-    private static PendingIntent open(Context context, String path, int req) {
+    static PendingIntent open(Context context, String path, int req) {
         Intent i = new Intent(context, EntryActivity.class);
         i.setAction(Intent.ACTION_VIEW);
         i.setData(Uri.parse("familybudget://open?path=" + Uri.encode(path)));
@@ -116,10 +116,38 @@ public class BudgetWidget extends AppWidgetProvider {
     }
 
     static void render(Context context, String json, String note) {
+        renderSmall(context, json, note);
+        CategoriesWidget.render(context, json, note);
+    }
+
+    static PendingIntent refreshIntent(Context context) {
+        Intent r = new Intent(context, BudgetWidget.class).setAction(ACTION_REFRESH);
+        return PendingIntent.getBroadcast(context, 1, r, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static String syncedLabel(JSONObject d) {
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            String s = d.isNull("synced_at") ? d.optString("updated_at") : d.optString("synced_at");
+            Date t = in.parse(s.substring(0, 19));
+            SimpleDateFormat out = new SimpleDateFormat("HH:mm", Locale.US);
+            out.setTimeZone(TimeZone.getTimeZone("Asia/Jerusalem"));
+            return "סונכרן " + out.format(t);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String monthName(String month) {
+        int mi = month != null && month.length() >= 7 ? Integer.parseInt(month.substring(5, 7)) - 1 : -1;
+        return mi >= 0 && mi < 12 ? MONTHS[mi] : "התקציב שלנו";
+    }
+
+    private static void renderSmall(Context context, String json, String note) {
         RemoteViews v = new RemoteViews(context.getPackageName(), R.layout.widget);
 
-        Intent r = new Intent(context, BudgetWidget.class).setAction(ACTION_REFRESH);
-        v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(context, 1, r, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        v.setOnClickPendingIntent(R.id.refresh, refreshIntent(context));
 
         boolean ready = Prefs.server(context) != null && Prefs.token(context) != null;
         if (!ready) {
@@ -147,9 +175,7 @@ public class BudgetWidget extends AppWidgetProvider {
 
         try {
             JSONObject d = new JSONObject(json);
-            String month = d.optString("month", "");
-            int mi = month.length() >= 7 ? Integer.parseInt(month.substring(5, 7)) - 1 : -1;
-            v.setTextViewText(R.id.title, "💰 " + (mi >= 0 && mi < 12 ? MONTHS[mi] : "התקציב שלנו"));
+            v.setTextViewText(R.id.title, "💰 " + monthName(d.optString("month", "")));
 
             long spent = d.optLong("spent"), budget = d.optLong("budget"), left = d.optLong("left");
             boolean over = budget > 0 && left < 0;
@@ -183,16 +209,7 @@ public class BudgetWidget extends AppWidgetProvider {
             v.setViewVisibility(R.id.waiting, waiting > 0 ? View.VISIBLE : View.GONE);
             v.setTextViewText(R.id.waiting, "🏷️ " + waiting + " לסיווג");
 
-            String when = "";
-            try {
-                SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
-                in.setTimeZone(TimeZone.getTimeZone("UTC"));
-                String s = d.isNull("synced_at") ? d.optString("updated_at") : d.optString("synced_at");
-                Date t = in.parse(s.substring(0, 19));
-                SimpleDateFormat out = new SimpleDateFormat("HH:mm", Locale.US);
-                out.setTimeZone(TimeZone.getTimeZone("Asia/Jerusalem"));
-                when = "סונכרן " + out.format(t);
-            } catch (Exception ignored) { }
+            String when = syncedLabel(d);
             v.setTextViewText(R.id.updated, note != null ? note : when);
         } catch (Exception e) {
             v.setTextViewText(R.id.sub, "שגיאה בקריאת הנתונים");

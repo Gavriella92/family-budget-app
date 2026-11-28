@@ -94,9 +94,13 @@ async function widgetData() {
   const waiting = (await waitingTransactions('t.id')).length;
   const r0 = (x) => Math.round(Number(x) || 0);
   return {
-    month: m, spent: r0(spent), budget: r0(budget), left: r0(budget - spent),
+    month: m, spent: r0(spent), budget: r0(budget), left: r0(budget - spent), pct: budget ? Math.round((spent / budget) * 100) : null,
     variable: v ? { name: v.name, icon: v.icon, spent: r0(v.spent), budget: v.budget === null ? null : r0(v.budget) } : null,
     over, waiting, synced_at: last, updated_at: new Date().toISOString(),
+    categories: rows.filter((r) => !r.is_fallback || Number(r.spent) > 0).map((r) => ({
+      id: r.id, name: r.name, icon: r.icon, spent: r0(r.spent), budget: r.budget === null ? null : r0(r.budget),
+      pct: r.budget ? Math.round((Number(r.spent) / Number(r.budget)) * 100) : null,
+    })),
   };
 }
 
