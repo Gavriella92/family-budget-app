@@ -172,7 +172,7 @@ async function screenAccounts(arg) {
       <button class="btn brand block" id="addAcc">＋ הוספת בנק או כרטיס אשראי</button>
       ${fresh && acc.accounts.length ? '<a class="btn ghost block" href="#home">סיימתי – לאפליקציה</a>' : ''}
     </div>`;
-  document.getElementById('back').onclick = () => { location.hash = '#settings'; };
+  document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
   document.getElementById('addAcc').onclick = () => accountPicker(acc.companies);
   if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
     await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
@@ -314,7 +314,7 @@ async function screenHome() {
     ${push === 'off' ? `<div class="banner"><span class="em">🔔</span><span class="grow">לקבל התראה על כל הוצאה חדשה?</span><button class="act" id="bannerPush">הפעלה</button></div>` : ''}
     ${waiting ? `<a class="banner warm" href="#classify"><span class="em">📥</span><span class="grow">${waiting === 1 ? 'הוצאה אחת מחכה' : `${waiting} הוצאות מחכות`} לבחירת קטגוריה</span><span>‹</span></a>` : ''}
     ${!Object.keys(PROVIDERS).length ? '<a class="banner warm" href="#accounts"><span class="em">🏦</span><span class="grow">חברו את הבנק וכרטיסי האשראי כדי שההוצאות יופיעו כאן</span><span>‹</span></a>' : ''}
-    ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
+    ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
     <div class="card hero">
       <div class="ring">${ring(pct)}<div class="c"><div><div class="pct num">${Math.round(pct)}%</div><div class="lbl">נוצל</div></div></div></div>
@@ -1182,7 +1182,7 @@ async function incomeChooser(t) {
 
 // ---------- settings ----------
 const openSec = new Set(); // settings sections are closed by default
-async function screenSettings() {
+async function screenSettings(arg) {
   const [st, rules, inc, cfg, fx, us] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users')]);
   const pushOn = await pushState();
   const tops = topLevel().filter((c) => !c.is_fallback);
@@ -1269,7 +1269,6 @@ async function screenSettings() {
     </div>
       </div>
     </div>
-    <a class="card set-link" href="#accounts"><span class="t">🏦 בנק, אשראי וסנכרון</span><small>${st.providers.every((p) => p.success) ? '✓ הכל תקין' : `✗ ${esc(st.providers.filter((p) => !p.success).map((p) => providerName(p.provider, p.label)).join(', '))}`}</small><span class="chev">‹</span></a>
     <div class="card set-sec ${openSec.has('users') ? 'open' : ''}" data-sec="users">
       <button class="set-head" type="button"><span class="t">👨‍👩‍👧 בני משפחה</span><small>${us.users.length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('users') ? '' : 'hidden'}>
@@ -1295,15 +1294,48 @@ async function screenSettings() {
 
     <div class="actions"><button class="btn ghost block" id="logout">יציאה (${esc(me.name)})</button></div>`;
 
-  $app.querySelectorAll('.set-sec').forEach((sec) => {
-    sec.querySelector('.set-head').onclick = () => {
-      const body = sec.querySelector('.set-body');
-      const open = body.hidden;
-      body.hidden = !open;
-      sec.classList.toggle('open', open);
-      open ? openSec.add(sec.dataset.sec) : openSec.delete(sec.dataset.sec);
-    };
-  });
+  // Settings = a menu (grouped like a phone's settings screen); each item opens its own page
+  const secValue = (k) => ($app.querySelector(`.set-sec[data-sec="${k}"] .set-head small`)?.textContent || '').replace(/ בחודש$/, '').replace(/^צפוי /, '').replace('לפי תאריך הרכישה', 'לפי רכישה').replace('לפי מועד החיוב', 'לפי חיוב');
+  const syncOk = st.providers.every((p) => p.success);
+  const row = (href, icon, color, title, sub, value, warn = false) => `
+    <a class="srow" href="${href}"><span class="ic" style="background:${color}">${icon}</span>
+      <span class="stx"><b>${title}</b><small>${sub}</small></span>
+      <span class="val ${warn ? 'bad' : ''}">${esc(value)}</span><span class="chev">‹</span></a>`;
+  const menu = `
+    <div class="profile card"><span class="av">${esc((me.name || '?').slice(0, 1))}</span>
+      <span class="stx"><b>${esc(me.name)}</b><small>${us.users.length > 1 ? `${us.users.length} בני משפחה רואים את אותו תקציב` : 'רק את/ה מחובר/ת כרגע'}</small></span></div>
+    <div class="sgroup-t">💸 התקציב וההוצאות</div>
+    <div class="sgroup card">
+      ${row('#settings/budget', '💰', '#fff4dc', 'תקציב חודשי', 'כמה מותר בכל קטגוריה', secValue('budget'))}
+      ${row('#settings/fixed', '📋', '#e6f6ee', 'תשלומים קבועים', 'משכנתא, חשבונות, מנויים', secValue('fixed'))}
+      ${row('#settings/income', '💼', '#eaf0ff', 'הכנסות', 'משכורות וקצבאות', secValue('income'))}
+      ${row('#settings/rules', '🧠', '#fde8f1', 'כללים ששמרתם', 'בתי עסק שהאפליקציה מכירה', secValue('rules'))}
+      ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
+    </div>
+    <div class="sgroup-t">⚙️ האפליקציה</div>
+    <div class="sgroup card">
+      ${row('#accounts', '🏦', '#e7f3ff', 'בנק, אשראי וסנכרון', 'חשבונות מחוברים', syncOk ? '✓ תקין' : '✗ בעיה', !syncOk)}
+      ${row('#settings/push', '🔔', '#fff0e0', 'התראות', 'הודעה על כל הוצאה חדשה', secValue('push'))}
+      ${row('#settings/users', '👨‍👩‍👧', '#f1ebff', 'בני משפחה', 'מי נכנס לאפליקציה וסיסמאות', secValue('users'))}
+    </div>`;
+  const secs = [...$app.querySelectorAll('.set-sec')];
+  const logout = document.getElementById('logout').closest('.actions');
+  if (!arg) {
+    secs.forEach((x) => { x.hidden = true; });
+    $app.insertAdjacentHTML('afterbegin', menu);
+    logout.classList.add('logout');
+  } else {
+    const sec = secs.find((x) => x.dataset.sec === arg);
+    if (!sec) { location.hash = '#settings'; return; }
+    secs.forEach((x) => { x.hidden = x !== sec; });
+    logout.hidden = true;
+    const title = sec.querySelector('.set-head .t').textContent;
+    sec.querySelector('.set-head').remove();
+    sec.querySelector('.set-body').hidden = false;
+    sec.classList.add('page');
+    $app.insertAdjacentHTML('afterbegin', `<div class="month-pick"><button class="round-btn" id="setBack" aria-label="חזרה">→</button><h2>${esc(title)}</h2><span style="width:40px"></span></div>`);
+    document.getElementById('setBack').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
+  }
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
   document.getElementById('testPush')?.addEventListener('click', async () => {
     const r = await api('/api/push/test', { method: 'POST' }); toast(`🧪 נשלחה התראה לדוגמה ל־${r.sent} מכשירים`);
@@ -1524,7 +1556,7 @@ async function render() {
     else if (name === 'transactions') await screenTransactions();
     else if (name === 'search') await screenSearch();
     else if (name === 'tx') await screenTx(arg);
-    else if (name === 'settings' || name === 'status') await screenSettings();
+    else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
     else await screenHome();
     if (target !== undefined) restoreScroll(target);
