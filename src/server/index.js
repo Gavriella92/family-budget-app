@@ -503,11 +503,29 @@ async function api(req, res, url, user) {
     const { rows } = await pool.query(
       `SELECT r.id, r.category_id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, r.exclude_reason,
               c.name AS category_name, c.icon AS category_icon, pc.name AS parent_name, pc.icon AS parent_icon,
-              (SELECT count(*) FROM transactions t WHERE t.rule_id = r.id)::int AS uses
+              (SELECT count(*) FROM transactions t WHERE t.description ILIKE '%' || r.merchant_pattern || '%'
+                  AND (r.memo_pattern IS NULL OR t.memo ILIKE '%' || r.memo_pattern || '%')
+                  AND (r.account_number IS NULL OR t.account_number = r.account_number))::int AS uses
          FROM rules r LEFT JOIN categories c ON c.id = r.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
         WHERE r.created_by IS DISTINCT FROM 'seed' ORDER BY r.created_at DESC`);
-    // Shops of fixed payments are managed in "תשלומים קבועים" – mark them so the page can point there
-    const { norm } = await import('../classify.js');
+    // A saved shop that only repeats the default (בזבוזים משתנים) isn't needed – drop it
+    const { norm, unknownCategoryId, ruleIsRedundant, matchRule } = await import('../classify.js');
+    {
+      const all = (await pool.query('SELECT r.*, c.name FROM rules r LEFT JOIN categories c ON c.id = r.category_id')).rows;
+      const def = await unknownCategoryId(pool);
+      const drop = all.filter((r) => r.created_by && r.created_by !== 'seed' && ruleIsRedundant(r, all, def)).map((r) => r.id);
+      if (drop.length) {
+        await pool.query('DELETE FROM rules WHERE id = ANY($1::int[])', [drop]);
+        for (let i = rows.length - 1; i >= 0; i--) if (drop.includes(rows[i].id)) rows.splice(i, 1);
+      }
+      // a shop kept in the default category: say where it would go without the rule
+      for (const r of rows) {
+        if (r.exclude_reason || String(r.category_id) !== String(def)) continue;
+        const other = matchRule(all.filter((x) => x.id !== r.id), { description: r.merchant_pattern, memo: r.memo_pattern || '', account_number: r.account_number || '' });
+        if (other) r.instead_of = other.exclude_reason ? 'לא נספר' : other.name;
+      }
+    }
+    // Shops counted in fixed are managed under fixed payments
     const items = (await pool.query('SELECT name, pattern FROM fixed_items WHERE pattern IS NOT NULL')).rows;
     for (const r of rows) {
       if (r.exclude_reason || (r.parent_name !== 'לקבועים' && r.category_name !== 'לקבועים')) continue;

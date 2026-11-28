@@ -710,7 +710,7 @@ function ruleSheet(r) {
   ]).join('');
   const { el, form, close } = openSheet(`
     <h3>✏️ ${esc(r.merchant_pattern)}</h3>
-    <div class="hint" style="margin-top:-4px">${r.uses ? `${r.uses} חיובים סווגו לפי הכלל הזה` : 'עוד לא היו חיובים לפי הכלל הזה'}${r.created_by ? ` · נשמר ע״י ${esc(r.created_by)}` : ''}</div>
+    <div class="hint" style="margin-top:-4px">${r.uses ? `${r.uses} חיובים מבית העסק הזה` : ''}${r.created_by ? `${r.uses ? ' · ' : ''}נשמר ע״י ${esc(r.created_by)}` : ''}${r.instead_of ? `<br>בלי הכלל הזה הוא היה נספר ב„${esc(r.instead_of)}”` : ''}</div>
     <label>לאן לספור חיובים מבית העסק הזה<select name="cat">
       <option value="__exclude" ${r.exclude_reason ? 'selected' : ''}>🚫 לא לספור בהוצאות</option>${opts}</select></label>
     <label>מילה שמזהה את בית העסק<input name="merchant" type="text" value="${esc(r.merchant_pattern)}"></label>
@@ -750,7 +750,8 @@ function ruleGroups(rules, { collapsed = false, cls = 'rule-group' } = {}) {
       ${list.map((r) => `
       <button class="fx-row" type="button" data-rule="${r.id}" data-q="${esc(`${r.merchant_pattern} ${r.memo_pattern || ''} ${k}`.toLowerCase())}">
         <span class="nm">${esc(r.merchant_pattern)}<small>${[r.memo_pattern ? `עם „${esc(r.memo_pattern)}”` : null, r.account_number ? `רק בכרטיס ${esc(r.account_number)}` : null,
-          r.uses ? `${r.uses} חיובים` : 'עוד לא היו חיובים', r.created_by ? `נשמר ע״י ${esc(r.created_by)}` : null].filter(Boolean).join(' · ')}</small></span>
+          r.instead_of ? `במקום „${esc(r.instead_of)}”` : null,
+          r.uses ? `${r.uses} חיובים` : null, r.created_by ? `נשמר ע״י ${esc(r.created_by)}` : null].filter(Boolean).join(' · ')}</small></span>
         <span class="chev">‹</span>
       </button>`).join('')}
     </div>`).join('');
@@ -1345,7 +1346,6 @@ async function screenSettings(arg) {
       <div class="set-body" ${openSec.has('rules') ? '' : 'hidden'}>
     <div class="muted" style="font-size:13px;line-height:1.6;padding:8px 14px 0">בתי עסק שלימדתם את האפליקציה לסווג (בבחירת קטגוריה עם „לזכור”). בית עסק שלא מופיע כאן נספר לבד ב„בזבוזים משתנים”.</div>
     ${rules.rules.length ? `<div class="fx-tools"><input type="search" id="ruleSearch" placeholder="🔍 חיפוש בית עסק" autocomplete="off"></div>` : ''}
-    ${rules.rules.some(isFixedRule) ? `<a class="banner" href="#settings/fixed" style="margin:10px 12px 0"><span class="em">📋</span><span class="grow">${rules.rules.filter(isFixedRule).length} בתי עסק שנספרים ב„לקבועים” נמצאים ב„תשלומים קבועים”</span><span>‹</span></a>` : ''}
     ${ruleGroups(rules.rules.filter((r) => !isFixedRule(r)), { collapsed: true }) || '<div class="empty" style="padding:22px">עוד אין. כשבוחרים קטגוריה עם „לזכור”, בית העסק יופיע כאן.</div>'}
     <div class="empty" id="ruleNone" hidden style="padding:18px">לא נמצא בית עסק כזה</div>
       </div>
