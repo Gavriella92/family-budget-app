@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   installment_total   INT,
   scraper_category    TEXT,                   -- category suggested by the card company, if any
   category_id         INT REFERENCES categories(id),
-  category_source     TEXT,                   -- rule | merchant | user | fallback
+  category_source     TEXT,                   -- rule | merchant | user | guess (unknown shop) | fallback
   excluded            BOOLEAN NOT NULL DEFAULT FALSE,
   exclude_reason      TEXT,                   -- card_settlement | ...
   raw                 JSONB,

@@ -170,6 +170,12 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const shiftDay = await incomeShiftDay(pool);
   const ctx = await budgetContext(pool);
   const fallback = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0]?.id ?? null;
+  // Where an unknown shop goes: app_meta unknown_category ('fallback' = wait for tagging),
+  // default בזבוזים משתנים
+  const unknownSetting = (await pool.query(`SELECT value FROM app_meta WHERE key='unknown_category'`)).rows[0]?.value;
+  const unknownCat = unknownSetting === 'fallback' ? null
+    : unknownSetting ? Number(unknownSetting)
+    : (await pool.query(`SELECT id FROM categories WHERE name='בזבוזים משתנים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
   const internal = internalTransferRegex();
   const settlement = settlementRegex();
 
@@ -232,6 +238,10 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
         next.category_id = rule.category_id;
         next.category_source = 'rule';
         next.rule_id = rule.id;
+      } else if (unknownCat && !manualP2P) {
+        // a shop we don't know yet: counted as variable spending (the family can change it)
+        next.category_id = unknownCat;
+        next.category_source = 'guess';
       } else {
         next.category_id = fallback;
         next.category_source = 'fallback';

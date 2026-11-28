@@ -1056,7 +1056,7 @@ async function screenTx(id) {
         ${dayLabel(t.txn_date)} · ${esc(source(t))}${t.status === 'pending' ? ' · ממתינה' : ''}
         ${t.installment_total ? ` · תשלום ${t.installment_number} מתוך ${t.installment_total}` : ''}
         ${t.memo ? `<br>${esc(t.memo)}` : ''}
-        ${!t.excluded && t.category_name ? `<br>${esc(t.parent_name ? `${t.parent_name} · ${t.category_name}` : t.category_name)}${t.category_source === 'user' && t.categorized_by_name ? ` (סווג ע״י ${esc(t.categorized_by_name)})` : ''}` : ''}
+        ${!t.excluded && t.category_name ? `<br>${esc(t.parent_name ? `${t.parent_name} · ${t.category_name}` : t.category_name)}${t.category_source === 'user' && t.categorized_by_name ? ` (סווג ע״י ${esc(t.categorized_by_name)})` : ''}${t.category_source === 'guess' ? '<br><span style="color:var(--amber)">🤖 בית עסק שעוד לא הכרנו – סווג לבזבוזים. אפשר לבחור קטגוריה למטה</span>' : ''}` : ''}
         ${t.budget_date && (!t.excluded || t.exclude_reason === 'income') ? `<br>נספר בחודש <b>${monthLabel(ilDate(t.budget_date).slice(0, 7))}</b>${t.status === 'pending' && monthMode === 'charge' && !isBank(t.provider) ? ' (צפי לפי מועד החיוב)' : ''}` : ''}
         ${t.exclude_reason === 'income' ? `<br>הכנסה: ${esc(t.income_name || 'הכנסות אחרות')}` : t.excluded ? `<br>לא נספר בתקציב: ${esc(reasons[t.exclude_reason] || t.exclude_reason)}` : ''}
       </div>

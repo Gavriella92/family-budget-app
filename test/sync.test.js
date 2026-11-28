@@ -453,3 +453,12 @@ test('PayBox from before manual tagging started keeps the usual rules', { skip: 
   assert.equal(r['old-pb'], false);
   assert.equal(r['new-pb'], true);
 });
+
+test('a shop nobody knows yet counts as variable spending (and can be changed)', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('max','1','unk1','completed', now(),'רייזאפ מומנטום בע"מ',-528,'ILS',-528) RETURNING id`);
+  await classify(pool, { ids: [ins.rows[0].id] });
+  const r = (await pool.query('SELECT c.name, t.category_source FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=$1', [ins.rows[0].id])).rows[0];
+  assert.deepEqual([r.name, r.category_source], ['בזבוזים משתנים', 'guess']);
+});
