@@ -146,6 +146,12 @@ public class BudgetWidget extends AppWidgetProvider {
 
     private static void renderSmall(Context context, String json, String note) {
         RemoteViews v = new RemoteViews(context.getPackageName(), R.layout.widget);
+        WidgetTheme th = WidgetTheme.load(context);
+        th.frame(v);
+        v.setTextColor(R.id.title, th.muted);
+        v.setTextColor(R.id.sub, th.muted);
+        v.setTextColor(R.id.var, th.ink);
+        v.setTextColor(R.id.updated, th.muted);
 
         v.setOnClickPendingIntent(R.id.refresh, refreshIntent(context));
 
@@ -161,7 +167,7 @@ public class BudgetWidget extends AppWidgetProvider {
         if (json == null) {
             v.setTextViewText(R.id.title, "💰 התקציב שלנו");
             v.setTextViewText(R.id.left, ready ? "טוען…" : "עוד לא מחובר");
-            v.setTextColor(R.id.left, Color.parseColor("#1E2140"));
+            v.setTextColor(R.id.left, th.ink);
             v.setTextViewText(R.id.sub, note != null ? note : (ready ? "" : "באפליקציה: הגדרות ← אפליקציה לטלפון ← חיבור"));
             v.setViewVisibility(R.id.waiting, View.GONE);
             v.setViewVisibility(R.id.barBad, View.GONE);
@@ -181,11 +187,11 @@ public class BudgetWidget extends AppWidgetProvider {
             boolean over = budget > 0 && left < 0;
             if (budget > 0) {
                 v.setTextViewText(R.id.left, over ? "חריגה של " + ils(left) : "נשאר " + ils(left));
-                v.setTextColor(R.id.left, Color.parseColor(over ? "#E14B4B" : "#1E2140"));
+                v.setTextColor(R.id.left, over ? th.bad : th.ink);
                 v.setTextViewText(R.id.sub, "הוצאתם " + ils(spent) + " מתוך " + ils(budget));
             } else {
                 v.setTextViewText(R.id.left, "הוצאתם " + ils(spent));
-                v.setTextColor(R.id.left, Color.parseColor("#1E2140"));
+                v.setTextColor(R.id.left, th.ink);
                 v.setTextViewText(R.id.sub, "עוד לא הוגדר תקציב");
             }
             int pct = budget > 0 ? (int) Math.min(100, Math.round(spent * 100.0 / budget)) : 0;

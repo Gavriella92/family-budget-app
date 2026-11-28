@@ -44,6 +44,15 @@
             <meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR" android:resource="@color/white" />
         </activity>
 
+        <activity
+            android:name=".WidgetSettingsActivity"
+            android:exported="true"
+            android:label="עיצוב הווידג׳ט">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".BudgetWidget"
             android:exported="false"

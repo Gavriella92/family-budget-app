@@ -6,4 +6,10 @@
             android:targetPackage="com.familybudget.app"
             android:targetClass="com.familybudget.app.EntryActivity" />
     </shortcut>
+    <shortcut android:shortcutId="widget" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_widget">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.familybudget.app"
+            android:targetClass="com.familybudget.app.WidgetSettingsActivity" />
+    </shortcut>
 </shortcuts>

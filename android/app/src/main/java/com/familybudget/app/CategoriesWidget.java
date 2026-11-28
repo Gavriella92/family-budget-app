@@ -45,6 +45,13 @@ public class CategoriesWidget extends AppWidgetProvider {
 
     static void render(Context context, String json, String note) {
         RemoteViews v = new RemoteViews(context.getPackageName(), R.layout.widget_cats);
+        WidgetTheme th = WidgetTheme.load(context);
+        th.frame(v);
+        v.setTextColor(R.id.title, th.ink);
+        v.setTextColor(R.id.left, th.ink);
+        v.setTextColor(R.id.sub, th.muted);
+        v.setTextColor(R.id.updated, th.muted);
+        v.setInt(R.id.divider, "setBackgroundColor", th.divider);
         v.setOnClickPendingIntent(R.id.refresh, BudgetWidget.refreshIntent(context));
         v.removeAllViews(R.id.list);
 
@@ -78,14 +85,14 @@ public class CategoriesWidget extends AppWidgetProvider {
             int lvl = level(pct, false, budget > 0 && left < 0);
             if (budget > 0) {
                 v.setTextViewText(R.id.left, left < 0 ? "חריגה של " + BudgetWidget.ils(left) : "נשאר " + BudgetWidget.ils(left));
-                v.setTextColor(R.id.left, Color.parseColor(left < 0 ? BAD : INK));
+                v.setTextColor(R.id.left, left < 0 ? th.bad : th.ink);
                 v.setTextViewText(R.id.sub, "הוצאתם " + BudgetWidget.ils(spent) + " מתוך " + BudgetWidget.ils(budget));
             } else {
                 v.setTextViewText(R.id.left, "הוצאתם " + BudgetWidget.ils(spent));
                 v.setTextViewText(R.id.sub, "עוד לא הוגדר תקציב");
             }
             v.setTextViewText(R.id.totalPct, pct != null ? pct + "%" : "");
-            v.setTextColor(R.id.totalPct, Color.parseColor(color(lvl)));
+            v.setTextColor(R.id.totalPct, th.level(lvl));
             bars(v, R.id.barGood, R.id.barWarn, R.id.barBad, lvl, pct != null ? pct : 0);
 
             int waiting = d.optInt("waiting");
@@ -99,12 +106,14 @@ public class CategoriesWidget extends AppWidgetProvider {
                 boolean fixed = "לקבועים".equals(c.optString("name"));
                 Integer cp = c.isNull("pct") ? null : c.optInt("pct");
                 int cl = level(cp, fixed, !c.isNull("budget") && c.optLong("spent") > c.optLong("budget"));
+                row.setTextColor(R.id.name, th.ink);
+                row.setTextColor(R.id.amt, th.muted);
                 row.setTextViewText(R.id.name, c.optString("icon", "") + " " + c.optString("name"));
                 String amt = BudgetWidget.ils(c.optLong("spent"));
                 if (!c.isNull("budget")) amt += " / " + BudgetWidget.ils(c.optLong("budget"));
                 row.setTextViewText(R.id.amt, amt);
                 row.setTextViewText(R.id.pct, cp != null ? cp + "%" : "—");
-                row.setTextColor(R.id.pct, Color.parseColor(cp != null ? color(cl) : MUTED));
+                row.setTextColor(R.id.pct, cp != null ? th.level(cl) : th.muted);
                 if (cp == null) {
                     row.setViewVisibility(R.id.barGood, View.INVISIBLE);
                     row.setViewVisibility(R.id.barWarn, View.GONE);

@@ -9,4 +9,6 @@
     android:previewLayout="@layout/widget_cats"
     android:description="@string/widget_cats_desc"
     android:resizeMode="horizontal|vertical"
+    android:configure="com.familybudget.app.WidgetSettingsActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:widgetCategory="home_screen" />

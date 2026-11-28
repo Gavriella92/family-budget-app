@@ -11,6 +11,12 @@ final class Prefs {
     static String token(Context c) { return p(c).getString("token", null); }
     static String lastJson(Context c) { return p(c).getString("last", null); }
 
+    static String widgetTheme(Context c) { return p(c).getString("w_theme", "app"); }
+    static int widgetOpacity(Context c) { return p(c).getInt("w_opacity", 100); }
+    static void setWidgetLook(Context c, String theme, int opacity) {
+        p(c).edit().putString("w_theme", theme).putInt("w_opacity", opacity).apply();
+    }
+
     static void setServer(Context c, String s) { p(c).edit().putString("server", s).apply(); }
     static void setToken(Context c, String t) { p(c).edit().putString("token", t).apply(); }
     static void setLastJson(Context c, String j) { p(c).edit().putString("last", j).apply(); }
