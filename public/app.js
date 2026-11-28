@@ -702,6 +702,40 @@ function fixedGroups(items) {
     </div>`).join('');
 }
 
+// Edit a saved shop: where it's counted, the word that identifies it, or forget it
+function ruleSheet(r) {
+  const opts = topLevel().filter((c) => !c.is_fallback).flatMap((t) => [
+    `<option value="${t.id}" ${!r.exclude_reason && String(r.category_id) === String(t.id) ? 'selected' : ''}>${esc(t.icon || '📁')} ${esc(t.name)}</option>`,
+    ...childrenOf(t.id).map((c) => `<option value="${c.id}" ${!r.exclude_reason && String(r.category_id) === String(c.id) ? 'selected' : ''}>　${esc(c.icon || '•')} ${esc(t.name)} › ${esc(c.name)}</option>`),
+  ]).join('');
+  const { el, form, close } = openSheet(`
+    <h3>✏️ ${esc(r.merchant_pattern)}</h3>
+    <div class="hint" style="margin-top:-4px">${r.uses ? `${r.uses} חיובים סווגו לפי הכלל הזה` : 'עוד לא היו חיובים לפי הכלל הזה'}${r.created_by ? ` · נשמר ע״י ${esc(r.created_by)}` : ''}</div>
+    <label>לאן לספור חיובים מבית העסק הזה<select name="cat">
+      <option value="__exclude" ${r.exclude_reason ? 'selected' : ''}>🚫 לא לספור בהוצאות</option>${opts}</select></label>
+    <label>מילה שמזהה את בית העסק<input name="merchant" type="text" value="${esc(r.merchant_pattern)}"></label>
+    <div class="hint">כל חיוב שמכיל את המילה הזו${r.memo_pattern ? ` ואת „${esc(r.memo_pattern)}” בהערות` : ''}${r.account_number ? ` בכרטיס ${esc(r.account_number)}` : ''} ייספר כאן.</div>
+    <div class="error" id="shErr"></div>
+    <button class="btn brand block" type="submit">שמירה</button>
+    <button class="btn ghost block" type="button" id="ruleForget" style="color:var(--red)">🗑 לשכוח את בית העסק</button>
+    <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = form.cat.value;
+    try {
+      const res = await api(`/api/rules/${r.id}`, { method: 'PUT', body: v === '__exclude' ? { exclude: true, merchant_pattern: form.merchant.value } : { category_id: Number(v), merchant_pattern: form.merchant.value } });
+      close(); toast(res.removed ? 'בזבוזים משתנים הוא ברירת המחדל – אין צורך לזכור' : '✅ נשמר'); render();
+    } catch (err) { el.querySelector('#shErr').textContent = err.message; }
+  };
+  el.querySelector('#ruleForget').onclick = async () => {
+    close();
+    const ok = await confirmSheet({ title: `לשכוח את „${r.merchant_pattern}”?`, ok: 'לשכוח', danger: true,
+      text: 'חיובים חדשים ממנו יסווגו כמו בית עסק רגיל: לפי מה שהאפליקציה מכירה, ואם לא – ב„בזבוזים משתנים”. חיובים שכבר סיווגתם ידנית לא ישתנו.' });
+    if (!ok) return;
+    await api(`/api/rules/${r.id}`, { method: 'DELETE' }); toast('נשכח'); render();
+  };
+}
+
 // Saved rules grouped by where they send the shop
 function ruleGroups(rules) {
   if (!rules.length) return '';
@@ -1467,14 +1501,7 @@ async function screenSettings(arg) {
       onSubmit: async (v) => { await api('/api/users', { method: 'POST', body: { name: me.name, password: v.password } }); toast('🔑 הסיסמה עודכנה'); } });
   };
   $app.querySelectorAll('[data-rule]').forEach((b) => {
-    b.onclick = async () => {
-      const r = rules.rules.find((x) => String(x.id) === b.dataset.rule);
-      const where = r.exclude_reason ? 'לא נספר בהוצאות' : `נספר ב„${r.parent_name ? `${r.parent_name} › ` : ''}${r.category_name}”`;
-      const ok = await confirmSheet({ title: r.merchant_pattern, ok: '🗑 לשכוח את בית העסק', danger: true,
-        text: `כל חיוב מ„${r.merchant_pattern}”${r.memo_pattern ? ` עם „${r.memo_pattern}”` : ''} ${where}. אחרי שתשכחו, חיובים חדשים ממנו יסווגו כמו בית עסק רגיל: לפי מה שהאפליקציה מכירה, ואם לא – ב„בזבוזים משתנים”.` });
-      if (!ok) return;
-      await api(`/api/rules/${r.id}`, { method: 'DELETE' }); toast('נשכח'); render();
-    };
+    b.onclick = () => ruleSheet(rules.rules.find((x) => String(x.id) === b.dataset.rule));
   });
   const ruleSearch = document.getElementById('ruleSearch');
   if (ruleSearch) ruleSearch.oninput = () => {

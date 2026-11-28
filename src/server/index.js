@@ -501,7 +501,7 @@ async function api(req, res, url, user) {
 
   if (p === '/api/rules' && m === 'GET') {
     const { rows } = await pool.query(
-      `SELECT r.id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, r.exclude_reason,
+      `SELECT r.id, r.category_id, r.merchant_pattern, r.memo_pattern, r.account_number, r.created_by, r.created_at, r.exclude_reason,
               c.name AS category_name, c.icon AS category_icon, pc.name AS parent_name, pc.icon AS parent_icon,
               (SELECT count(*) FROM transactions t WHERE t.rule_id = r.id)::int AS uses
          FROM rules r LEFT JOIN categories c ON c.id = r.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
@@ -510,6 +510,28 @@ async function api(req, res, url, user) {
   }
 
   mm = p.match(/^\/api\/rules\/(\d+)$/);
+  if (mm && m === 'PUT') {
+    const id = Number(mm[1]);
+    const b = await readJson(req);
+    const merchant = b.merchant_pattern !== undefined ? String(b.merchant_pattern).trim().slice(0, 80) : null;
+    if (merchant !== null && !merchant) return send(res, 400, { error: 'צריך שם בית עסק' });
+    if (b.exclude) {
+      await pool.query(`UPDATE rules SET exclude_reason='user', category_id=NULL, created_by=$2 WHERE id=$1 AND created_by IS DISTINCT FROM 'seed'`, [id, user.name]);
+    } else {
+      const cat = (await pool.query('SELECT id FROM categories WHERE id=$1 AND NOT is_fallback', [Number(b.category_id)])).rows[0];
+      if (!cat) return send(res, 400, { error: 'בחרו קטגוריה' });
+      await pool.query(`UPDATE rules SET exclude_reason=NULL, category_id=$2, created_by=$3 WHERE id=$1 AND created_by IS DISTINCT FROM 'seed'`, [id, cat.id, user.name]);
+    }
+    if (merchant) await pool.query(`UPDATE rules SET merchant_pattern=$2 WHERE id=$1 AND created_by IS DISTINCT FROM 'seed'`, [id, merchant]);
+    // pointing at the default category with no other rule in the way → the rule isn't needed
+    const { unknownCategoryId, ruleIsRedundant } = await import('../classify.js');
+    const all = (await pool.query('SELECT * FROM rules')).rows;
+    const me = all.find((r) => r.id === id);
+    let removed = false;
+    if (me && ruleIsRedundant(me, all, await unknownCategoryId(pool))) { await pool.query('DELETE FROM rules WHERE id=$1', [id]); removed = true; }
+    await classify(pool, { sinceDays: 400 });
+    return send(res, 200, { ok: true, removed });
+  }
   if (mm && m === 'DELETE') {
     await pool.query(`DELETE FROM rules WHERE id=$1 AND created_by IS DISTINCT FROM 'seed'`, [Number(mm[1])]);
     await classify(pool, { sinceDays: 400 });
