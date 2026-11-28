@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
 import { encrypt } from '../credentials.js';
 import { syncAll } from '../runner.js';
+import { cleanupPendings } from '../sync.js';
 import { pairHapoalim } from '../pairing.js';
 import { fixedStatus, monthForecast, detectFixedItems, fixedItemFromTx } from '../fixed.js';
 import { COOKIE, createSession, deleteSession, hashPassword, parseCookies, userFromToken, verifyPassword } from '../auth.js';
@@ -23,6 +24,7 @@ const PUBLIC = path.join(here, '..', '..', 'public');
 
 const pool = createPool();
 await migrate(pool);
+cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
 
 // ---- helpers -------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

@@ -162,6 +162,20 @@ const DAY = 86400000;
  *     4 days later within ±20%                                → it became that charge
  *  C) still listed, ≥ ₪100, the charge came 0–3 days later within ±10% → same order, final amount
  */
+/** Clean duplicates already stored (run at startup), without assuming anything vanished from the bank. */
+export async function cleanupPendings(pool) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const provs = (await client.query(`SELECT DISTINCT provider FROM transactions WHERE status='pending'`)).rows.map((r) => r.provider);
+    const keys = new Set((await client.query(`SELECT dedupe_key FROM transactions WHERE status='pending'`)).rows.map((r) => r.dedupe_key));
+    let n = 0;
+    for (const p of provs) n += (await dropSettledPendings(client, p, keys)).length;
+    await client.query('COMMIT');
+    return n;
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}
+
 export async function dropSettledPendings(client, provider, batchKeys = new Set()) {
   const pend = (await client.query(
     `SELECT * FROM transactions WHERE provider=$1 AND status='pending' AND txn_date > now() - interval '60 days' ORDER BY txn_date`,
@@ -182,7 +196,7 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
       const dt = (new Date(c.txn_date).getTime() - pt) / DAY;
       if (ca === pa && ilDay(c.txn_date) === ilDay(p.txn_date)) return 0;
-      if (stale && dt >= -1 && dt <= 4 && diff <= 0.2) return 1 + diff;
+      if (stale && ilDay(c.txn_date) >= ilDay(p.txn_date) && dt <= 4 && diff <= 0.2) return 1 + diff;
       if (!stale && pa >= 100 && dt >= -0.5 && dt <= 3 && diff <= 0.1) return 2 + diff;
       return null;
     };

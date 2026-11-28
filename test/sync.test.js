@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { migrate } from '../src/db.js';
-import { normalizeAccount, storeScrapeResult } from '../src/sync.js';
+import { normalizeAccount, storeScrapeResult, cleanupPendings } from '../src/sync.js';
 
 const url = process.env.TEST_DATABASE_URL;
 let pool;
@@ -100,6 +100,20 @@ test('a new small pending purchase is not mistaken for yesterday\'s charge', { s
   await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [y, t] }] });
   const { rows } = await pool.query(`SELECT status FROM transactions WHERE description='קפה ג׳ו' ORDER BY txn_date`);
   assert.deepEqual(rows.map((r) => r.status), ['completed', 'pending']);
+});
+
+test('startup cleanup removes duplicates stored before the fix', { skip: !url }, async () => {
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, charged_amount)
+    VALUES ('visaCal','7777','old-p1','pending','2026-11-26T09:00Z','אונליין קרפור',-1259,-1259),
+           ('visaCal','7777','old-c1','completed','2026-11-27T00:00Z','אונליין קרפור',-1225,-1225),
+           ('visaCal','7777','old-p2','pending','2026-11-26T09:00Z','היי ביז',-2090,-2090),
+           ('visaCal','7777','old-c2','completed','2026-11-26T00:00Z','היי ביז',-2090,-2090),
+           ('visaCal','7777','old-p3','pending','2026-11-26T09:00Z','קפה ג׳ו',-15,-15),
+           ('visaCal','7777','old-c3','completed','2026-11-25T09:00Z','קפה ג׳ו',-14,-14)`);
+  assert.equal(await cleanupPendings(pool), 2);
+  const { rows } = await pool.query(`SELECT dedupe_key FROM transactions WHERE account_number='7777' ORDER BY dedupe_key`);
+  assert.deepEqual(rows.map((r) => r.dedupe_key), ['old-c1', 'old-c2', 'old-c3', 'old-p3']);
+  await pool.query(`DELETE FROM transactions WHERE account_number='7777'`);
 });
 
 test('installments of the same deal are separate rows', { skip: !url }, async () => {
