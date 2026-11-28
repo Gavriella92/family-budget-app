@@ -515,13 +515,37 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 // shown in the same list, marked as one-off, with a button to make it monthly.
 // ---------- sheets (instead of the browser's prompt/confirm boxes) ----------
 const EMOJIS = ['📁', '🛒', '🍽️', '⛽', '🚗', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
+let sheetBack = null;
 function openSheet(inner, { onClose } = {}) {
   document.getElementById('sheet')?.remove();
   const el = document.createElement('div');
   el.id = 'sheet';
   el.innerHTML = `<div class="sheet-bg"></div><form class="sheet" autocomplete="off"><div class="grip"></div>${inner}</form>`;
   document.body.appendChild(el);
-  const close = () => { el.classList.remove('on'); setTimeout(() => el.remove(), 200); onClose?.(); };
+  // The phone's Back button closes the sheet (an extra history entry while it is open)
+  let closed = false;
+  const doClose = () => {
+    closed = true;
+    window.removeEventListener('popstate', onPop);
+    el.classList.remove('on'); setTimeout(() => el.remove(), 200); onClose?.();
+  };
+  const onPop = () => { if (!closed) doClose(); };
+  const close = () => {
+    if (closed) return;
+    doClose();
+    if (history.state?.sheet) {
+      sheetBack = new Promise((resolve) => {
+        const done = () => { window.removeEventListener('popstate', done); sheetBack = null; resolve(); };
+        window.addEventListener('popstate', done);
+        history.back();
+      });
+    }
+  };
+  (sheetBack || Promise.resolve()).then(() => {
+    if (closed) return;
+    history.pushState({ ...(history.state || {}), sheet: true }, '');
+    window.addEventListener('popstate', onPop);
+  });
   requestAnimationFrame(() => el.classList.add('on'));
   el.querySelector('.sheet-bg').onclick = close;
   el.querySelectorAll('[data-close]').forEach((b) => { b.onclick = close; });
