@@ -130,6 +130,14 @@ export async function storeScrapeResult(pool, providerCfg, result) {
          ON CONFLICT (provider, account_number) DO UPDATE SET balance = EXCLUDED.balance, updated_at = now()`,
         [providerCfg.company, a.accountNumber, Number(a.balance)]);
     }
+    const dropped = await dropSettledPendings(client, providerCfg.company, batchKeys);
+    if (dropped.length) {
+      const taken = new Map(dropped.map((d) => [String(d.completedId), d]));
+      for (let i = inserted.length - 1; i >= 0; i--) {
+        const d = taken.get(String(inserted[i].id));
+        if (d?.notified) inserted.splice(i, 1); // already told the family about the pending one
+      }
+    }
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -138,4 +146,62 @@ export async function storeScrapeResult(pool, providerCfg, result) {
     client.release();
   }
   return { accounts: (result.accounts || []).length, txnCount: rows.length, inserted, updated, promoted, rows };
+}
+
+const normDesc = (d) => String(d || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const ilDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+const DAY = 86400000;
+
+/**
+ * Card companies (Cal especially) keep listing a purchase as "pending" for a while after the
+ * real charge has already appeared, sometimes with a slightly different amount (online
+ * groceries: authorization vs. final total) or a day later. Such a pending line is a duplicate:
+ * remove it, keeping the family's classification on the real charge.
+ *  A) same card + shop + amount + day                         → duplicate
+ *  B) the bank stopped listing the pending line, and a charge from the same shop came up to
+ *     4 days later within ±20%                                → it became that charge
+ *  C) still listed, ≥ ₪100, the charge came 0–3 days later within ±10% → same order, final amount
+ */
+export async function dropSettledPendings(client, provider, batchKeys = new Set()) {
+  const pend = (await client.query(
+    `SELECT * FROM transactions WHERE provider=$1 AND status='pending' AND txn_date > now() - interval '60 days' ORDER BY txn_date`,
+    [provider])).rows;
+  if (!pend.length) return [];
+  const comp = (await client.query(
+    `SELECT * FROM transactions WHERE provider=$1 AND status='completed' AND txn_date > now() - interval '65 days'`,
+    [provider])).rows;
+  const used = new Set();
+  const dropped = [];
+  for (const p of pend) {
+    const pa = Math.abs(Number(p.charged_amount));
+    const pt = new Date(p.txn_date).getTime();
+    const stale = !batchKeys.has(p.dedupe_key);
+    const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number && normDesc(c.description) === normDesc(p.description));
+    const score = (c) => {
+      const ca = Math.abs(Number(c.charged_amount));
+      const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
+      const dt = (new Date(c.txn_date).getTime() - pt) / DAY;
+      if (ca === pa && ilDay(c.txn_date) === ilDay(p.txn_date)) return 0;
+      if (stale && dt >= -1 && dt <= 4 && diff <= 0.2) return 1 + diff;
+      if (!stale && pa >= 100 && dt >= -0.5 && dt <= 3 && diff <= 0.1) return 2 + diff;
+      return null;
+    };
+    const best = cands.map((c) => ({ c, s: score(c) })).filter((x) => x.s !== null).sort((a, b) => a.s - b.s)[0];
+    if (!best) continue;
+    const c = best.c;
+    used.add(c.id);
+    if (p.category_source === 'user' && c.category_source !== 'user') {
+      await client.query(
+        `UPDATE transactions SET category_id=$2, category_source='user', excluded=$3, exclude_reason=$4,
+           fixed_item_id=COALESCE(fixed_item_id, $5), income_source_id=COALESCE(income_source_id, $6), categorized_by=$7, rule_id=NULL, updated_at=now()
+         WHERE id=$1`,
+        [c.id, p.category_id, p.excluded, p.exclude_reason, p.fixed_item_id, p.income_source_id, p.categorized_by]);
+    } else if (p.fixed_item_id && !c.fixed_item_id) {
+      await client.query('UPDATE transactions SET fixed_item_id=$2 WHERE id=$1', [c.id, p.fixed_item_id]);
+    }
+    if (p.notified_at && !c.notified_at) await client.query('UPDATE transactions SET notified_at=$2 WHERE id=$1', [c.id, p.notified_at]);
+    await client.query('DELETE FROM transactions WHERE id=$1', [p.id]);
+    dropped.push({ pendingId: p.id, completedId: c.id, notified: Boolean(p.notified_at) });
+  }
+  return dropped;
 }

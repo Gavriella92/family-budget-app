@@ -73,6 +73,35 @@ test('pending purchase becomes completed in place (counted once)', { skip: !url 
   assert.equal(rows[0].identifier, 'Z9');
 });
 
+test('pending listed together with its real charge is dropped (same amount, same day)', { skip: !url }, async () => {
+  const pending = txn({ description: 'היי ביז בע"מ', chargedAmount: -2090, status: 'pending', date: '2026-11-26T09:00:00.000Z' });
+  const done = { ...pending, status: 'completed', identifier: 'HB1', date: '2026-11-26T00:00:00.000Z' };
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [pending, done] }] });
+  const { rows } = await pool.query(`SELECT status FROM transactions WHERE description='היי ביז בע"מ'`);
+  assert.deepEqual(rows.map((r) => r.status), ['completed']);
+});
+
+test('online order: pending authorization replaced by the final charge (different amount, next day)', { skip: !url }, async () => {
+  const pending = txn({ description: 'אונליין קרפור', chargedAmount: -1259, status: 'pending', date: '2026-11-26T09:00:00.000Z' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [pending] }] });
+  await pool.query(`UPDATE transactions SET notified_at=now(), category_source='user' WHERE description='אונליין קרפור'`);
+  const done = txn({ description: 'אונליין קרפור', chargedAmount: -1225, identifier: 'CR1', date: '2026-11-27T00:00:00.000Z' });
+  const r = await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [pending, done] }] });
+  assert.equal(r.inserted.length, 0, 'no second notification');
+  const { rows } = await pool.query(`SELECT status, charged_amount, category_source FROM transactions WHERE description='אונליין קרפור'`);
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].charged_amount), -1225);
+  assert.equal(rows[0].category_source, 'user');
+});
+
+test('a new small pending purchase is not mistaken for yesterday\'s charge', { skip: !url }, async () => {
+  const y = txn({ description: 'קפה ג׳ו', chargedAmount: -14, identifier: 'CF1', date: '2026-11-25T07:00:00.000Z' });
+  const t = txn({ description: 'קפה ג׳ו', chargedAmount: -15, status: 'pending', date: '2026-11-26T07:00:00.000Z' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5152', txns: [y, t] }] });
+  const { rows } = await pool.query(`SELECT status FROM transactions WHERE description='קפה ג׳ו' ORDER BY txn_date`);
+  assert.deepEqual(rows.map((r) => r.status), ['completed', 'pending']);
+});
+
 test('installments of the same deal are separate rows', { skip: !url }, async () => {
   const mk = (n) => txn({ identifier: 'INST1', type: 'installments', description: 'מחסני חשמל', installments: { number: n, total: 3 } });
   const r = await storeScrapeResult(pool, { id: 'max', company: 'max', kind: 'card' }, { accounts: [{ accountNumber: '3391', txns: [mk(1), mk(2)] }] });
