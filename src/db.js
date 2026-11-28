@@ -80,6 +80,8 @@ export async function migrate(pool) {
     await repairAutoItems(pool);
     await detectFixedItems(pool);
   }
+  // PayBox/Bit wait for tagging only from now on (older transfers keep their categories)
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('p2p_manual_since', now()::text) ON CONFLICT (key) DO NOTHING`);
   if ((await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_p2p_v3', '1') ON CONFLICT (key) DO NOTHING`)).rowCount) {
     const { removeP2PAutoItems } = await import('./fixed.js');
     await removeP2PAutoItems(pool);

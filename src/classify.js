@@ -163,6 +163,9 @@ export async function incomeShiftDay(pool) {
 export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const rules = (await pool.query('SELECT * FROM rules')).rows;
   const p2pRules = rules.filter((r) => r.exclude_reason || (r.created_by && r.created_by !== 'seed' && r.memo_pattern));
+  // Tagging PayBox/Bit by hand applies from the day it started; older transfers keep the usual rules
+  const p2pSinceRaw = (await pool.query(`SELECT value FROM app_meta WHERE key='p2p_manual_since'`)).rows[0]?.value;
+  const p2pSince = p2pSinceRaw ? new Date(p2pSinceRaw) : null;
   const sources = (await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id')).rows;
   const shiftDay = await incomeShiftDay(pool);
   const ctx = await budgetContext(pool);
@@ -219,7 +222,8 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
       // PayBox / Bit: the card only says "PAYBOX", so the family tags every transfer by hand.
       // PayBox / Bit: only "not an expense" rules and rules the family made for a specific receiver
       // (memo) apply – everything else waits to be tagged by hand.
-      const rule = matchRule(isP2P(row.description) ? p2pRules : rules, row);
+      const manualP2P = isP2P(row.description) && (!p2pSince || new Date(row.txn_date) >= p2pSince);
+      const rule = matchRule(manualP2P ? p2pRules : rules, row);
       if (rule?.exclude_reason) {
         next.excluded = true;
         next.exclude_reason = rule.exclude_reason;

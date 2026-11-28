@@ -74,6 +74,8 @@ export const RULE_SEEDS = [
   {
     version: 3,
     rules: [
+      // PayBox / Bit: the card doesn't say who got the money – variable spending unless tagged
+      ...['paybox', 'פייבוקס', 'bit'].map((merchant) => ({ category: C.VAR, merchant, priority: 150 })),
       // Kids' pocket money (MyMax loads)
       ...m(C.FIXED, 'mymax'),
     ],

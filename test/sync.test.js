@@ -143,7 +143,7 @@ test('end to end: classify real-looking lines and summarize the month', { skip: 
   assert.equal(got['אושר עד'], 'סופר');
   assert.equal(got['WOLT'], 'ביגוד ומסעדות');
   assert.equal(got['פז אריאל'], 'דלק, מוביט וחניונים');
-  assert.equal(got['PAYBOX TEL AVIV IL'], 'אחר'); // PayBox always waits to be tagged
+  assert.equal(got['PAYBOX TEL AVIV IL'], 'בזבוזים משתנים'); // older than the switch to manual PayBox tagging
   assert.equal(got['הראל-ביטוח בריאות'], 'ביטוחים ובריאות');
   assert.equal(got['כספומט לאומי עסקים'], 'מזומן');
   assert.equal(got['לאומי למשכנתאו'], 'דיור');
@@ -441,4 +441,15 @@ test('PayBox: "not an expense" rules and receiver rules the family made still ap
   assert.equal(String(r.px2.category_id), String(fun));
   assert.equal(String(r.px3.category_id), String(fb)); // a general "all PayBox" rule doesn't apply
   await pool.query(`DELETE FROM rules WHERE merchant_pattern='paybox' AND created_by='דנה'`);
+});
+
+test('PayBox from before manual tagging started keeps the usual rules', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('max','1','old-pb','completed', now() - interval '40 days','PAYBOX',-30,'ILS',-30),
+           ('max','1','new-pb','completed', now() + interval '1 minute','PAYBOX',-30,'ILS',-30) RETURNING id, dedupe_key`);
+  await classify(pool, { ids: ins.rows.map((r) => r.id) });
+  const r = Object.fromEntries((await pool.query(`SELECT t.dedupe_key, c.is_fallback FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id = ANY($1::bigint[])`, [ins.rows.map((x) => x.id)])).rows.map((x) => [x.dedupe_key, x.is_fallback]));
+  assert.equal(r['old-pb'], false);
+  assert.equal(r['new-pb'], true);
 });
