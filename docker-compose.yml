@@ -7,9 +7,11 @@
 #  points DB_NETWORK at that container's network.)
 name: family-budget
 
+# One image for sync, web and worker. Only "sync" builds it – two services building the same
+# tag at once fails with newer Docker ("image ... already exists").
 x-common: &common
-  build: .
   image: family-budget:latest
+  pull_policy: never
   env_file: .env
   environment:
     TZ: Asia/Jerusalem
@@ -41,6 +43,8 @@ services:
   # Always-on scheduler: syncs 3 times a day (SYNC_TIMES in .env to change).
   sync:
     <<: *common
+    build: .
+    pull_policy: missing
     command: ["node", "src/cli/daemon.js"]
     restart: unless-stopped
     logging:

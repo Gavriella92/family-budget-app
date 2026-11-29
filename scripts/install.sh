@@ -135,7 +135,7 @@ ok "מסד נתונים מוגדר"
 
 # ---------------------------------------------------------------- 5. Build + start the database
 bold "5/7  בנייה (בפעם הראשונה זה לוקח כמה דקות)"
-sudo docker compose build -q
+sudo COMPOSE_BAKE=false docker compose build -q
 if grep -q '^COMPOSE_PROFILES=.*db' .env; then
   sudo docker compose up -d db
   for _ in $(seq 1 30); do sudo docker compose exec -T db pg_isready -U family_budget >/dev/null 2>&1 && break; sleep 2; done

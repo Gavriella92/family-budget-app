@@ -7,6 +7,6 @@ git fetch -q origin main
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then exit 0; fi
 echo "$(date -Is) updating $(git rev-parse --short HEAD) -> $(git rev-parse --short origin/main)"
 git merge -q --ff-only origin/main
-sudo docker compose build -q
+sudo COMPOSE_BAKE=false docker compose build -q
 sudo docker compose up -d
 echo "$(date -Is) done"

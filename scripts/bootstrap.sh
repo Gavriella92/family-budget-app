@@ -72,7 +72,7 @@ chown -R 1000:1000 data   # the app runs as user "node" (uid 1000)
 docker network inspect family-budget-net >/dev/null 2>&1 || docker network create family-budget-net >/dev/null
 
 # 6. Build and start (the first build takes a few minutes)
-docker compose build -q
+COMPOSE_BAKE=false docker compose build -q
 docker compose up -d
 
 # 7. Automatic updates (optional)
