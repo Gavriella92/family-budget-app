@@ -577,9 +577,7 @@ function fixedSummary(items) {
     ${todo.length ? row(todo.some((i) => i.status === 'late') ? '⚠️' : '⏳', 'עוד צפוי', todo.length, sum(todo, (i) => i.expected)) : row('🎉', 'הכל ירד', items.length, 0).replace(/<b class="num">.*?<\/b>/, '')}
   </div>`;
 }
-function fixedItemRow(i) {
-  const many = i.lines.length > 1;
-  const tag = !many && i.lines[0] ? `a href="#tx/${i.lines[0]}"` : 'div';
+function fixedWhenText(i, many = i.lines.length > 1) {
   const d = (x) => (x ? dm(typeof x === 'string' ? x : new Date(x).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' })) : '');
   const card = i.via_bank === false;
   let when;
@@ -598,11 +596,21 @@ function fixedItemRow(i) {
     when = card ? `צפוי בכרטיס ב־${d(i.due_date)}${i.bank_date && i.bank_date !== i.due_date ? ` · יורד מהבנק ב־${d(i.bank_date)}` : ''}` : `צפוי לרדת מהבנק ב־${d(i.due_date)}`;
     if (!i.pattern) when += ' · פייבוקס/ביט';
   } else when = 'עוד לא ירד';
+  return when;
+}
+
+const fixedRegistry = new Map(); // id → item, for opening a not-yet-charged payment
+function fixedItemRow(i) {
+  fixedRegistry.set(String(i.id), i);
+  const many = i.lines.length > 1;
+  const tag = !many && i.lines[0] ? `a href="#tx/${i.lines[0]}"` : 'div';
+  const when = fixedWhenText(i, many);
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
-  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''}><span class="st">${icon}</span>
+  const opens = !many && !i.lines[0];
+  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
     <span class="nm">${esc(i.name)}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
-    ${many ? '<span class="chev small">‹</span>' : ''}
+    ${many || opens ? '<span class="chev small">‹</span>' : ''}
   </${tag.split(' ')[0]}>`;
   return many ? `<div class="fi-wrap">${row}<div class="fi-lines" hidden></div></div>` : row;
 }
@@ -739,7 +747,7 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
   const pattern = item ? (item.pattern || '') : tx && !manual ? tx.description : '';
   const { el, form: f, close } = openSheet(`
       <h3>${item ? `✏️ ${esc(item.name)}` : '📋 תשלום קבוע חדש'}</h3>
-      ${item ? `<div class="hint" style="margin-top:-4px">${item.status === 'paid' ? `✅ ירד החודש: ${ils(item.paid)}` : item.status === 'late' ? '⚠️ עוד לא ירד החודש (באיחור)' : '⏳ עוד לא ירד החודש'}</div>` : ''}
+      ${item ? `<div class="hint" style="margin-top:-4px">${FI_ICON[item.status] || ''} ${fixedWhenText(item)}${item.status === 'paid' ? ` · ${ils(item.paid)}` : item.expected ? ` · צפוי ${ils(item.expected)}` : ''}</div>` : ''}
       <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${esc(name)}"></label>
       <div class="two">
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
@@ -977,6 +985,13 @@ async function loadMini(el) {
 }
 
 function bindAccordions(root) {
+  root.querySelectorAll('[data-fixitem]').forEach((r) => {
+    r.onclick = (e) => {
+      e.stopPropagation();
+      const item = fixedRegistry.get(r.dataset.fixitem);
+      if (item) fixedItemSheet({ item, onDone: () => render() });
+    };
+  });
   root.querySelectorAll('.fi.many').forEach((r) => {
     r.onclick = async (e) => {
       e.stopPropagation();
