@@ -475,6 +475,25 @@ async function api(req, res, url, user) {
     return send(res, 200, { ok: true });
   }
 
+  // Not really a fixed payment: move it (and its charges, and future ones) to another category
+  mm = p.match(/^\/api\/fixed-items\/(\d+)\/move$/);
+  if (mm && m === 'POST') {
+    const b = await readJson(req);
+    const item = (await pool.query('SELECT * FROM fixed_items WHERE id=$1', [Number(mm[1])])).rows[0];
+    const cat = (await pool.query('SELECT id FROM categories WHERE id=$1 AND NOT is_fallback', [Number(b.category_id)])).rows[0];
+    if (!item || !cat) return send(res, 400, { error: 'לא נמצא' });
+    const { chargesOfItem } = await import('../fixed.js');
+    const ids = (await chargesOfItem(pool, item, { limit: 500 })).map((t) => t.id);
+    if (ids.length) await pool.query(`UPDATE transactions SET category_id=$2, category_source='user', fixed_item_id=NULL, categorized_by=$3, updated_at=now() WHERE id = ANY($1::bigint[])`, [ids, cat.id, user.id]);
+    if (item.pattern) {
+      await pool.query(`DELETE FROM rules WHERE created_by IS DISTINCT FROM 'seed' AND exclude_reason IS NULL AND lower(merchant_pattern) = lower($1)`, [item.pattern]);
+      await addRule({ merchant: item.pattern, categoryId: cat.id, user });
+      await pool.query('INSERT INTO fixed_items_ignored (pattern) VALUES ($1) ON CONFLICT DO NOTHING', [item.pattern]);
+    }
+    await pool.query('DELETE FROM fixed_items WHERE id=$1', [item.id]);
+    return send(res, 200, { ok: true, moved: ids.length });
+  }
+
   mm = p.match(/^\/api\/fixed-items\/(\d+)\/charges$/);
   if (mm && m === 'GET') {
     const item = (await pool.query('SELECT * FROM fixed_items WHERE id=$1', [Number(mm[1])])).rows[0];

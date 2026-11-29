@@ -988,8 +988,7 @@ function bindAccordions(root) {
   root.querySelectorAll('[data-fixitem]').forEach((r) => {
     r.onclick = (e) => {
       e.stopPropagation();
-      const item = fixedRegistry.get(r.dataset.fixitem);
-      if (item) fixedItemSheet({ item, onDone: () => render() });
+      location.hash = `#fixed/${r.dataset.fixitem}`;
     };
   });
   root.querySelectorAll('.fi.many').forEach((r) => {
@@ -1411,7 +1410,7 @@ async function screenTx(id) {
 }
 
 /** Past charges like this one (same fixed payment, or same merchant name) */
-function similarCard(t, list, fixed) {
+function similarCard(t, list, fixed, { thisLabel = 'הפעם' } = {}) {
   const amts = list.map((x) => Math.abs(x.amount)).filter(Boolean);
   const avg = amts.length ? amts.reduce((a, x) => a + x, 0) / amts.length : 0;
   const cur = Math.abs(Number(t.budget_amount ?? -t.charged_amount));
@@ -1422,10 +1421,80 @@ function similarCard(t, list, fixed) {
       <b class="num">${ils(Math.abs(x.amount))}</b></a>`;
   return `<div class="section-title">🕘 חיובים דומים בעבר</div>
     <div class="card sim">
-      <div class="sim-sum">${list.length} חיובים בשנה האחרונה · ממוצע <b class="num">${ils(avg)}</b>${Math.abs(diff) >= 1 ? ` · הפעם <b class="num" style="color:${diff > 0 ? 'var(--red)' : 'var(--green)'}">${diff > 0 ? '+' : '−'}${ils(diff)}</b>` : ' · הפעם כרגיל'}</div>
+      <div class="sim-sum">${list.length} חיובים בשנה האחרונה · ממוצע <b class="num">${ils(avg)}</b>${Math.abs(diff) >= 1 ? ` · ${thisLabel} <b class="num" style="color:${diff > 0 ? 'var(--red)' : 'var(--green)'}">${diff > 0 ? '+' : '−'}${ils(diff)}</b>` : ` · ${thisLabel} כרגיל`}</div>
       ${list.map(row).join('')}
       ${list.length > 6 ? `<button class="btn ghost block" id="moreSimilar" type="button">עוד ${list.length - 6}</button>` : ''}
     </div>`;
+}
+
+/** A fixed payment that hasn't been charged yet – shown like an expense: details, category, past charges */
+async function screenFixed(id) {
+  const [{ items }, { charges }] = await Promise.all([api(`/api/fixed?month=${month}`), api(`/api/fixed-items/${id}/charges`)]);
+  const it = items.find((x) => String(x.id) === String(id));
+  if (!it) { $app.innerHTML = '<div class="card empty">התשלום לא נמצא</div>'; return; }
+  const cat = categories.find((c) => c.id === it.category_id);
+  const top = cat ? (cat.parent_id ? categories.find((c) => c.id === cat.parent_id) : cat) : null;
+  const fixedTop = topLevel().find((c) => c.name === 'לקבועים');
+  const amount = it.status === 'paid' ? it.paid : it.expected;
+  const tops = topLevel().filter((c) => !c.is_fallback);
+  const kids = fixedTop ? childrenOf(fixedTop.id) : [];
+  $app.innerHTML = `
+    <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>תשלום קבוע</h2><span style="width:40px"></span></div>
+    <div class="card detail">
+      <div class="tile" style="background:${tileColor(top?.id)}">${esc(cat?.icon || top?.icon || '📌')}</div>
+      <div class="desc">${esc(it.name)}</div>
+      <div class="amount num">${amount ? ils(amount) : '—'}${it.status !== 'paid' ? ' <span class="pill gray">צפוי</span>' : ''}</div>
+      <div class="info">
+        ${FI_ICON[it.status] || ''} ${fixedWhenText(it)}
+        <br>${esc(top && cat && top.id !== cat.id ? `${top.name} · ${cat.name}` : cat?.name || '')}
+        <br>נספר בחודש <b>${monthLabel(month)}</b>
+      </div>
+    </div>
+    <button class="card linkrow" type="button" id="fxSettings"><span class="ic">⚙️</span><span class="lr-t"><b>הגדרות התשלום</b><small>סכום צפוי, יום בחודש, איך מזהים את החיוב</small></span><span class="chev">‹</span></button>
+    ${charges.length ? similarCard({ budget_amount: amount, description: it.name }, charges, { id: it.id, name: it.name }, { thisLabel: it.status === 'paid' ? 'הפעם' : 'הצפי' }) : '<div class="section-title">🕘 חיובים דומים בעבר</div><div class="card" style="padding:14px"><span class="muted">עוד לא נמצאו חיובים של התשלום הזה.</span></div>'}
+    <div class="section-title">לאיזו קטגוריה?</div>
+    <div class="card" style="padding:6px 14px 14px">
+      <div class="chips">${tops.map((c) => `<button class="chip ${c.id === top?.id ? 'on' : ''}" data-ftop="${c.id}"><span class="e">${esc(c.icon || '📁')}</span>${esc(c.name)}</button>`).join('')}</div>
+      ${top?.id === fixedTop?.id && kids.length ? `<div class="subchips"><div class="lbl">איזה תת־נושא?</div><div class="chips" style="margin-top:0">
+        ${kids.map((k) => `<button class="chip ${k.id === cat?.id ? 'on' : ''}" data-fsub="${k.id}"><span class="e">${esc(k.icon || '•')}</span>${esc(k.name)}</button>`).join('')}
+        <button class="chip ghost ${cat?.id === fixedTop.id ? 'on' : ''}" data-fsub="${fixedTop.id}">בלי תת־נושא</button>
+        <button class="chip ghost" id="fxNewSub">＋ תת־נושא חדש</button></div></div>` : ''}
+      <div class="hint" style="margin-top:10px">תת־נושא חל על התשלום, על החיובים שלו ועל הבאים. קטגוריה אחרת (לא „לקבועים”) – הוא כבר לא ייחשב תשלום קבוע.</div>
+    </div>`;
+  document.getElementById('back').onclick = () => history.back();
+  document.getElementById('fxSettings').onclick = () => fixedItemSheet({ item: it, onDone: () => render() });
+  $app.querySelector('#moreSimilar')?.addEventListener('click', (e) => { $app.querySelectorAll('.sim-row[hidden]').forEach((r) => { r.hidden = false; }); e.target.remove(); });
+  const setSub = async (catId) => {
+    await api(`/api/fixed-items/${it.id}`, { method: 'PUT', body: { category_id: catId } });
+    await loadCategories();
+    const c = categories.find((x) => x.id === Number(catId));
+    toast(`${c?.icon || '📌'} ${c?.name || ''}`); render();
+  };
+  $app.querySelectorAll('[data-fsub]').forEach((b) => { b.onclick = () => setSub(Number(b.dataset.fsub)); });
+  $app.querySelectorAll('[data-ftop]').forEach((b) => {
+    b.onclick = async () => {
+      const id2 = Number(b.dataset.ftop);
+      if (id2 === fixedTop?.id) return setSub(fixedTop.id);
+      const c = categories.find((x) => x.id === id2);
+      if (!(await confirmSheet({ title: `להעביר ל„${c.name}”?`, text: `„${it.name}” כבר לא ייחשב תשלום קבוע. החיובים שלו, וכל חיוב הבא, ייספרו ב„${c.name}”.`, ok: 'העברה' }))) return;
+      const r = await api(`/api/fixed-items/${it.id}/move`, { method: 'POST', body: { category_id: id2 } });
+      toast(`${c.icon || '📁'} עבר ל${c.name}${r.moved ? ` · ${r.moved} חיובים` : ''}`);
+      await (sheetBack || Promise.resolve());
+      history.back();
+    };
+  });
+  document.getElementById('fxNewSub')?.addEventListener('click', () => {
+    formSheet({ title: '＋ תת־נושא חדש', intro: 'תחת „לקבועים”. התשלום יעבור אליו מיד.', fields: [
+        { name: 'name', label: 'שם', placeholder: 'למשל: חוגים, ביטוחים', required: true },
+        { name: 'icon', label: 'אייקון', type: 'emoji', value: '📌' }],
+      submit: 'הוספה',
+      onSubmit: async (v) => {
+        const r = await api('/api/categories', { method: 'POST', body: { name: v.name.trim(), icon: v.icon, parent_id: fixedTop.id } });
+        await loadCategories();
+        const nid = r.id ?? categories.find((c) => c.name === v.name.trim() && c.parent_id === fixedTop.id)?.id;
+        setTimeout(async () => { await (sheetBack || Promise.resolve()); setSub(nid); }, 0);
+      } });
+  });
 }
 
 async function incomeChooser(t) {
@@ -1901,6 +1970,7 @@ async function render() {
     else if (name === 'transactions') await screenTransactions();
     else if (name === 'search') await screenSearch();
     else if (name === 'tx') await screenTx(arg);
+    else if (name === 'fixed') await screenFixed(arg);
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
     else await screenHome();
