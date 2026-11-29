@@ -77,10 +77,12 @@ async function api(path, opts = {}) {
 // red only when really over the budget; amber when getting close
 const barClass = (pct) => (pct > 100.5 ? 'bad' : pct >= 85 ? 'warn' : '');
 
-function ring(pct) {
+function ring(pct, ahead = null) {
   const r = 50; const c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(100, pct));
-  const color = pct >= 100 ? 'url(#gRed)' : pct >= 85 ? 'url(#gAmber)' : 'url(#gGreen)';
+  const top = ahead === null ? pct : ahead;
+  const color = top >= 100 ? 'url(#gRed)' : top >= 85 ? 'url(#gAmber)' : 'url(#gGreen)';
+  const p2 = ahead === null ? 0 : Math.max(p, Math.min(100, ahead));
   return `<svg viewBox="0 0 120 120" aria-hidden="true">
     <defs>
       <linearGradient id="gGreen" x1="0" x2="1"><stop offset="0" stop-color="#3cb878"/><stop offset="1" stop-color="#2f9e66"/></linearGradient>
@@ -88,6 +90,8 @@ function ring(pct) {
       <linearGradient id="gRed" x1="0" x2="1"><stop offset="0" stop-color="#f17c7f"/><stop offset="1" stop-color="#e5484d"/></linearGradient>
     </defs>
     <circle cx="60" cy="60" r="${r}" fill="none" stroke="#eef0f7" stroke-width="12"/>
+    ${p2 > p ? `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-opacity="0.32" stroke-width="12" stroke-linecap="round"
+      stroke-dasharray="${(c * p2) / 100} ${c}"/>` : ''}
     <circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"
       stroke-dasharray="${(c * p) / 100} ${c}"/>
   </svg>`;
@@ -309,6 +313,11 @@ async function screenHome() {
   const isNow = month >= openM;
   const push = await pushState().catch(() => 'unsupported');
   const daysLeft = isNow ? daysLeftInMonth() : 0;
+  // fixed payments still to come this month (not guessing purchases that haven't happened)
+  const toCome = fc && fc.future ? Number(fc.fixed.pending || 0) : 0;
+  const projected = t.spent + toCome;
+  const pctAhead = toCome && t.budget ? (projected / t.budget) * 100 : null;
+  const leftAhead = t.budget - projected;
 
   $app.innerHTML = `
     ${push === 'off' ? `<div class="banner"><span class="em">🔔</span><span class="grow">לקבל התראה על כל הוצאה חדשה?</span><button class="act" id="bannerPush">הפעלה</button></div>` : ''}
@@ -317,7 +326,18 @@ async function screenHome() {
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
     <div class="card hero">
-      <div class="ring">${ring(pct)}<div class="c"><div><div class="pct num">${Math.round(pct)}%</div><div class="lbl">נוצל</div></div></div></div>
+      <div class="ring">${ring(pct, pctAhead)}<div class="c"><div><div class="pct num">${Math.round(pctAhead ?? pct)}%</div><div class="lbl">${pctAhead !== null ? 'צפוי' : 'נוצל'}</div></div></div></div>
+      ${pctAhead !== null ? `
+      <div class="facts">
+        <div class="k">${leftAhead >= 0 ? 'צפוי להישאר מהתקציב' : 'חריגה צפויה מהתקציב'}</div>
+        <div class="v num ${leftAhead < 0 ? 'over' : ''}">${ils(leftAhead)}</div>
+        <div class="row2 three">
+          <div>הוצאנו עד כה<b class="num">${ils(t.spent)}</b></div>
+          <div>עוד צפוי<b class="num">${ils(toCome)}</b></div>
+          <div>תקציב<b class="num">${ils(t.budget)}</b></div>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:6px">„עוד צפוי” = קבועים שעוד לא ירדו. בלי ניחוש של קניות עתידיות.</div>
+      </div>` : `
       <div class="facts">
         <div class="k">${left >= 0 ? 'נשאר לחודש' : 'חריגה מהתקציב'}</div>
         <div class="v num ${left < 0 ? 'over' : ''}">${ils(left)}</div>
@@ -326,10 +346,10 @@ async function screenHome() {
           <div>תקציב<b class="num">${ils(t.budget)}</b></div>
           ${isNow && left > 0 && daysLeft ? `<div>ליום<b class="num">${ils(left / daysLeft)}</b></div>` : ''}
         </div>
-      </div>
+      </div>`}
     </div>
     ${fc ? forecastCard(fc) : ''}
-    ${incomeCard(inc)}
+    ${incomeCard(inc, isNow)}
     ${sav ? savingsCard(sav) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
     <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>`;
@@ -340,20 +360,24 @@ async function screenHome() {
 }
 
 // Income vs. expenses ------------------------------------------------------
-function incomeCard(inc) {
-  const max = Math.max(inc.total, inc.expenses, 1);
+function incomeCard(inc, isNow = false) {
+  // income that should still arrive this month (salary on the 1st…) counts as expected
+  const coming = isNow ? inc.sources.filter((x) => !x.lines && Number(x.expected)).reduce((a, x) => a + Number(x.expected), 0) : 0;
+  const incAll = inc.total + coming;
+  const max = Math.max(incAll, inc.expenses, 1);
   const open = openCats.has('income');
-  const bal = inc.balance;
+  const bal = incAll - inc.expenses;
   return `<div class="card cat ${open ? 'open' : ''}" data-acc="income">
     <div class="head">
       <div class="tile" style="background:#e8f7ee">💼</div>
       <div class="title"><div class="name">הכנסות מול הוצאות</div>
-        <div class="sub">${inc.expected ? `צפוי <span class="num">${ils(inc.expected)}</span> הכנסות` : 'כל מה שנכנס ויצא החודש'}</div></div>
-      <div class="left"><div class="v num ${bal < 0 ? 'over' : 'good'}">${bal < 0 ? '-' : '+'}${ils(bal)}</div><div class="k">${bal < 0 ? 'הוצאנו יותר' : 'נשאר בצד'}</div></div>
+        <div class="sub">${coming ? `<span class="num">${ils(incAll)}</span> (כולל צפוי) מול <span class="num">${ils(inc.expenses)}</span> עד כה`
+          : inc.expected ? `צפוי <span class="num">${ils(inc.expected)}</span> הכנסות` : 'כל מה שנכנס ויצא החודש'}</div></div>
+      <div class="left"><div class="v num ${bal < 0 ? 'over' : 'good'}">${bal < 0 ? '-' : '+'}${ils(bal)}</div><div class="k">${coming ? (bal < 0 ? 'צפוי חסר' : 'צפוי בצד') : bal < 0 ? 'הוצאנו יותר' : 'נשאר בצד'}</div></div>
       <span class="chev">‹</span>
     </div>
     <div class="vs">
-      <div class="vs-row"><span class="lbl">הכנסות</span><div class="vs-bar"><i class="in" style="width:${(inc.total / max) * 100}%"></i></div><b class="num">${ils(inc.total)}</b></div>
+      <div class="vs-row"><span class="lbl">הכנסות</span><div class="vs-bar"><i class="in" style="width:${(inc.total / max) * 100}%"></i>${coming ? `<i class="in soon" style="width:${(coming / max) * 100}%"></i>` : ''}</div><b class="num">${ils(incAll)}${coming ? '<small class="muted" style="display:block;font-size:11px;font-weight:500">כולל צפוי</small>' : ''}</b></div>
       <div class="vs-row"><span class="lbl">הוצאות</span><div class="vs-bar"><i class="out" style="width:${(inc.expenses / max) * 100}%"></i></div><b class="num">${ils(inc.expenses)}</b></div>
     </div>
     <div class="acc-body" ${open ? '' : 'hidden'}><div class="subs">

@@ -461,3 +461,9 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .fc-cards[open] summary small { }
 .fc-cards .brow.sub { padding-inline-start: 22px; font-size: 13px; color: var(--ink2, #4a4f70); }
 .fc-cards .brow.sub small { display: block; }
+
+.vs-bar { display: flex; }
+.vs-bar i { flex: none; }
+.vs-bar i.in.soon { background: repeating-linear-gradient(-45deg, #bfe8d0 0 6px, #d9f2e4 6px 12px); border-radius: 0 99px 99px 0; }
+.hero .row2.three { gap: 10px; }
+.hero .row2.three > div { font-size: 12px; }
