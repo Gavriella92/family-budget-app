@@ -386,7 +386,7 @@ async function screenHome() {
     ${heroCard({ spent: t.spent, toCome, budget: t.budget, income: incAll, incomeComing: incComing, isNow, daysLeft })}
     ${fc ? forecastCard(fc) : ''}
     ${incomeCard(inc, isNow)}
-    ${sav ? savingsCard(sav) : ''}
+    ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
     <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>`;
 
@@ -461,27 +461,41 @@ function forecastCard(f) {
 
 // Savings ------------------------------------------------------------------
 const MONTHS_SHORT = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
-function savingsCard(v) {
+function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
   const open = openCats.has('savings');
-  const last = v.lastClosed;
   const sign = (x) => (x < 0 ? '−' : '+');
-  const rows = v.months.filter((x) => x.income || x.expenses);
+  const mName = (m) => MONTHS[Number(m.slice(5)) - 1];
+  // this month's row shows the forecast (income incl. expected − expected expenses), not "so far"
+  const months = v.months.map((x) => (x.current && isOpen && fc?.future ? { ...x, saved: fc.left, expected: true } : x));
+  const rows = months.filter((x) => x.income || x.expenses || x.expected);
   const max = Math.max(...rows.map((x) => Math.abs(x.saved)), 1);
   const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
+  const f = isOpen ? v.forecast : null;
+  const shownRow = months.find((x) => x.month === shown);
+  let head;
+  if (f && f.total !== null) {
+    const monthDelta = fc?.future ? fc.left : null;
+    head = `<div class="title"><div class="name">יתרה וחיסכון</div>
+        <div class="sub">היום <span class="num">${v.bankTotal < 0 ? '−' : ''}${ils(v.bankTotal)}</span>${monthDelta !== null ? ` · ${mName(shown)} צפוי ${monthDelta < 0 ? 'לגרוע' : 'להוסיף'} <span class="num">${ils(monthDelta)}</span>` : ''}</div></div>
+      <div class="left"><div class="v num ${f.total < 0 ? 'over' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</div><div class="k">בעו"ש ב־${dm(f.until)}</div></div>`;
+  } else if (shownRow && (shownRow.income || shownRow.expenses)) {
+    head = `<div class="title"><div class="name">יתרה וחיסכון</div><div class="sub">ב${mName(shown)} ${shownRow.saved >= 0 ? 'נשאר בצד' : 'הוצאנו יותר מההכנסות'}</div></div>
+      <div class="left"><div class="v num ${shownRow.saved < 0 ? 'over' : 'good'}">${sign(shownRow.saved)}${ils(shownRow.saved)}</div><div class="k">${shownRow.saved >= 0 ? 'חיסכון' : 'גירעון'}</div></div>`;
+  } else {
+    head = `<div class="title"><div class="name">יתרה וחיסכון</div><div class="sub">אין עדיין נתונים לחודש הזה</div></div><div class="left"></div>`;
+  }
   return `<div class="card cat ${open ? 'open' : ''}" data-acc="savings">
     <div class="head">
-      <div class="tile" style="background:#fff3d6">🐷</div>
-      <div class="title"><div class="name">חיסכון</div>
-        <div class="sub">${last ? `ב${MONTHS[Number(last.month.slice(5)) - 1]} נשאר בצד` : 'עוד אין חודש שלם'}</div></div>
-      <div class="left">${last ? `<div class="v num ${last.saved < 0 ? 'over' : 'good'}">${sign(last.saved)}${ils(last.saved)}</div><div class="k">${last.saved >= 0 ? 'אפשר להעביר' : 'הוצאנו יותר'}</div>` : ''}</div>
+      <div class="tile" style="background:#fff3d6">🏦</div>
+      ${head}
       <span class="chev">‹</span>
     </div>
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${v.bank.length ? `<div class="bank">
         ${v.bank.map((b) => `<div class="brow"><span>🏦 יתרה בעו"ש <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
-        ${v.forecast ? `
+        ${f ? `
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
-        ${v.forecast.lines.map((l) => {
+        ${f.lines.map((l) => {
           const amt = `<b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b>`;
           if (l.kind === 'cards' && l.expected?.length) {
             return `<details class="fc-cards"><summary class="brow"><span>💳 ${esc(l.name)} <small class="muted">${l.date ? dm(l.date) : ''} ‹</small></span>${amt}</summary>
@@ -491,12 +505,12 @@ function savingsCard(v) {
           }
           return `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.kind === 'cards' && l.n ? ` · ${l.n} עסקאות` : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>${amt}</div>`;
         }).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
-        <div class="brow total"><span>= יתרה צפויה ב־${dm(v.forecast.until)}</span><b class="num ${v.forecast.total < 0 ? 'neg' : 'good'}">${v.forecast.total < 0 ? '−' : ''}${ils(v.forecast.total)}</b></div>
-        <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). לא כולל קניות שעוד לא נעשו${v.forecast.cardsLater ? `, וקניות של ${ils(v.forecast.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
+        <div class="brow total"><span>= יתרה צפויה ב־${dm(f.until)}</span><b class="num ${f.total < 0 ? 'neg' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</b></div>
+        <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). לא כולל קניות שעוד לא נעשו${f.cardsLater ? `, וקניות של ${ils(f.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}
       <div class="sav-title">חיסכון לפי חודש</div>
       <div class="sav-bars">${rows.map((x) => `
-        <div class="sav-row ${x.current ? 'cur' : ''}"><span class="m">${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}${x.current ? ' (עד כה)' : ''}</span>
+        <div class="sav-row ${x.current ? 'cur' : ''}"><span class="m">${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}${x.current ? (x.expected ? ' (צפוי)' : ' (עד כה)') : ''}</span>
           <div class="sb"><i class="${x.saved < 0 ? 'neg' : ''}" style="width:${(Math.abs(x.saved) / max) * 100}%"></i></div>
           <b class="num ${x.saved < 0 ? 'neg' : 'good'}">${sign(x.saved)}${ils(x.saved)}</b></div>`).join('') || '<div class="muted">אין עדיין נתונים</div>'}
       </div>
