@@ -94,7 +94,7 @@ function newCode() {
   const s = [...r].map((x) => abc[x % abc.length]).join('');
   return `${s.slice(0, 4)}-${s.slice(4)}`;
 }
-const STACK_ZIP = 'https://raw.githubusercontent.com/Gavriella92/family-budget-app/main/deploy/oracle-stack.zip';
+const STACK_ZIP = 'https://github.com/Gavriella92/family-budget-app/releases/download/oracle-stack/oracle-stack.zip';
 const DEPLOY_URL = `https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=${encodeURIComponent(STACK_ZIP)}`;
 const manualCode = () => store.get('mcode', null) || (() => { const c = newCode(); store.set('mcode', c); return c; })();
 const codeNow = () => (store.get('mode', 'auto') === 'manual' ? manualCode() : store.get('code', ''));
