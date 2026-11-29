@@ -1318,8 +1318,10 @@ async function screenSettings(arg) {
       <div class="list" style="margin-top:6px">${cfg.billing.map((b) => `
         <button class="lrow billrow" type="button" data-key="${esc(b.key)}" data-day="${b.day}" data-auto="${b.auto_day ?? ''}" style="width:100%;text-align:start">
           <span class="n">💳 ${esc(providerLabel(b.provider))} ${esc(b.account)}
-            <small class="muted" style="display:block;font-size:12px;font-weight:400">${b.manual ? `הוגדר ידנית${b.auto_day ? ` · זוהה ב־${b.auto_day}` : ''}` : `זוהה לפי ${b.hits} מתוך ${b.total} חיובים`}</small></span>
-          <span class="num" style="font-weight:700">ב־${b.day} לחודש ‹</span></button>`).join('')}</div>` : ''}
+            <small class="muted" style="display:block;font-size:12px;font-weight:400">${b.manual !== null && b.manual !== undefined ? 'הוגדר ידנית'
+              : b.auto_day === 0 ? `כל קנייה יורדת מהבנק כ־${Math.max(1, Math.round(b.gap_days))} ימים אחריה – נספרת ביום הקנייה`
+              : `זוהה לפי ${b.hits} מתוך ${b.total} חיובים`}</small></span>
+          <span class="num" style="font-weight:700">${b.day === 0 ? 'חיוב מיידי' : `ב־${b.day} לחודש`} ‹</span></button>`).join('')}</div>` : ''}
     </div>
       </div>
     </div>
@@ -1456,13 +1458,14 @@ async function screenSettings(arg) {
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
   document.querySelectorAll('.billrow').forEach((btn) => btn.addEventListener('click', () => {
     const auto = btn.dataset.auto;
-    formSheet({ title: 'יום החיוב של הכרטיס', intro: `${btn.querySelector('.n').firstChild.textContent.trim()}${auto ? ` · זוהה אוטומטית: ב־${auto}` : ''}`,
-      fields: [{ name: 'day', label: 'באיזה יום בחודש הכרטיס יורד מהבנק?', type: 'number', value: btn.dataset.day, min: 1, max: 31, required: true }],
+    formSheet({ title: 'יום החיוב של הכרטיס', intro: `${btn.querySelector('.n').firstChild.textContent.trim()}${auto !== '' ? ` · זוהה אוטומטית: ${auto === '0' ? 'חיוב מיידי' : `ב־${auto}`}` : ''}`,
+      fields: [{ name: 'day', label: 'מתי הכרטיס יורד מהבנק?', type: 'select', value: btn.dataset.day,
+        options: [{ value: 0, label: 'חיוב מיידי – כל קנייה בנפרד (דביט)' }, ...Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: `פעם בחודש – ב־${i + 1} לחודש` }))] }],
       submit: 'שמירה',
-      extra: btn.querySelector('small').textContent.startsWith('הוגדר ידנית') ? { label: 'חזרה לזיהוי האוטומטי', onClick: async () => { await api('/api/settings', { method: 'PUT', body: { billing_day: { key: btn.dataset.key, day: null } } }); toast('חזר לזיהוי האוטומטי'); render(); } } : null,
+      extra: btn.querySelector('small').textContent.trim().startsWith('הוגדר ידנית') ? { label: 'חזרה לזיהוי האוטומטי', onClick: async () => { await api('/api/settings', { method: 'PUT', body: { billing_day: { key: btn.dataset.key, day: null } } }); toast('חזר לזיהוי האוטומטי'); render(); } } : null,
       onSubmit: async (v) => {
         await api('/api/settings', { method: 'PUT', body: { billing_day: { key: btn.dataset.key, day: Number(v.day) } } });
-        toast(`נשמר – ב־${v.day} לחודש`); setTimeout(render, 0);
+        toast(Number(v.day) === 0 ? 'נשמר – חיוב מיידי' : `נשמר – ב־${v.day} לחודש`); setTimeout(render, 0);
       } });
   }));
   document.getElementById('copyOrigin')?.addEventListener('click', async () => {

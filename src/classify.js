@@ -27,23 +27,29 @@ export async function budgetContext(pool) {
   const mode = (await pool.query(`SELECT value FROM app_meta WHERE key='month_mode'`)).rows[0]?.value || 'charge';
   const { rows } = await pool.query(
     `WITH d AS (
-       SELECT provider, account_number, extract(day FROM processed_date AT TIME ZONE 'Asia/Jerusalem')::int AS day
+       SELECT provider, account_number, extract(day FROM processed_date AT TIME ZONE 'Asia/Jerusalem')::int AS day,
+              extract(epoch FROM processed_date - txn_date) / 86400 AS gap
          FROM transactions
         WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed' AND processed_date IS NOT NULL
           AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date <> (txn_date AT TIME ZONE 'Asia/Jerusalem')::date
           AND txn_date > now() - interval '200 days')
-     SELECT provider, account_number, day, n, total FROM (
+     SELECT x.provider, x.account_number, day, n, total, g.gap FROM (
        SELECT provider, account_number, day, count(*)::int AS n,
               (sum(count(*)) OVER (PARTITION BY provider, account_number))::int AS total,
               row_number() OVER (PARTITION BY provider, account_number ORDER BY count(*) DESC, day) AS rk
          FROM d GROUP BY provider, account_number, day) x
+     JOIN (SELECT provider, account_number, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS gap FROM d GROUP BY 1, 2) g
+       ON g.provider = x.provider AND g.account_number = x.account_number
       WHERE rk = 1`);
   let overrides = {};
   try { overrides = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='billing_day_overrides'`)).rows[0]?.value || '{}'); } catch {}
   const billingInfo = rows.map((r) => {
     const key = `${r.provider}|${r.account_number}`;
     const manual = Number.isInteger(overrides[key]) ? overrides[key] : null;
-    return { key, provider: r.provider, account: r.account_number, auto_day: r.day, hits: r.n, total: r.total, manual, day: manual ?? r.day };
+    // Debit-style card: each purchase leaves the bank a few days later, no monthly charge date
+    const autoDay = Number(r.gap) <= 5 && r.n / r.total < 0.6 ? 0 : r.day;
+    return { key, provider: r.provider, account: r.account_number, auto_day: autoDay, common_day: r.day, gap_days: Math.round(Number(r.gap) * 10) / 10,
+      hits: r.n, total: r.total, manual, day: manual ?? autoDay };
   });
   for (const [key, d] of Object.entries(overrides)) {
     if (!billingInfo.some((x) => x.key === key) && Number.isInteger(d)) {
@@ -80,6 +86,7 @@ function budgetDate(row, ctx) {
     if (row.status === 'completed' && row.processed_date) return new Date(row.processed_date);
     if (processedLater) return new Date(row.processed_date);
     const day = ctx.billingDay?.get(`${row.provider}|${row.account_number}`) ?? 2;
+    if (day === 0) return row.txn_date; // immediate (debit) card: counts when bought, ~a day later at the bank
     const from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
     return nextChargeDate(day, from);
   }
@@ -110,8 +117,10 @@ export function openMonth(ctx) {
   if (ctx.mode !== 'charge' || !ctx.billingDay.size) return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
   // most common billing day among the cards
   const counts = {};
-  for (const d of ctx.billingDay.values()) counts[d] = (counts[d] || 0) + 1;
-  const day = Number(Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]);
+  for (const d of ctx.billingDay.values()) if (d > 0) counts[d] = (counts[d] || 0) + 1;
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  if (!top) return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const day = Number(top[0]);
   return nextChargeDate(day, now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
 }
 

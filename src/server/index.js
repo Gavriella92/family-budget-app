@@ -552,7 +552,7 @@ async function api(req, res, url, user) {
     if (b.billing_day && typeof b.billing_day.key === 'string') {
       const { key } = b.billing_day;
       const d = b.billing_day.day === null ? null : Number(b.billing_day.day);
-      if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 31)) return send(res, 400, { error: 'יום לא תקין (1–31)' });
+      if (d !== null && !(Number.isInteger(d) && d >= 0 && d <= 31)) return send(res, 400, { error: 'יום לא תקין' });
       let o = {};
       try { o = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='billing_day_overrides'`)).rows[0]?.value || '{}'); } catch {}
       if (d === null) delete o[key]; else o[key] = d;
