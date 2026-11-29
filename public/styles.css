@@ -520,3 +520,18 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .inc-row .amt { font-weight: 800; font-size: 15px; white-space: nowrap; }
 .inc-row .chev { color: var(--muted); }
 .nice-select { width: 100%; font: 600 15px var(--font); padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line, #e3e6f3); background: var(--bg, #f5f6fb); color: var(--ink, #1e2140); margin-top: 6px; }
+
+/* tx details: link to fixed payment, similar charges */
+.linkrow { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.linkrow .ic { width: 38px; height: 38px; border-radius: 12px; background: #eef0ff; display: grid; place-items: center; font-size: 18px; flex: none; }
+.linkrow .lr-t { flex: 1; display: grid; gap: 2px; }
+.linkrow .lr-t small { color: var(--muted); font-size: 12px; }
+.linkrow .chev { color: var(--muted); }
+.sim { padding: 8px 14px 10px; }
+.sim-sum { font-size: 13px; color: var(--muted); padding: 4px 0 8px; border-bottom: 1px solid var(--line, #eceef8); }
+.sim-sum b { color: var(--ink); }
+.sim-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 2px; border: 0; border-bottom: 1px solid var(--line, #eceef8); background: none; font: inherit; color: inherit; text-decoration: none; text-align: start; cursor: pointer; }
+.sim-row:last-of-type { border-bottom: 0; }
+.sim-row .d { display: grid; gap: 1px; font-size: 14px; }
+.sim-row .d small { font-size: 11.5px; color: var(--muted); max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-charges { margin: 4px 0 6px; }

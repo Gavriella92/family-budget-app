@@ -756,8 +756,20 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
       <div class="hint">${manual ? 'כשההעברה תגיע, תסמנו אותה בלשונית לסיווג ← 📌 תשלום קבוע.' : 'כל חיוב שמכיל את המילה ייספר כתשלום הזה.'}</div>
       <div class="error" id="shErr"></div>
       <button class="btn brand block" type="submit">${item ? 'שמירה' : 'הוספה'}</button>
+      ${item ? '<div id="shCharges" class="sh-charges"></div>' : ''}
       ${item ? '<button class="btn ghost block" type="button" id="shDel" style="color:var(--red)">🗑 הסרת התשלום</button>' : ''}
       <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  if (item) {
+    api(`/api/fixed-items/${item.id}/charges`).then(({ charges }) => {
+      const box = el.querySelector('#shCharges');
+      if (!box || !box.isConnected) return;
+      box.innerHTML = charges.length ? `<div class="lbl">🧾 החיובים של התשלום הזה</div>
+        ${charges.slice(0, 8).map((x) => `<button type="button" class="sim-row" data-gotx="${x.id}"><span class="d">${new Date(x.txn_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit', timeZone: 'Asia/Jerusalem' })}<small>${esc(x.description)}</small></span><b class="num">${ils(Math.abs(x.amount))}</b></button>`).join('')}
+        ${charges.length > 8 ? `<div class="hint">ועוד ${charges.length - 8} חיובים קודמים</div>` : ''}`
+        : '<div class="hint">🧾 עוד לא נמצאו חיובים של התשלום הזה.</div>';
+      box.querySelectorAll('[data-gotx]').forEach((b) => { b.onclick = async () => { close(); await (sheetBack || Promise.resolve()); location.hash = `#tx/${b.dataset.gotx}`; }; });
+    }).catch(() => {});
+  }
   if (item) {
     f.pattern.dataset.touched = '1';
     el.querySelector('#shDel').onclick = async () => {
@@ -1322,7 +1334,7 @@ function bindFixChips(root, onDone) {
 }
 
 async function screenTx(id) {
-  const { transaction: t, details, canRemember, p2p } = await api(`/api/transactions/${id}`);
+  const { transaction: t, details, canRemember, p2p, fixed, similar = [] } = await api(`/api/transactions/${id}`);
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && isBank(t.provider);
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
@@ -1344,6 +1356,10 @@ async function screenTx(id) {
         ${t.exclude_reason === 'income' ? `<br>הכנסה: ${esc(t.income_name || 'הכנסות אחרות')}` : t.excluded ? `<br>לא נספר בתקציב: ${esc(reasons[t.exclude_reason] || t.exclude_reason)}` : ''}
       </div>
     </div>
+    ${!isCredit ? (fixed
+      ? `<button class="card linkrow" type="button" id="openFixed"><span class="ic">📌</span><span class="lr-t"><b>תשלום קבוע: ${esc(fixed.name)}</b><small>סכום צפוי, יום בחודש, תת־נושא – לחיצה לעריכה</small></span><span class="chev">‹</span></button>`
+      : !p2p ? `<button class="card linkrow" type="button" id="makeFixed"><span class="ic">📌</span><span class="lr-t"><b>להגדיר כתשלום קבוע</b><small>אם זה חיוב שחוזר כל חודש</small></span><span class="chev">‹</span></button>` : '') : ''}
+    ${similar.length ? similarCard(t, similar, fixed) : ''}
     ${detailsHtml}
     ${isCredit ? await incomeChooser(t) : `
     ${p2p ? `<div class="section-title">📌 תשלום קבוע?</div>
@@ -1355,6 +1371,13 @@ async function screenTx(id) {
       : (p2p ? '<div class="muted" style="margin:0 6px 10px;font-size:13px">פייבוקס/ביט מסווגים תמיד ידנית – רק ההעברה הזו.</div>' : '')}
     <div class="card" style="padding:6px 14px 14px" data-chips>${chipsFor(t.id, t.excluded ? null : t.category_id)}</div>`}`;
   document.getElementById('back').onclick = () => history.back();
+  document.getElementById('openFixed')?.addEventListener('click', async () => {
+    const { items } = await api('/api/fixed');
+    const item = items.find((x) => x.id === fixed.id);
+    if (item) fixedItemSheet({ item, onDone: () => render() });
+  });
+  document.getElementById('makeFixed')?.addEventListener('click', () => fixedItemSheet({ tx: t, onDone: () => render() }));
+  $app.querySelector('#moreSimilar')?.addEventListener('click', (e) => { $app.querySelectorAll('.sim-row[hidden]').forEach((r) => { r.hidden = false; }); e.target.remove(); });
   const done = () => { history.length > 1 ? history.back() : (location.hash = '#home'); };
   if (isCredit) {
     $app.querySelectorAll('[data-src]').forEach((b) => {
@@ -1370,6 +1393,24 @@ async function screenTx(id) {
     bindChips($app, { rememberFn: () => Boolean(document.getElementById('remember')?.checked), onDone: done });
     bindFixChips($app, () => render());
   }
+}
+
+/** Past charges like this one (same fixed payment, or same merchant name) */
+function similarCard(t, list, fixed) {
+  const amts = list.map((x) => Math.abs(x.amount)).filter(Boolean);
+  const avg = amts.length ? amts.reduce((a, x) => a + x, 0) / amts.length : 0;
+  const cur = Math.abs(Number(t.budget_amount ?? -t.charged_amount));
+  const diff = avg ? cur - avg : 0;
+  const row = (x, i) => `<a class="sim-row" href="#tx/${x.id}" ${i >= 6 ? 'hidden' : ''}>
+      <span class="d">${new Date(x.txn_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit', timeZone: 'Asia/Jerusalem' })}${x.status === 'pending' ? ' <span class="pill gray">ממתינה</span>' : ''}
+        ${fixed && x.description !== t.description ? `<small>${esc(x.description)}</small>` : ''}</span>
+      <b class="num">${ils(Math.abs(x.amount))}</b></a>`;
+  return `<div class="section-title">🕘 חיובים דומים בעבר</div>
+    <div class="card sim">
+      <div class="sim-sum">${list.length} חיובים בשנה האחרונה · ממוצע <b class="num">${ils(avg)}</b>${Math.abs(diff) >= 1 ? ` · הפעם <b class="num" style="color:${diff > 0 ? 'var(--red)' : 'var(--green)'}">${diff > 0 ? '+' : '−'}${ils(diff)}</b>` : ' · הפעם כרגיל'}</div>
+      ${list.map(row).join('')}
+      ${list.length > 6 ? `<button class="btn ghost block" id="moreSimilar" type="button">עוד ${list.length - 6}</button>` : ''}
+    </div>`;
 }
 
 async function incomeChooser(t) {

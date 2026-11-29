@@ -326,7 +326,22 @@ async function api(req, res, url, user) {
     if (!rows.length) return send(res, 404, { error: 'not found' });
     const r = rows[0];
     const raw = (await pool.query('SELECT raw FROM transactions WHERE id=$1', [r.id])).rows[0].raw;
-    return send(res, 200, { transaction: r, details: rawDetails(raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description) });
+    // the fixed payment it belongs to, and similar charges from the past
+    const { fixedItemOfTx, chargesOfItem } = await import('../fixed.js');
+    const full = (await pool.query('SELECT id, description, memo, fixed_item_id FROM transactions WHERE id=$1', [r.id])).rows[0];
+    const item = await fixedItemOfTx(pool, full);
+    let similar;
+    if (item) similar = await chargesOfItem(pool, item, { limit: 15, exceptId: r.id });
+    else {
+      similar = (await pool.query(
+        `SELECT id, description, txn_date, status, budget_amount, charged_amount, provider, account_number FROM transactions
+          WHERE id <> $1 AND lower(regexp_replace(description, '\\s+', ' ', 'g')) = lower(regexp_replace($2, '\\s+', ' ', 'g'))
+            AND txn_date > now() - interval '400 days'
+          ORDER BY txn_date DESC LIMIT 15`, [r.id, r.description])).rows;
+    }
+    return send(res, 200, { transaction: r, details: rawDetails(raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description),
+      fixed: item ? { id: item.id, name: item.name } : null,
+      similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
 
   mm = p.match(/^\/api\/transactions\/(\d+)\/fixed$/);
@@ -458,6 +473,15 @@ async function api(req, res, url, user) {
     // remember, so automatic detection doesn't add it again
     if (del.rows[0]?.pattern) await pool.query('INSERT INTO fixed_items_ignored (pattern) VALUES ($1) ON CONFLICT DO NOTHING', [del.rows[0].pattern]);
     return send(res, 200, { ok: true });
+  }
+
+  mm = p.match(/^\/api\/fixed-items\/(\d+)\/charges$/);
+  if (mm && m === 'GET') {
+    const item = (await pool.query('SELECT * FROM fixed_items WHERE id=$1', [Number(mm[1])])).rows[0];
+    if (!item) return send(res, 404, { error: 'not found' });
+    const { chargesOfItem } = await import('../fixed.js');
+    const rows = await chargesOfItem(pool, item, { limit: 24 });
+    return send(res, 200, { charges: rows.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
 
   if (p === '/api/income' && m === 'GET') {

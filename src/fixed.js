@@ -406,3 +406,16 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   const change = r2(lines.reduce((a, l) => a + l.amount, 0));
   return { until, lines, change, total: bankTotal === undefined ? null : r2(bankTotal + change), cardsLater: r2(later) };
 }
+
+/** Which fixed item a line belongs to (or null), and its past charges */
+export async function fixedItemOfTx(pool, t) {
+  const items = (await pool.query('SELECT * FROM fixed_items ORDER BY id')).rows;
+  return items.find((it) => matches(it, t)) || null;
+}
+
+export async function chargesOfItem(pool, item, { limit = 24, exceptId = null } = {}) {
+  const { rows } = await pool.query(
+    `SELECT id, description, memo, fixed_item_id, txn_date, status, budget_amount, charged_amount, provider, account_number
+       FROM transactions WHERE txn_date > now() - interval '400 days' ORDER BY txn_date DESC, id DESC`);
+  return rows.filter((t) => String(t.id) !== String(exceptId) && matches(item, t)).slice(0, limit);
+}
