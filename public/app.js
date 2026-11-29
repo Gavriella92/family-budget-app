@@ -556,7 +556,7 @@ function openSheet(inner, { onClose } = {}) {
  * A small form in a bottom sheet. fields: [{ name, label, type: text|number|password|emoji|select, value, placeholder, options, hint, required }]
  * onSubmit(values) may throw – the message shows in the sheet.
  */
-function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit }) {
+function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit, extra = null }) {
   const field = (f) => {
     if (f.type === 'emoji') {
       const v = f.value || EMOJIS[0];
@@ -577,7 +577,10 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit 
     ${fields.map(field).join('')}
     <div class="error" id="shErr"></div>
     <button class="btn brand block" type="submit">${esc(submit)}</button>
+    ${extra ? `<button class="btn ghost block" type="button" data-extra>${esc(extra.label)}</button>` : ''}
     <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  const ex = el.querySelector('[data-extra]');
+  if (ex) ex.onclick = async () => { ex.disabled = true; close(); await (sheetBack || Promise.resolve()); await extra.onClick(); };
   el.querySelectorAll('[data-emo]').forEach((b) => {
     b.onclick = () => {
       el.querySelectorAll('[data-emo]').forEach((x) => x.classList.toggle('on', x === b));
@@ -1307,8 +1310,16 @@ async function screenSettings(arg) {
         <button data-mode="purchase" class="${cfg.month_mode === 'purchase' ? 'on' : ''}">לפי תאריך הרכישה</button>
       </div>
       <div class="muted" style="font-size:13px;line-height:1.6">${cfg.month_mode === 'charge'
-        ? `הוצאה בכרטיס נספרת בחודש שבו הכרטיס מחויב${Object.keys(cfg.billing_days).length ? ` (${Object.entries(cfg.billing_days).map(([k, d]) => `${esc(providerLabel(k.split('|')[0]))} ${esc(k.split('|')[1])}: ב־${d}`).join(' · ')})` : ''}. עסקה ממתינה נספרת למועד החיוב הבא. הוצאות מהעו"ש נספרות ביום שירדו.`
+        ? 'הוצאה בכרטיס נספרת בחודש שבו הכרטיס מחויב. עסקה ממתינה נספרת למועד החיוב הבא. הוצאות מהעו"ש נספרות ביום שירדו.'
         : 'כל הוצאה נספרת בחודש שבו נעשתה הקנייה (תשלומים – בחודש של כל תשלום).'}</div>
+      ${cfg.month_mode === 'charge' && (cfg.billing || []).length ? `
+      <div class="lbl" style="margin-top:14px;font-weight:700">יום החיוב של כל כרטיס</div>
+      <div class="hint">זוהה אוטומטית לפי „תאריך החיוב” שחברת האשראי מדווחת על כל עסקה. לא נכון? לוחצים ומתקנים.</div>
+      <div class="list" style="margin-top:6px">${cfg.billing.map((b) => `
+        <button class="lrow billrow" type="button" data-key="${esc(b.key)}" data-day="${b.day}" data-auto="${b.auto_day ?? ''}" style="width:100%;text-align:start">
+          <span class="n">💳 ${esc(providerLabel(b.provider))} ${esc(b.account)}
+            <small class="muted" style="display:block;font-size:12px;font-weight:400">${b.manual ? `הוגדר ידנית${b.auto_day ? ` · זוהה ב־${b.auto_day}` : ''}` : `זוהה לפי ${b.hits} מתוך ${b.total} חיובים`}</small></span>
+          <span class="num" style="font-weight:700">ב־${b.day} לחודש ‹</span></button>`).join('')}</div>` : ''}
     </div>
       </div>
     </div>
@@ -1443,6 +1454,17 @@ async function screenSettings(arg) {
     document.getElementById('setBack').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
   }
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
+  document.querySelectorAll('.billrow').forEach((btn) => btn.addEventListener('click', () => {
+    const auto = btn.dataset.auto;
+    formSheet({ title: 'יום החיוב של הכרטיס', intro: `${btn.querySelector('.n').firstChild.textContent.trim()}${auto ? ` · זוהה אוטומטית: ב־${auto}` : ''}`,
+      fields: [{ name: 'day', label: 'באיזה יום בחודש הכרטיס יורד מהבנק?', type: 'number', value: btn.dataset.day, min: 1, max: 31, required: true }],
+      submit: 'שמירה',
+      extra: btn.querySelector('small').textContent.startsWith('הוגדר ידנית') ? { label: 'חזרה לזיהוי האוטומטי', onClick: async () => { await api('/api/settings', { method: 'PUT', body: { billing_day: { key: btn.dataset.key, day: null } } }); toast('חזר לזיהוי האוטומטי'); render(); } } : null,
+      onSubmit: async (v) => {
+        await api('/api/settings', { method: 'PUT', body: { billing_day: { key: btn.dataset.key, day: Number(v.day) } } });
+        toast(`נשמר – ב־${v.day} לחודש`); setTimeout(render, 0);
+      } });
+  }));
   document.getElementById('copyOrigin')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(location.origin); toast('📋 הכתובת הועתקה'); } catch { toast(location.origin); }
   });

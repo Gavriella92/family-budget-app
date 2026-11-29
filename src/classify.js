@@ -26,15 +26,33 @@ function fxRates() {
 export async function budgetContext(pool) {
   const mode = (await pool.query(`SELECT value FROM app_meta WHERE key='month_mode'`)).rows[0]?.value || 'charge';
   const { rows } = await pool.query(
-    `SELECT provider, account_number,
-            mode() WITHIN GROUP (ORDER BY extract(day FROM processed_date AT TIME ZONE 'Asia/Jerusalem'))::int AS day
-       FROM transactions
-      WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed' AND processed_date IS NOT NULL
-        AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date <> (txn_date AT TIME ZONE 'Asia/Jerusalem')::date
-        AND txn_date > now() - interval '200 days'
-      GROUP BY provider, account_number`);
-  const billingDay = new Map(rows.map((r) => [`${r.provider}|${r.account_number}`, r.day]));
-  return { mode, billingDay, now: new Date() };
+    `WITH d AS (
+       SELECT provider, account_number, extract(day FROM processed_date AT TIME ZONE 'Asia/Jerusalem')::int AS day
+         FROM transactions
+        WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed' AND processed_date IS NOT NULL
+          AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date <> (txn_date AT TIME ZONE 'Asia/Jerusalem')::date
+          AND txn_date > now() - interval '200 days')
+     SELECT provider, account_number, day, n, total FROM (
+       SELECT provider, account_number, day, count(*)::int AS n,
+              (sum(count(*)) OVER (PARTITION BY provider, account_number))::int AS total,
+              row_number() OVER (PARTITION BY provider, account_number ORDER BY count(*) DESC, day) AS rk
+         FROM d GROUP BY provider, account_number, day) x
+      WHERE rk = 1`);
+  let overrides = {};
+  try { overrides = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='billing_day_overrides'`)).rows[0]?.value || '{}'); } catch {}
+  const billingInfo = rows.map((r) => {
+    const key = `${r.provider}|${r.account_number}`;
+    const manual = Number.isInteger(overrides[key]) ? overrides[key] : null;
+    return { key, provider: r.provider, account: r.account_number, auto_day: r.day, hits: r.n, total: r.total, manual, day: manual ?? r.day };
+  });
+  for (const [key, d] of Object.entries(overrides)) {
+    if (!billingInfo.some((x) => x.key === key) && Number.isInteger(d)) {
+      const [provider, account] = key.split('|');
+      billingInfo.push({ key, provider, account, auto_day: null, hits: 0, total: 0, manual: d, day: d });
+    }
+  }
+  const billingDay = new Map(billingInfo.map((x) => [x.key, x.day]));
+  return { mode, billingDay, billingInfo, now: new Date() };
 }
 
 const ilParts = (d) => {

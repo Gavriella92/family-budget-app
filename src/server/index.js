@@ -540,12 +540,23 @@ async function api(req, res, url, user) {
       month_mode: ctx.mode,
       open_month: openMonth(ctx),
       billing_days: Object.fromEntries(ctx.billingDay),
+      billing: ctx.billingInfo,
     });
   }
   if (p === '/api/settings' && m === 'PUT') {
     const b = await readJson(req);
     if (b.month_mode === 'charge' || b.month_mode === 'purchase') {
       await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [b.month_mode]);
+      await classify(pool, { sinceDays: 3650 });
+    }
+    if (b.billing_day && typeof b.billing_day.key === 'string') {
+      const { key } = b.billing_day;
+      const d = b.billing_day.day === null ? null : Number(b.billing_day.day);
+      if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 31)) return send(res, 400, { error: 'יום לא תקין (1–31)' });
+      let o = {};
+      try { o = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='billing_day_overrides'`)).rows[0]?.value || '{}'); } catch {}
+      if (d === null) delete o[key]; else o[key] = d;
+      await pool.query(`INSERT INTO app_meta (key, value) VALUES ('billing_day_overrides', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(o)]);
       await classify(pool, { sinceDays: 3650 });
     }
     if ('income_shift_day' in b) {

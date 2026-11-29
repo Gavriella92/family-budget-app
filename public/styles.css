@@ -447,3 +447,9 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .confirmrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 12px;
   border-radius: 16px; background: var(--brand-soft); font-weight: 700; font-size: 14px; }
 .confirmrow .chip { margin: 0; }
+
+/* card billing-day rows */
+.billrow { background: none; border: 0; border-bottom: 1px solid var(--line, #eceef8); font: inherit; color: inherit; padding: 12px 2px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.billrow:last-child { border-bottom: 0; }
+.billrow .n { flex: 1; font-weight: 600; }
+.billrow .num { white-space: nowrap; color: var(--brand, #6c6cf5); }
