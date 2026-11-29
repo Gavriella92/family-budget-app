@@ -467,3 +467,14 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .vs-bar i.in.soon { background: repeating-linear-gradient(-45deg, #bfe8d0 0 6px, #d9f2e4 6px 12px); border-radius: 0 99px 99px 0; }
 .hero .row2.three { gap: 10px; }
 .hero .row2.three > div { font-size: 12px; }
+
+.ring.dbl { width: 136px; height: 136px; }
+.ring.dbl .pct { font-size: 20px; }
+.ring.dbl .pct2 { font-size: 16px; font-weight: 800; line-height: 1; margin-top: 6px; }
+.ring.dbl .lbl { font-size: 10.5px; margin-top: 1px; }
+.hero .facts .two { display: grid; gap: 2px; margin: 4px 0 10px; }
+.hero .facts .two > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hero .facts .two span { font-size: 13px; color: var(--muted); }
+.hero .facts .two b { font-size: 20px; font-weight: 800; }
+.hero .facts .two b.over { color: var(--red); }
+.hero .facts .two b.good { color: var(--green); }
