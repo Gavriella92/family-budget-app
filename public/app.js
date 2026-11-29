@@ -455,7 +455,7 @@ function catCard(c) {
   const toPay = items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected).reduce((a, i) => a + i.expected, 0);
   const subsShown = c.children.filter((x) => x.lines || x.budget !== null || itemsOf(x.id).length);
   const body = c.children.length
-    ? `${items.length ? `<div class="fixed-sum">📋 תשלומים קבועים: ירדו ${items.filter((i) => i.status === 'paid').length} מתוך ${items.length}${toPay ? ` · עוד צפוי <b class="num">${ils(toPay)}</b>` : ' · הכל ירד ✅'}</div>` : ''}
+    ? `${items.length ? fixedSummary(items) : ''}
       <div class="subs">
         ${subsShown.map((x) => subRow({ key: `cat-${x.id}`, icon: x.icon || '•', name: x.name, amount: x.spent, budget: x.budget, query: `category=${x.id}`, lines: x.lines, items: itemsOf(x.id) })).join('') || '<div class="muted" style="padding:6px">אין הוצאות החודש</div>'}
         ${c.direct_lines || directItems.length ? subRow({ key: `dir-${c.id}`, icon: '📎', name: 'בלי תת־נושא', amount: c.direct_spent, budget: null, query: `category=${c.id}&direct=1`, lines: c.direct_lines, items: directItems }) : ''}
@@ -479,15 +479,45 @@ function catCard(c) {
   </div>`;
 }
 
-const FI_ICON = { paid: '✅', pending: '⏳', late: '⚠️', missed: '—' };
+const FI_ICON = { paid: '✅', pending: '⏳', late: '⚠️', missed: '—', elsewhere: 'ℹ️' };
+
+/** Top of the fixed category: what already left the bank, what's on the cards (and when it leaves), what's still to come */
+function fixedSummary(items) {
+  const sum = (xs, f) => xs.reduce((a, i) => a + (f(i) || 0), 0);
+  const bank = items.filter((i) => i.status === 'paid' && i.paid_state !== 'card');
+  const card = items.filter((i) => i.status === 'paid' && i.paid_state === 'card');
+  const todo = items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected);
+  const cardDates = [...new Set(card.map((i) => i.bank_date).filter(Boolean))].sort();
+  const row = (ic, label, n, amt) => `<div class="fs-row"><span>${ic} ${label} <small class="muted">(${n})</small></span><b class="num">${ils(amt)}</b></div>`;
+  return `<div class="fixed-sum">
+    ${bank.length ? row('✅', 'ירד מהבנק', bank.length, sum(bank, (i) => i.paid)) : ''}
+    ${card.length ? row('💳', `בכרטיס, יורד מהבנק ${cardDates.length === 1 ? `ב־${dm(cardDates[0])}` : 'בחיוב הקרוב'}`, card.length, sum(card, (i) => i.paid)) : ''}
+    ${todo.length ? row(todo.some((i) => i.status === 'late') ? '⚠️' : '⏳', 'עוד צפוי', todo.length, sum(todo, (i) => i.expected)) : row('🎉', 'הכל ירד', items.length, 0).replace(/<b class="num">.*?<\/b>/, '')}
+  </div>`;
+}
 function fixedItemRow(i) {
   const many = i.lines.length > 1;
   const tag = !many && i.lines[0] ? `a href="#tx/${i.lines[0]}"` : 'div';
-  const when = i.status === 'paid'
-    ? (many ? `${i.lines.length} חיובים החודש · אחרון ${new Date(i.paid_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' })}`
-      : `ירד ${i.paid_date ? new Date(i.paid_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' }) : ''}`)
-    : i.status === 'late' ? `היה אמור לרדת ב־${i.due_date ? dm(i.due_date) : i.expected_day}` : i.expected_day ? `צפוי ב־${i.due_date ? dm(i.due_date) : `${i.expected_day} לחודש`}${i.pattern ? '' : ' · פייבוקס/ביט'}` : 'עוד לא ירד';
-  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''}><span class="st">${FI_ICON[i.status]}</span>
+  const d = (x) => (x ? dm(typeof x === 'string' ? x : new Date(x).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' })) : '');
+  const card = i.via_bank === false;
+  let when;
+  if (i.status === 'paid') {
+    const pre = many ? `${i.lines.length} חיובים · ` : '';
+    when = i.paid_state === 'card'
+      ? `${pre}נקנה בכרטיס ${d(i.paid_date)} · יורד מהבנק ב־${d(i.bank_date)}`
+      : `${pre}ירד מהבנק ${d(i.bank_date || i.paid_date)}`;
+  } else if (i.status === 'late') {
+    when = `היה צפוי ${card ? 'בכרטיס ' : 'לרדת '}ב־${d(i.due_date)}`;
+  } else if (i.status === 'elsewhere') {
+    when = `חויב ${card ? 'בכרטיס ' : ''}ב־${d(i.elsewhere.date)} · נספר ב${MONTHS[Number(i.elsewhere.month.slice(5)) - 1]}`;
+  } else if (i.status === 'missed') {
+    when = 'לא ירד בחודש הזה';
+  } else if (i.due_date) {
+    when = card ? `צפוי בכרטיס ב־${d(i.due_date)}${i.bank_date && i.bank_date !== i.due_date ? ` · יורד מהבנק ב־${d(i.bank_date)}` : ''}` : `צפוי לרדת מהבנק ב־${d(i.due_date)}`;
+    if (!i.pattern) when += ' · פייבוקס/ביט';
+  } else when = 'עוד לא ירד';
+  const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
+  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''}><span class="st">${icon}</span>
     <span class="nm">${esc(i.name)}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many ? '<span class="chev small">‹</span>' : ''}

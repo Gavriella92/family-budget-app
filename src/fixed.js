@@ -25,43 +25,90 @@ const matches = (item, t) => {
   return d.length >= 5 && p.length >= 5 && /^[a-z]/.test(d) && (p.startsWith(d) || d.startsWith(p));
 };
 
-/** Items with their status in a month. Any difference of ₪1+ is "changed" (shown); more than ₪5 and 3% is "big" (push alert). */
-export async function fixedStatus(pool, when = new Date(), { today = new Date(), currentMonth } = {}) {
+const ilDate = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+const prevMonth = (m) => { let [y, mo] = m.split('-').map(Number); mo -= 1; if (!mo) { mo = 12; y -= 1; } return `${y}-${String(mo).padStart(2, '0')}`; };
+const dayOf = (m, d) => {
+  const [y, mo] = m.split('-').map(Number);
+  return `${m}-${String(Math.min(d, new Date(Date.UTC(y, mo, 0)).getUTCDate())).padStart(2, '0')}`;
+};
+const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+/**
+ * Items with their status in a month. Any difference of ₪1+ is "changed" (shown); more than ₪5 and 3% is "big" (push alert).
+ * For each item: due_date = when the charge itself is expected (on the card: the purchase date in this billing cycle),
+ * bank_date = when the money leaves the bank account. paid_state: 'bank' = already left the bank, 'card' = on the card, leaves on bank_date.
+ */
+export async function fixedStatus(pool, when = new Date(), { today = new Date() } = {}) {
+  const { budgetContext } = await import('./classify.js');
+  const ctx = await budgetContext(pool);
+  const chargeMode = ctx.mode === 'charge';
   const items = (await pool.query(
     `SELECT f.*, c.name AS category_name, c.icon AS category_icon FROM fixed_items f
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, provider, budget_amount, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
   const calMonth = ym(today);
+  const todayStr = ilDate(today);
   // how each item is usually paid (bank debit or card), from its latest charge
   const { rows: hist } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, provider, txn_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, provider, account_number, txn_date, budget_date FROM transactions
       WHERE NOT excluded AND txn_date > now() - interval '150 days' ORDER BY txn_date DESC`);
+  const leftBank = (t) => isBankId(t.provider) || (t.status === 'completed' && t.processed_date && new Date(t.processed_date) <= today);
+  const bankDateOf = (t) => ilDate(isBankId(t.provider) ? t.txn_date : (t.processed_date && new Date(t.processed_date) > today ? t.processed_date : (t.processed_date || t.budget_date)));
+
   const out = items.map((it) => {
-    const hit = txs.filter((t) => matches(it, t));
-    const lastHit = hit.length ? null : hist.find((t) => matches(it, t));
+    const hit = txs.filter((t) => matches(it, t)).sort((x, y) => new Date(y.txn_date) - new Date(x.txn_date));
+    const via = hit[0] || hist.find((t) => matches(it, t)) || null;
+    const isCard = via ? !isBankId(via.provider) : false;
+    const billDay = isCard ? (ctx.billingDay.get(`${via.provider}|${via.account_number}`) ?? 2) : null;
     const paid = r2(hit.reduce((s, t) => s + Number(t.budget_amount || 0), 0));
     const expected = it.expected_amount === null ? null : Number(it.expected_amount);
+
+    // when it should happen in this month's budget
+    let dueDate = null;
+    let bankDate = null;
+    if (it.expected_day) {
+      if (isCard && chargeMode && billDay > 0) {
+        bankDate = dayOf(month, billDay);
+        // the purchase that this month's card charge covers: before the charge day → this month, otherwise last month
+        dueDate = it.expected_day < billDay ? dayOf(month, it.expected_day) : dayOf(prevMonth(month), it.expected_day);
+      } else {
+        dueDate = dayOf(month, it.expected_day);
+        bankDate = isCard && billDay > 0 ? null : dueDate;
+      }
+    }
+
     let status;
-    // late / missed only by the real calendar (when months are counted by card charge date,
-    // the open month can already be next month while today is still this month)
-    if (hit.length) status = 'paid';
-    else if (month < calMonth) status = 'missed';
-    else if (month === calMonth && it.expected_day && dayIL(today) > it.expected_day + 3) status = 'late';
-    else status = 'pending';
-    const [yy, mm] = month.split('-').map(Number);
-    const lastDay = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
-    const dueDate = it.expected_day ? `${month}-${String(Math.min(it.expected_day, lastDay)).padStart(2, '0')}` : null;
-    const via = hit.length ? hit[0] : lastHit;
+    let paidState = null;
+    let elsewhere = null;
+    if (hit.length) {
+      status = 'paid';
+      paidState = hit.every(leftBank) ? 'bank' : 'card';
+      bankDate = hit.map(bankDateOf).sort().at(-1);
+    } else if (dueDate && addDays(dueDate, 3) < todayStr) {
+      status = month < calMonth ? 'missed' : 'late';
+    } else if (month < calMonth) {
+      status = 'missed';
+    } else {
+      status = 'pending';
+    }
+    if (!hit.length && dueDate) {
+      // a matching charge around the expected date that was counted in another month
+      const near = hist.find((t) => matches(it, t) && Math.abs(Date.parse(ilDate(t.txn_date)) - Date.parse(dueDate)) <= 7 * 86400000);
+      if (near) {
+        elsewhere = { date: ilDate(near.txn_date), month: ym(near.budget_date) };
+        if (status !== 'missed') status = 'elsewhere'; // already charged – counted in another month
+      }
+    }
     const diff = hit.length && expected !== null ? r2(paid - expected) : 0;
     const changed = Math.abs(diff) >= 1;
     const big = Math.abs(diff) > 5 && Math.abs(diff) > Math.abs(expected || 0) * 0.03;
     return {
       id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
-      icon: it.category_icon, expected, expected_day: it.expected_day, due_date: dueDate, status, paid, diff, changed, big,
-      via_bank: via ? isBankId(via.provider) : null,
+      icon: it.category_icon, expected, expected_day: it.expected_day, status, paid, diff, changed, big,
+      due_date: dueDate, bank_date: bankDate, via_bank: via ? !isCard : null, paid_state: paidState, elsewhere,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
     };
@@ -93,7 +140,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
 
   const fixedCat = summary.find((c) => c.id === fixedId);
   const fixedActual = fixedCat ? Number(fixedCat.spent) : 0;
-  const pendingItems = future ? items.filter((i) => i.status !== 'paid' && i.expected) : [];
+  const pendingItems = future ? items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected) : [];
   const fixedPending = r2(pendingItems.reduce((s, i) => s + i.expected, 0));
 
   const others = summary.filter((c) => c.id !== fixedId).map((c) => {
@@ -327,9 +374,12 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   const months = calMonth < cur ? [calMonth, cur] : [cur];
   for (const mo of months) {
     for (const it of await fixedStatus(pool, mid(mo), { today })) {
-      if (it.status === 'paid' || it.status === 'missed' || !it.via_bank || !it.expected) continue;
-      if (it.due_date && it.due_date < todayStr && mo !== cur) continue;
-      lines.push({ kind: 'fixed', icon: it.icon || '📌', name: it.name, amount: -it.expected, date: it.due_date, late: it.status === 'late' });
+      if (it.status === 'paid' || it.status === 'missed' || !it.expected || it.elsewhere) continue;
+      const d = it.bank_date || it.due_date;
+      if (!d || d > until || (d < todayStr && mo !== cur)) continue;
+      if (it.via_bank === false && !it.bank_date) continue; // on a card, charged after this month
+      lines.push({ kind: 'fixed', icon: it.icon || '📌', name: it.name, amount: -it.expected, date: d, late: it.status === 'late',
+        note: it.via_bank === false ? 'קבוע בכרטיס, עוד לא חויב' : '' });
     }
   }
 
