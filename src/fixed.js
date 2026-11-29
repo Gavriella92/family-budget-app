@@ -365,8 +365,20 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   const soon = cards.filter((c) => c.d < todayStr);
   const soonSum = soon.reduce((a, c) => a + Number(c.amount), 0);
   if (soonSum) lines.push({ kind: 'cards', icon: '💳', name: 'קניות בכרטיס שעוד לא ירדו', amount: -r2(soonSum), date: null, note: 'בימים הקרובים' });
+  const cardLine = new Map();
+  const cardLineFor = (d) => {
+    if (!cardLine.has(d)) {
+      const l = { kind: 'cards', icon: '💳', name: 'חיוב כרטיסי אשראי', amount: 0, date: d, known: 0, n: 0, expected: [] };
+      cardLine.set(d, l);
+      lines.push(l);
+    }
+    return cardLine.get(d);
+  };
   for (const c of cards.filter((x) => x.d >= todayStr && x.d <= until)) {
-    lines.push({ kind: 'cards', icon: '💳', name: 'חיוב כרטיסי אשראי', amount: -Number(c.amount), date: c.d, note: `${c.n} עסקאות` });
+    const l = cardLineFor(c.d);
+    l.known = -Number(c.amount);
+    l.n = c.n;
+    l.amount += l.known;
   }
   const later = cards.filter((x) => x.d > until).reduce((a, c) => a + Number(c.amount), 0);
 
@@ -377,12 +389,19 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
       if (it.status === 'paid' || it.status === 'missed' || !it.expected || it.elsewhere) continue;
       const d = it.bank_date || it.due_date;
       if (!d || d > until || (d < todayStr && mo !== cur)) continue;
-      if (it.via_bank === false && !it.bank_date) continue; // on a card, charged after this month
-      lines.push({ kind: 'fixed', icon: it.icon || '📌', name: it.name, amount: -it.expected, date: d, late: it.status === 'late',
-        note: it.via_bank === false ? 'קבוע בכרטיס, עוד לא חויב' : '' });
+      if (it.via_bank === false) {
+        // on a card: part of that card charge, not a separate debit
+        if (!it.bank_date) continue;
+        const l = cardLineFor(it.bank_date);
+        l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
+        l.amount -= it.expected;
+        continue;
+      }
+      lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late' });
     }
   }
 
+  for (const l of cardLine.values()) { l.amount = r2(l.amount); l.known = r2(l.known); }
   lines.sort((a, b) => (a.date || '0000') < (b.date || '0000') ? -1 : 1);
   const change = r2(lines.reduce((a, l) => a + l.amount, 0));
   return { until, lines, change, total: bankTotal === undefined ? null : r2(bankTotal + change), cardsLater: r2(later) };

@@ -421,8 +421,16 @@ function savingsCard(v) {
         ${v.bank.map((b) => `<div class="brow"><span>🏦 יתרה בעו"ש <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
         ${v.forecast ? `
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
-        ${v.forecast.lines.map((l) => `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>
-          <b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b></div>`).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
+        ${v.forecast.lines.map((l) => {
+          const amt = `<b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b>`;
+          if (l.kind === 'cards' && l.expected?.length) {
+            return `<details class="fc-cards"><summary class="brow"><span>💳 ${esc(l.name)} <small class="muted">${l.date ? dm(l.date) : ''} ‹</small></span>${amt}</summary>
+              <div class="brow sub"><span>כבר בכרטיס <small class="muted">${l.n} עסקאות</small></span><b class="num">−${ils(l.known)}</b></div>
+              <div class="brow sub"><span>קבועים שעוד צפויים להיכנס <small class="muted">${l.expected.map((e) => esc(e.name)).join(', ')}</small></span><b class="num">−${ils(l.expected.reduce((a, e) => a + e.amount, 0))}</b></div>
+            </details>`;
+          }
+          return `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.kind === 'cards' && l.n ? ` · ${l.n} עסקאות` : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>${amt}</div>`;
+        }).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
         <div class="brow total"><span>= יתרה צפויה ב־${dm(v.forecast.until)}</span><b class="num ${v.forecast.total < 0 ? 'neg' : 'good'}">${v.forecast.total < 0 ? '−' : ''}${ils(v.forecast.total)}</b></div>
         <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). לא כולל קניות שעוד לא נעשו${v.forecast.cardsLater ? `, וקניות של ${ils(v.forecast.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}
