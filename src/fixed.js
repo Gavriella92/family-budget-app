@@ -3,6 +3,7 @@
 import { norm, isP2P } from './classify.js';
 import { monthSummary } from './budget.js';
 import { monthIncome } from './income.js';
+import { isBankId, BANK_SQL_RE } from './providers.js';
 
 const MONTH = `date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem'`;
 const ym = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
@@ -30,25 +31,37 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date(),
     `SELECT f.*, c.name AS category_name, c.icon AS category_icon FROM fixed_items f
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, budget_amount, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, provider, budget_amount, txn_date, budget_date FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
-  const nowMonth = currentMonth || ym(today);
+  const calMonth = ym(today);
+  // how each item is usually paid (bank debit or card), from its latest charge
+  const { rows: hist } = await pool.query(
+    `SELECT id, description, memo, fixed_item_id, provider, txn_date FROM transactions
+      WHERE NOT excluded AND txn_date > now() - interval '150 days' ORDER BY txn_date DESC`);
   const out = items.map((it) => {
     const hit = txs.filter((t) => matches(it, t));
+    const lastHit = hit.length ? null : hist.find((t) => matches(it, t));
     const paid = r2(hit.reduce((s, t) => s + Number(t.budget_amount || 0), 0));
     const expected = it.expected_amount === null ? null : Number(it.expected_amount);
     let status;
+    // late / missed only by the real calendar (when months are counted by card charge date,
+    // the open month can already be next month while today is still this month)
     if (hit.length) status = 'paid';
-    else if (month < nowMonth) status = 'missed';
-    else if (month === nowMonth && it.expected_day && dayIL(today) > it.expected_day + 3) status = 'late';
+    else if (month < calMonth) status = 'missed';
+    else if (month === calMonth && it.expected_day && dayIL(today) > it.expected_day + 3) status = 'late';
     else status = 'pending';
+    const [yy, mm] = month.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    const dueDate = it.expected_day ? `${month}-${String(Math.min(it.expected_day, lastDay)).padStart(2, '0')}` : null;
+    const via = hit.length ? hit[0] : lastHit;
     const diff = hit.length && expected !== null ? r2(paid - expected) : 0;
     const changed = Math.abs(diff) >= 1;
     const big = Math.abs(diff) > 5 && Math.abs(diff) > Math.abs(expected || 0) * 0.03;
     return {
       id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
-      icon: it.category_icon, expected, expected_day: it.expected_day, status, paid, diff, changed, big,
+      icon: it.category_icon, expected, expected_day: it.expected_day, due_date: dueDate, status, paid, diff, changed, big,
+      via_bank: via ? isBankId(via.provider) : null,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
     };
@@ -271,4 +284,56 @@ export async function fixedItemFromTx(pool, txId) {
      ON CONFLICT (lower(pattern)) DO NOTHING RETURNING id`,
     [prettyName(t.description) || pattern, pattern, t.budget_amount, dayIL(t.txn_date), t.category_id]);
   return r.rowCount ? r.rows[0].id : null;
+}
+
+/**
+ * Where the bank balance is heading by the end of the open month:
+ * balance now + income still to arrive − card charges still to leave − fixed bank debits still to leave.
+ * Purchases that haven't happened yet are not guessed.
+ */
+export async function balanceForecast(pool, { openMonth, bankTotal, today = new Date() } = {}) {
+  const todayStr = today.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  const calMonth = todayStr.slice(0, 7);
+  const cur = openMonth || calMonth;
+  const [y, m] = cur.split('-').map(Number);
+  const until = `${cur}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+  const mid = (ymStr) => new Date(`${ymStr}-15T12:00:00+02:00`);
+  const lines = [];
+
+  // income that hasn't arrived yet this month
+  const inc = await monthIncome(pool, mid(cur));
+  for (const s of inc.sources) {
+    if (s.lines || !Number(s.expected)) continue;
+    lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date });
+  }
+
+  // card charges that haven't left the bank, by charge date (only those until the end of the month)
+  const { rows: cards } = await pool.query(
+    `SELECT (COALESCE(CASE WHEN processed_date > now() THEN processed_date END, budget_date) AT TIME ZONE 'Asia/Jerusalem')::date::text AS d,
+            SUM(budget_amount)::numeric(12,2) AS amount, COUNT(*)::int AS n
+       FROM transactions
+      WHERE provider !~ '${BANK_SQL_RE}' AND NOT excluded AND budget_amount IS NOT NULL
+        AND (status = 'pending' OR processed_date > now())
+      GROUP BY 1 ORDER BY 1`);
+  const soon = cards.filter((c) => c.d < todayStr);
+  const soonSum = soon.reduce((a, c) => a + Number(c.amount), 0);
+  if (soonSum) lines.push({ kind: 'cards', icon: '💳', name: 'קניות בכרטיס שעוד לא ירדו', amount: -r2(soonSum), date: null, note: 'בימים הקרובים' });
+  for (const c of cards.filter((x) => x.d >= todayStr && x.d <= until)) {
+    lines.push({ kind: 'cards', icon: '💳', name: 'חיוב כרטיסי אשראי', amount: -Number(c.amount), date: c.d, note: `${c.n} עסקאות` });
+  }
+  const later = cards.filter((x) => x.d > until).reduce((a, c) => a + Number(c.amount), 0);
+
+  // fixed payments that come straight from the bank and haven't left yet
+  const months = calMonth < cur ? [calMonth, cur] : [cur];
+  for (const mo of months) {
+    for (const it of await fixedStatus(pool, mid(mo), { today })) {
+      if (it.status === 'paid' || it.status === 'missed' || !it.via_bank || !it.expected) continue;
+      if (it.due_date && it.due_date < todayStr && mo !== cur) continue;
+      lines.push({ kind: 'fixed', icon: it.icon || '📌', name: it.name, amount: -it.expected, date: it.due_date, late: it.status === 'late' });
+    }
+  }
+
+  lines.sort((a, b) => (a.date || '0000') < (b.date || '0000') ? -1 : 1);
+  const change = r2(lines.reduce((a, l) => a + l.amount, 0));
+  return { until, lines, change, total: bankTotal === undefined ? null : r2(bankTotal + change), cardsLater: r2(later) };
 }

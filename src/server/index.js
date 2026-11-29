@@ -391,7 +391,11 @@ async function api(req, res, url, user) {
     const { budgetContext, openMonth } = await import('../classify.js');
     const ctx = await budgetContext(pool);
     // In charge-date mode the "current" month is the open bill; otherwise the calendar month.
-    return send(res, 200, await savingsOverview(pool, { months: 6, openMonth: ctx.mode === 'charge' ? openMonth(ctx) : undefined }));
+    const om = ctx.mode === 'charge' ? openMonth(ctx) : undefined;
+    const sav = await savingsOverview(pool, { months: 6, openMonth: om });
+    const { balanceForecast } = await import('../fixed.js');
+    sav.forecast = sav.bank.length ? await balanceForecast(pool, { openMonth: om, bankTotal: sav.bankTotal }) : null;
+    return send(res, 200, sav);
   }
 
   if ((p === '/api/fixed' || p === '/api/forecast') && m === 'GET') {

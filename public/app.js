@@ -357,12 +357,16 @@ function incomeCard(inc) {
       <div class="vs-row"><span class="lbl">הוצאות</span><div class="vs-bar"><i class="out" style="width:${(inc.expenses / max) * 100}%"></i></div><b class="num">${ils(inc.expenses)}</b></div>
     </div>
     <div class="acc-body" ${open ? '' : 'hidden'}><div class="subs">
-      ${inc.sources.map((x) => subRow({ key: `inc-${x.id}`, icon: x.icon || '💰', name: x.name, amount: x.actual, budget: x.expected, query: `category=income&source=${x.id}`, lines: x.lines, income: true })).join('')}
+      ${inc.sources.map((x) => subRow({ key: `inc-${x.id}`, icon: x.icon || '💰', name: x.name, amount: x.actual, budget: x.expected, query: `category=income&source=${x.id}`, lines: x.lines, income: true,
+        note: !x.lines && x.expected_date ? `צפוי ב־${dm(x.expected_date)}` : '' })).join('')}
       ${inc.other.lines ? subRow({ key: 'inc-other', icon: '➕', name: 'הכנסות אחרות', amount: inc.other.actual, budget: null, query: 'category=income&source=other', lines: inc.other.lines, income: true }) : ''}
       <div class="muted" style="font-size:12px;padding:6px 4px">הוצאות = כל מה שנספר החודש, כולל מזומן ו„אחר”. לחיצה על הכנסה מאפשרת לשייך אותה או לסמן „לא הכנסה”.</div>
     </div></div>
   </div>`;
 }
+
+/** "2026-12-02" → "2.12" */
+const dm = (iso) => { const [, m, d] = String(iso).slice(0, 10).split('-').map(Number); return `${d}.${m}`; };
 
 // Forecast -----------------------------------------------------------------
 let fixedItems = [];
@@ -415,8 +419,12 @@ function savingsCard(v) {
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${v.bank.length ? `<div class="bank">
         ${v.bank.map((b) => `<div class="brow"><span>🏦 יתרה בעו"ש <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
-        <div class="brow"><span>💳 חיובי כרטיסים שעוד לא ירדו${v.nextCardCharge ? ` <small class="muted">(הבא ב־${new Date(v.nextCardCharge).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' })})</small>` : ''}</span><b class="num">−${ils(v.upcomingCards)}</b></div>
-        <div class="brow total"><span>= יתרה אחרי החיובים</span><b class="num ${v.afterCards < 0 ? 'neg' : 'good'}">${v.afterCards < 0 ? '−' : ''}${ils(v.afterCards)}</b></div>
+        ${v.forecast ? `
+        <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
+        ${v.forecast.lines.map((l) => `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>
+          <b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b></div>`).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
+        <div class="brow total"><span>= יתרה צפויה ב־${dm(v.forecast.until)}</span><b class="num ${v.forecast.total < 0 ? 'neg' : 'good'}">${v.forecast.total < 0 ? '−' : ''}${ils(v.forecast.total)}</b></div>
+        <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). לא כולל קניות שעוד לא נעשו${v.forecast.cardsLater ? `, וקניות של ${ils(v.forecast.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}
       <div class="sav-title">חיסכון לפי חודש</div>
       <div class="sav-bars">${rows.map((x) => `
@@ -478,7 +486,7 @@ function fixedItemRow(i) {
   const when = i.status === 'paid'
     ? (many ? `${i.lines.length} חיובים החודש · אחרון ${new Date(i.paid_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' })}`
       : `ירד ${i.paid_date ? new Date(i.paid_date).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' }) : ''}`)
-    : i.status === 'late' ? `היה אמור לרדת ב־${i.expected_day}` : i.expected_day ? `צפוי ב־${i.expected_day} לחודש${i.pattern ? '' : ' · פייבוקס/ביט'}` : 'עוד לא ירד';
+    : i.status === 'late' ? `היה אמור לרדת ב־${i.due_date ? dm(i.due_date) : i.expected_day}` : i.expected_day ? `צפוי ב־${i.due_date ? dm(i.due_date) : `${i.expected_day} לחודש`}${i.pattern ? '' : ' · פייבוקס/ביט'}` : 'עוד לא ירד';
   const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''}><span class="st">${FI_ICON[i.status]}</span>
     <span class="nm">${esc(i.name)}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
@@ -487,7 +495,7 @@ function fixedItemRow(i) {
   return many ? `<div class="fi-wrap">${row}<div class="fi-lines" hidden></div></div>` : row;
 }
 
-function subRow({ key, icon, name, amount, budget, query, lines, income, items = [] }) {
+function subRow({ key, icon, name, amount, budget, query, lines, income, items = [], note = '' }) {
   const p = budget ? (amount / budget) * 100 : 0;
   const open = openCats.has(key);
   const waiting = items.filter((i) => ['pending', 'late'].includes(i.status));
@@ -502,7 +510,8 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
     <div class="subrow head"><span class="e">${esc(icon)}</span>
       <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${lines}</span> ${flag} ${diffFlag}</span>
         <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
-        ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}</div>
+        ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}
+        ${note ? `<div style="font-size:12px;margin-top:4px;color:var(--warn, #e08a12);font-weight:600">⏳ ${esc(note)}</div>` : ''}</div>
       <span class="chev small">‹</span></div>
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${items.length ? `<div class="fixed-items">${items.map(fixedItemRow).join('')}</div>` : ''}
