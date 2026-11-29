@@ -97,6 +97,39 @@ function ring(pct, ahead = null) {
   </svg>`;
 }
 
+/**
+ * Top card: how much the month will cost (already left + fixed still to come),
+ * then two meters – against the budget and against income – each showing how far over/under.
+ */
+function heroCard({ spent, toCome, budget, income, incomeComing, isNow, daysLeft }) {
+  const total = spent + toCome;
+  const meter = (title, ref, refNote, goodWord, badWord) => {
+    if (!ref) return '';
+    const pct = (total / ref) * 100;
+    const scale = Math.max(100, pct);
+    const w = (x) => `${Math.max(0, (x / ref) * 100 / scale * 100)}%`;
+    const diff = ref - total;
+    const lvl = pct > 100.5 ? 'm-bad' : pct >= 85 ? 'm-warn' : 'm-ok';
+    return `<div class="meter ${lvl}">
+      <div class="m-top"><span class="m-t">${title} <small>${ils(ref)}${refNote ? ` ${refNote}` : ''}</small></span><b class="m-p num">${Math.round(pct)}%</b></div>
+      <div class="m-bar">
+        <i class="done" style="width:${w(spent)}"></i>${toCome ? `<i class="soon" style="width:${w(toCome)}"></i>` : ''}
+        ${pct > 100.5 ? `<span class="m-100" style="inset-inline-start:${(100 / scale) * 100}%"></span>` : ''}
+      </div>
+      <div class="m-foot ${diff < 0 ? 'neg' : 'pos'}">${diff < 0 ? `${badWord} <b class="num">${ils(diff)}</b>` : `${goodWord} <b class="num">${ils(diff)}</b>`}</div>
+    </div>`;
+  };
+  return `<div class="card hero2">
+    <div class="h-k">${toCome ? 'צפי ההוצאות לחודש' : isNow ? 'הוצאנו החודש' : 'הוצאנו בחודש'}</div>
+    <div class="h-v num">${ils(total)}</div>
+    ${toCome ? `<div class="h-split"><span class="dot done"></span>כבר ירד <b class="num">${ils(spent)}</b><span class="dot soon"></span>עוד צפוי <b class="num">${ils(toCome)}</b></div>` : ''}
+    ${meter('מול התקציב', budget, '', toCome ? 'צפוי להישאר' : 'נשאר', toCome ? 'חריגה צפויה' : 'חריגה')}
+    ${meter('מול ההכנסות', income, incomeComing ? '(כולל צפוי)' : '', toCome || incomeComing ? 'צפוי להישאר בצד' : 'נשאר בצד', toCome || incomeComing ? 'צפוי חסר' : 'חסר')}
+    ${!toCome && isNow && budget - total > 0 && daysLeft ? `<div class="h-note">אפשר להוציא עוד <b class="num">${ils((budget - total) / daysLeft)}</b> ליום</div>` : ''}
+    ${toCome ? '<div class="h-note">„עוד צפוי” = תשלומים קבועים שעוד לא ירדו. קניות שעוד לא נעשו לא נכללות.</div>' : ''}
+  </div>`;
+}
+
 /** Two rings: outer = against income, inner = against budget. Light part = still expected. */
 function ring2(budgetPct, incomePct) {
   const col = (p) => (p > 100.5 ? ['#f17c7f', '#e5484d'] : p >= 85 ? ['#f7c260', '#f0a030'] : ['#3cb878', '#2f9e66']);
@@ -350,25 +383,7 @@ async function screenHome() {
     ${!Object.keys(PROVIDERS).length ? '<a class="banner warm" href="#accounts"><span class="em">🏦</span><span class="grow">חברו את הבנק וכרטיסי האשראי כדי שההוצאות יופיעו כאן</span><span>‹</span></a>' : ''}
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
-    <div class="card hero">
-      <div class="ring dbl">${ring2(pctAhead ?? pct, incPct)}<div class="c"><div>
-        <div class="pct num">${Math.round(pctAhead ?? pct)}%</div><div class="lbl">מהתקציב</div>
-        ${incPct !== null ? `<div class="pct2 num">${Math.round(incPct)}%</div><div class="lbl">מההכנסות</div>` : ''}
-      </div></div></div>
-      <div class="facts">
-        <div class="k">${toCome ? (leftAhead >= 0 ? 'צפוי להישאר' : 'חריגה צפויה') : (left >= 0 ? 'נשאר' : 'חריגה')}</div>
-        <div class="two">
-          <div><span>מהתקציב</span><b class="num ${(toCome ? leftAhead : left) < 0 ? 'over' : 'good'}">${(toCome ? leftAhead : left) < 0 ? '−' : '+'}${ils(toCome ? leftAhead : left)}</b></div>
-          ${incPct !== null ? `<div><span>מההכנסות</span><b class="num ${incLeft < 0 ? 'over' : 'good'}">${incLeft < 0 ? '−' : '+'}${ils(incLeft)}</b></div>` : ''}
-        </div>
-        <div class="row2">
-          <div>${toCome ? 'הוצאנו עד כה' : 'הוצאנו'}<b class="num">${ils(t.spent)}</b></div>
-          ${toCome ? `<div>עוד צפוי<b class="num">${ils(toCome)}</b></div>` : ''}
-          ${!toCome && isNow && left > 0 && daysLeft ? `<div>ליום<b class="num">${ils(left / daysLeft)}</b></div>` : ''}
-        </div>
-        <div class="muted" style="font-size:11.5px;margin-top:6px;line-height:1.5">תקציב ${ils(t.budget)}${incPct !== null ? ` · הכנסות ${ils(incAll)}${incComing ? ' (כולל צפוי)' : ''}` : ''}${toCome ? '<br>„עוד צפוי” = קבועים שעוד לא ירדו, בלי ניחוש קניות.' : ''}</div>
-      </div>
-    </div>
+    ${heroCard({ spent: t.spent, toCome, budget: t.budget, income: incAll, incomeComing: incComing, isNow, daysLeft })}
     ${fc ? forecastCard(fc) : ''}
     ${incomeCard(inc, isNow)}
     ${sav ? savingsCard(sav) : ''}

@@ -478,3 +478,31 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .hero .facts .two b { font-size: 20px; font-weight: 800; }
 .hero .facts .two b.over { color: var(--red); }
 .hero .facts .two b.good { color: var(--green); }
+
+/* top card */
+.hero2 { padding: 18px 18px 14px; margin-bottom: 6px; }
+.hero2 .h-k { font-size: 13px; color: var(--muted); font-weight: 600; }
+.hero2 .h-v { font-size: 32px; font-weight: 800; line-height: 1.15; margin: 2px 0 6px; }
+.hero2 .h-split { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.hero2 .h-split b { color: var(--ink); margin-inline-end: 10px; }
+.hero2 .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.hero2 .dot.done { background: var(--brand); }
+.hero2 .dot.soon { background: repeating-linear-gradient(-45deg, #b9bdf7 0 3px, #dfe1fb 3px 6px); }
+.meter { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line, #eceef8); }
+.meter .m-top { display: flex; justify-content: space-between; align-items: baseline; }
+.meter .m-t { font-weight: 700; font-size: 15px; }
+.meter .m-t small { font-weight: 500; color: var(--muted); font-size: 12.5px; margin-inline-start: 4px; }
+.meter .m-p { font-size: 20px; font-weight: 800; }
+.meter.m-ok .m-p { color: var(--green); } .meter.m-warn .m-p { color: #e08a12; } .meter.m-bad .m-p { color: var(--red); }
+.meter .m-bar { position: relative; display: flex; height: 12px; margin: 8px 0 6px; background: #eef0f7; border-radius: 99px; overflow: hidden; }
+.meter .m-bar i { display: block; height: 100%; flex: none; }
+.meter .m-bar i.done { background: linear-gradient(90deg, #8f96ff, var(--brand)); }
+.meter .m-bar i.soon { background: repeating-linear-gradient(-45deg, #b9bdf7 0 5px, #dfe1fb 5px 10px); }
+.meter.m-bad .m-bar i.done { background: linear-gradient(90deg, #f3a0a2, #e5484d); }
+.meter.m-bad .m-bar i.soon { background: repeating-linear-gradient(-45deg, #f5b9bb 0 5px, #fbe0e1 5px 10px); }
+.meter .m-100 { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink, #1e2140); opacity: .55; }
+.meter .m-foot { font-size: 13px; color: var(--muted); }
+.meter .m-foot b { font-size: 15px; }
+.meter .m-foot.neg b { color: var(--red); } .meter .m-foot.pos b { color: var(--green); }
+.hero2 .h-note { font-size: 11.5px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+.meter .m-t { color: var(--ink, #1e2140); }
