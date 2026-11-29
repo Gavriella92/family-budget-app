@@ -686,7 +686,7 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
         <input type="hidden" name="${f.name}" value="${esc(v)}">`;
     }
     if (f.type === 'select') {
-      return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+      return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
     }
     const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : 'text';
     return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0"' : ''} ${f.required ? 'required' : ''}
@@ -1490,21 +1490,26 @@ async function screenSettings(arg) {
     <div class="card set-sec ${openSec.has('income') ? 'open' : ''}" data-sec="income">
       <button class="set-head" type="button"><span class="t">💼 הכנסות</span><small>צפוי ${ils(inc.sources.reduce((a, x) => a + Number(x.expected_amount || 0), 0))}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('income') ? '' : 'hidden'}>
-    <div class="card list">${inc.sources.map((x) => `
-      <div class="lrow"><span class="n">${esc(x.icon || '💰')} ${esc(x.name)}</span>
-        <span style="display:flex;gap:6px;align-items:center">
-          <input type="number" inputmode="numeric" min="0" step="100" data-expected="${x.id}" value="${x.expected_amount ?? ''}" placeholder="—">
-          <button class="icon-btn" data-delsrc="${x.id}" aria-label="מחיקה">🗑</button></span></div>
-      <div class="lrow child"><label style="display:grid;gap:4px;width:100%;font-size:12px;color:var(--muted)">מילים לזיהוי בבנק (מופרדות ב-|)
-        <input type="text" data-patterns="${x.id}" value="${esc(x.patterns || '')}" placeholder="למשל: שם המעסיק"></label></div>`).join('')}
-      <div class="lrow" style="flex-wrap:wrap"><span class="n">📅 משכורת שנכנסת מה־</span>
-        <span style="display:flex;gap:6px;align-items:center"><input type="number" min="0" max="31" id="shiftDay" value="${cfg.income_shift_day}" style="max-width:70px"> <span class="muted" style="font-size:13px">בחודש ואילך נספרת לחודש הבא</span></span>
-        <div class="muted" style="font-size:12px;width:100%;line-height:1.5">למשל 25: משכורת של 28.11 נספרת לדצמבר, כי ממנה חיים בדצמבר. 0 = לא להעביר.
-        ${cfg.income_shift_day > 0 && cfg.income_shift_day < 15 ? '<br><b style="color:var(--red)">שימו לב: ערך נמוך מעביר כמעט כל הכנסה לחודש הבא.</b>' : ''}</div></div>
+    <div class="muted" style="font-size:13px;line-height:1.5;padding:16px 16px 6px">כל הכנסה קבועה בשורה. לחיצה – עריכה: סכום, באיזה יום היא נכנסת ואיך מזהים אותה בבנק.</div>
+    <div class="card list inc-list">${inc.sources.map((x) => {
+      const day = x.expected_day || x.learned_day;
+      return `<button class="inc-row" type="button" data-editsrc="${x.id}">
+        <span class="tile">${esc(x.icon || '💰')}</span>
+        <span class="n"><b>${esc(x.name)}</b>
+          <small>${day ? `📅 נכנסת ב־${day} לחודש${x.expected_day ? '' : ' <span class="muted">(זוהה לבד)</span>'}` : '📅 יום כניסה לא ידוע'}${x.patterns ? ` · 🔎 ${esc(x.patterns.split('|').slice(0, 2).join(', '))}` : ' · <span style="color:var(--warn,#e08a12)">אין מילת זיהוי</span>'}</small></span>
+        <span class="amt num">${x.expected_amount ? ils(x.expected_amount) : '—'}</span><span class="chev">‹</span>
+      </button>`;
+    }).join('')}
+      <button class="inc-row add" type="button" id="addSrc"><span class="tile">＋</span><span class="n"><b>מקור הכנסה חדש</b></span></button>
     </div>
-    <div class="actions">
-      <button class="btn block" id="saveIncome">שמירת הכנסות</button>
-      <button class="btn ghost block" id="addSrc">＋ מקור הכנסה</button>
+    <div class="card form" style="margin-top:12px">
+      <div class="lbl" style="font-weight:700">📅 משכורת שנכנסת בסוף החודש</div>
+      <div class="hint">משכורת שנכנסת ב־28.11 משלמת בפועל את דצמבר. מאיזה יום להעביר הכנסה לחודש הבא?</div>
+      <select id="shiftDay" class="nice-select">
+        <option value="0" ${!cfg.income_shift_day ? 'selected' : ''}>לא להעביר – כל הכנסה בחודש שבו נכנסה</option>
+        ${[15, 18, 20, 22, 23, 24, 25, 26, 27, 28].map((d) => `<option value="${d}" ${cfg.income_shift_day === d ? 'selected' : ''}>מה־${d} בחודש ואילך ← לחודש הבא</option>`).join('')}
+        ${cfg.income_shift_day && ![15, 18, 20, 22, 23, 24, 25, 26, 27, 28].includes(cfg.income_shift_day) ? `<option value="${cfg.income_shift_day}" selected>מה־${cfg.income_shift_day} בחודש ואילך ← לחודש הבא</option>` : ''}
+      </select>
     </div>
       </div>
     </div>
@@ -1658,35 +1663,40 @@ async function screenSettings(arg) {
       await api(`/api/fixed-items/${b.dataset.delfix}`, { method: 'DELETE' }); render();
     };
   });
-  document.getElementById('saveIncome').onclick = async () => {
-    for (const inp of $app.querySelectorAll('[data-expected]')) {
-      const src = inc.sources.find((x) => String(x.id) === inp.dataset.expected);
-      const pat = $app.querySelector(`[data-patterns="${inp.dataset.expected}"]`).value.trim();
-      const v = inp.value === '' ? null : Number(inp.value);
-      const body = {};
-      if ((src.expected_amount ?? null) !== v) body.expected_amount = v;
-      if ((src.patterns || '') !== pat) body.patterns = pat;
-      if (Object.keys(body).length) await api(`/api/income-sources/${inp.dataset.expected}`, { method: 'PUT', body });
-    }
-    const d = Number(document.getElementById('shiftDay').value);
-    if (d !== cfg.income_shift_day) await api('/api/settings', { method: 'PUT', body: { income_shift_day: d } });
-    toast('✅ ההכנסות נשמרו');
+  const incomeSheet = (src = null) => {
+    const learned = src?.learned_day;
+    formSheet({ title: src ? `${src.icon || '💰'} ${src.name}` : '💼 מקור הכנסה חדש',
+      fields: [
+        { name: 'name', label: 'שם', value: src?.name || '', placeholder: 'למשל: משכורת דנה, עבודה צדדית', required: true },
+        { name: 'expected', label: 'כמה נכנס בחודש (בערך)', type: 'number', value: src?.expected_amount ?? '', placeholder: '₪' },
+        { name: 'day', label: 'באיזה יום בחודש היא נכנסת?', type: 'select', value: src?.expected_day ?? '',
+          options: [{ value: '', label: learned ? `לזהות לבד (עכשיו: ב־${learned})` : 'לזהות לבד מהחודשים הקודמים' },
+            ...Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: `ב־${i + 1} לחודש` }))],
+          hint: 'משמש לצפי: עד היום הזה ההכנסה מוצגת כ„צפויה”.' },
+        { name: 'patterns', label: 'איך מזהים אותה בבנק', value: src?.patterns || '', placeholder: 'למשל: שם המעסיק',
+          hint: 'מילה שמופיעה בשורת הזיכוי בעו"ש. כמה אפשרויות – עם | ביניהן.' },
+        { name: 'icon', label: 'אייקון', type: 'emoji', value: src?.icon || '💼' }],
+      submit: src ? 'שמירה' : 'הוספה',
+      extra: src ? { label: '🗑 מחיקת מקור ההכנסה', onClick: async () => {
+        if (!(await confirmSheet({ title: 'למחוק את מקור ההכנסה?', text: 'הזיכויים שלו יעברו ל„הכנסות אחרות”.', ok: 'מחיקה', danger: true }))) return;
+        await api(`/api/income-sources/${src.id}`, { method: 'DELETE' }); toast('נמחק'); render();
+      } } : null,
+      onSubmit: async (v) => {
+        const body = { name: v.name.trim(), icon: v.icon, expected_amount: v.expected === '' ? null : Number(v.expected), patterns: v.patterns.trim(),
+          expected_day: v.day === '' ? null : Number(v.day) };
+        if (src) await api(`/api/income-sources/${src.id}`, { method: 'PUT', body });
+        else await api('/api/income-sources', { method: 'POST', body });
+        toast('✅ נשמר'); setTimeout(render, 0);
+      } });
   };
-  document.getElementById('addSrc').onclick = async () => {
-    formSheet({ title: '💼 מקור הכנסה חדש', fields: [
-        { name: 'name', label: 'שם', placeholder: 'למשל: משכורת דנה, עבודה צדדית', required: true },
-        { name: 'expected', label: 'כמה נכנס בחודש (בערך)', type: 'number', placeholder: '₪ – לא חובה' },
-        { name: 'patterns', label: 'מילה שמופיעה בשורת הזיכוי בבנק', placeholder: 'למשל: שם המעסיק', hint: 'כך האפליקציה תזהה את ההכנסה לבד. אפשר כמה מילים עם | ביניהן.' },
-        { name: 'icon', label: 'אייקון', type: 'emoji', value: '💼' }],
-      submit: 'הוספה',
-      onSubmit: async (v) => { await api('/api/income-sources', { method: 'POST', body: { name: v.name, patterns: v.patterns, icon: v.icon, expected_amount: v.expected || null } }); render(); } });
-  };
-  $app.querySelectorAll('[data-delsrc]').forEach((b) => {
-    b.onclick = async () => {
-      if (!(await confirmSheet({ title: 'למחוק את מקור ההכנסה?', text: 'הזיכויים שלו יעברו ל„הכנסות אחרות”.', ok: 'מחיקה', danger: true }))) return;
-      await api(`/api/income-sources/${b.dataset.delsrc}`, { method: 'DELETE' }); render();
-    };
+  document.getElementById('addSrc').onclick = () => incomeSheet();
+  $app.querySelectorAll('[data-editsrc]').forEach((b) => {
+    b.onclick = () => incomeSheet(inc.sources.find((x) => String(x.id) === b.dataset.editsrc));
   });
+  document.getElementById('shiftDay').onchange = async (e) => {
+    await api('/api/settings', { method: 'PUT', body: { income_shift_day: Number(e.target.value) } });
+    toast('✅ נשמר');
+  };
   document.getElementById('addCat').onclick = async () => {
     formSheet({ title: '＋ קטגוריה חדשה', fields: [
         { name: 'name', label: 'שם', placeholder: 'למשל: חיות מחמד, חופשות', required: true },

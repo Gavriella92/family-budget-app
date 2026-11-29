@@ -506,3 +506,17 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .meter .m-foot.neg b { color: var(--red); } .meter .m-foot.pos b { color: var(--green); }
 .hero2 .h-note { font-size: 11.5px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
 .meter .m-t { color: var(--ink, #1e2140); }
+
+/* income sources list */
+.inc-list { padding: 4px 0; }
+.inc-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: none; border: 0; border-bottom: 1px solid var(--line, #eceef8); font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.inc-row:last-child { border-bottom: 0; }
+.inc-row .tile { width: 40px; height: 40px; border-radius: 12px; background: #eaf7ef; display: grid; place-items: center; font-size: 20px; flex: none; }
+.inc-row.add .tile { background: #eef0ff; color: var(--brand); font-weight: 800; }
+.inc-row.add b { color: var(--brand); }
+.inc-row .n { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.inc-row .n b { font-size: 15px; }
+.inc-row .n small { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.inc-row .amt { font-weight: 800; font-size: 15px; white-space: nowrap; }
+.inc-row .chev { color: var(--muted); }
+.nice-select { width: 100%; font: 600 15px var(--font); padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line, #e3e6f3); background: var(--bg, #f5f6fb); color: var(--ink, #1e2140); margin-top: 6px; }

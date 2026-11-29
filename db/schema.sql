@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS income_sources (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS income_source_id INT REFERENCES income_sources(id) ON DELETE SET NULL;
+ALTER TABLE income_sources ADD COLUMN IF NOT EXISTS expected_day INT;  -- set by the family; NULL = learn from history
 
 -- Latest balance per account (from each sync) ---------------------------------
 CREATE TABLE IF NOT EXISTS account_balances (

@@ -470,9 +470,10 @@ async function api(req, res, url, user) {
     if (!name) return send(res, 400, { error: 'צריך שם' });
     try {
       await pool.query(
-        `INSERT INTO income_sources (name, icon, expected_amount, patterns, sort_order)
-         VALUES ($1, $2, $3, $4, COALESCE((SELECT max(sort_order) + 1 FROM income_sources), 1))`,
-        [name, String(b.icon || '💰').slice(0, 8), b.expected_amount ? Number(b.expected_amount) : null, String(b.patterns || '').slice(0, 300) || null]);
+        `INSERT INTO income_sources (name, icon, expected_amount, patterns, expected_day, sort_order)
+         VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT max(sort_order) + 1 FROM income_sources), 1))`,
+        [name, String(b.icon || '💰').slice(0, 8), b.expected_amount ? Number(b.expected_amount) : null, String(b.patterns || '').slice(0, 300) || null,
+          Number.isInteger(Number(b.expected_day)) && b.expected_day >= 1 && b.expected_day <= 31 ? Number(b.expected_day) : null]);
     } catch (e) { if (e.code === '23505') return send(res, 400, { error: 'כבר קיים מקור בשם הזה' }); throw e; }
     await classify(pool, { sinceDays: 400 });
     return send(res, 200, { ok: true });
@@ -489,6 +490,12 @@ async function api(req, res, url, user) {
     }
     if ('patterns' in b) await pool.query('UPDATE income_sources SET patterns=$2 WHERE id=$1', [id, String(b.patterns || '').slice(0, 300) || null]);
     if (b.name) await pool.query('UPDATE income_sources SET name=$2 WHERE id=$1', [id, String(b.name).trim().slice(0, 40)]);
+    if (b.icon) await pool.query('UPDATE income_sources SET icon=$2 WHERE id=$1', [id, String(b.icon).slice(0, 8)]);
+    if ('expected_day' in b) {
+      const d = b.expected_day === null || b.expected_day === '' ? null : Number(b.expected_day);
+      if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 31)) return send(res, 400, { error: 'יום לא תקין' });
+      await pool.query('UPDATE income_sources SET expected_day=$2 WHERE id=$1', [id, d]);
+    }
     if ('patterns' in b) await classify(pool, { sinceDays: 400 });
     return send(res, 200, { ok: true });
   }
@@ -499,6 +506,9 @@ async function api(req, res, url, user) {
   }
   if (p === '/api/income-sources' && m === 'GET') {
     const { rows } = await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id');
+    const { learnedIncomeDays } = await import('../income.js');
+    const learned = await learnedIncomeDays(pool);
+    for (const r of rows) r.learned_day = learned.get(r.id) ?? null;
     return send(res, 200, { sources: rows });
   }
 

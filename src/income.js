@@ -2,9 +2,19 @@ import { BANK_SQL_RE } from './providers.js';
 // Income per month, and income vs. expenses.
 const MONTH = `date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem'`;
 
+/** Most common arrival day per income source, from the last ~4 months */
+export async function learnedIncomeDays(pool) {
+  const { rows } = await pool.query(
+    `SELECT income_source_id AS id,
+            mode() WITHIN GROUP (ORDER BY extract(day FROM txn_date AT TIME ZONE 'Asia/Jerusalem'))::int AS day
+       FROM transactions WHERE income_source_id IS NOT NULL AND exclude_reason = 'income' AND txn_date > now() - interval '130 days'
+      GROUP BY 1`);
+  return new Map(rows.map((r) => [r.id, r.day]));
+}
+
 export async function monthIncome(pool, when = new Date()) {
   const { rows: sources } = await pool.query(
-    `SELECT s.id, s.name, s.icon, s.expected_amount AS expected, s.patterns, s.sort_order,
+    `SELECT s.id, s.name, s.icon, s.expected_amount AS expected, s.expected_day, s.patterns, s.sort_order,
             COALESCE(SUM(t.charged_amount), 0)::numeric(12,2) AS actual, COUNT(t.id)::int AS lines
        FROM income_sources s
        LEFT JOIN transactions t ON t.income_source_id = s.id AND t.excluded AND t.exclude_reason = 'income'
@@ -17,12 +27,7 @@ export async function monthIncome(pool, when = new Date()) {
   const expenses = (await pool.query(
     `SELECT COALESCE(SUM(budget_amount), 0)::numeric(12,2) AS spent FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when])).rows[0].spent;
-  // When each source usually arrives (most common day of the month over the last ~4 months)
-  const usual = new Map((await pool.query(
-    `SELECT income_source_id AS id,
-            mode() WITHIN GROUP (ORDER BY extract(day FROM txn_date AT TIME ZONE 'Asia/Jerusalem'))::int AS day
-       FROM transactions WHERE income_source_id IS NOT NULL AND exclude_reason = 'income' AND txn_date > now() - interval '130 days'
-      GROUP BY 1`)).rows.map((r) => [r.id, r.day]));
+  const usual = await learnedIncomeDays(pool);
   const shiftRaw = (await pool.query(`SELECT value FROM app_meta WHERE key='income_shift_day'`)).rows[0]?.value;
   const shift = shiftRaw === undefined ? 25 : Number(shiftRaw);
   const ymStr = new Date(when).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
@@ -34,7 +39,8 @@ export async function monthIncome(pool, when = new Date()) {
     return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
   };
   for (const src of sources) {
-    src.usual_day = usual.get(src.id) ?? null;
+    src.learned_day = usual.get(src.id) ?? null;
+    src.usual_day = src.expected_day ?? src.learned_day;
     src.expected_date = expectedDate(src.usual_day);
   }
   const total = sources.reduce((s, r) => s + Number(r.actual), 0) + Number(other.actual);
