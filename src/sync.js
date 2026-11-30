@@ -96,10 +96,10 @@ export async function storeScrapeResult(pool, providerCfg, result) {
         const cand = await client.query(
           `SELECT id, dedupe_key FROM transactions
             WHERE provider=$1 AND account_number=$2 AND status='pending'
-              AND charged_amount=$3 AND description=$4
+              AND (CASE WHEN charged_amount = 0 THEN original_amount ELSE charged_amount END) = $3 AND description=$4
               AND txn_date BETWEEN ($5::timestamptz - interval '3 days') AND ($5::timestamptz + interval '3 days')
             ORDER BY txn_date LIMIT 5`,
-          [r.provider, r.account_number, r.charged_amount, r.description, r.txn_date],
+          [r.provider, r.account_number, Number(r.charged_amount) || Number(r.original_amount), r.description, r.txn_date],
         );
         const match = cand.rows.find((c) => !batchKeys.has(c.dedupe_key));
         if (match) {
@@ -151,6 +151,8 @@ export async function storeScrapeResult(pool, providerCfg, result) {
 const normDesc = (d) => String(d || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const ilDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
 const DAY = 86400000;
+// Max reports a pending purchase with charged amount 0 (nothing charged yet) – the real amount is the original one
+const amountOf = (t) => Math.abs(Number(t.charged_amount)) || Math.abs(Number(t.original_amount)) || 0;
 
 /**
  * Card companies (Cal especially) keep listing a purchase as "pending" for a while after the
@@ -187,12 +189,12 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
   const used = new Set();
   const dropped = [];
   for (const p of pend) {
-    const pa = Math.abs(Number(p.charged_amount));
+    const pa = amountOf(p);
     const pt = new Date(p.txn_date).getTime();
     const stale = !batchKeys.has(p.dedupe_key);
     const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number && normDesc(c.description) === normDesc(p.description));
     const score = (c) => {
-      const ca = Math.abs(Number(c.charged_amount));
+      const ca = amountOf(c);
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
       const dt = (new Date(c.txn_date).getTime() - pt) / DAY;
       if (ca === pa && ilDay(c.txn_date) === ilDay(p.txn_date)) return 0;

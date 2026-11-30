@@ -116,6 +116,15 @@ test('startup cleanup removes duplicates stored before the fix', { skip: !url },
   await pool.query(`DELETE FROM transactions WHERE account_number='7777'`);
 });
 
+test('Max pending line with charged amount 0 is dropped when the real charge comes', { skip: !url }, async () => {
+  const pending = txn({ description: 'מפגש השלום מס תחנה 208', chargedAmount: 0, originalAmount: -378.31, status: 'pending', date: '2026-11-28T17:53:00.000Z' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pending] }] });
+  const done = txn({ description: 'מפגש השלום מס תחנה 208', chargedAmount: -378.31, originalAmount: -378.31, identifier: 'MX1', date: '2026-11-27T22:00:00.000Z' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pending, done] }] });
+  const { rows } = await pool.query(`SELECT status FROM transactions WHERE description='מפגש השלום מס תחנה 208'`);
+  assert.deepEqual(rows.map((r) => r.status), ['completed']);
+});
+
 test('installments of the same deal are separate rows', { skip: !url }, async () => {
   const mk = (n) => txn({ identifier: 'INST1', type: 'installments', description: 'מחסני חשמל', installments: { number: n, total: 3 } });
   const r = await storeScrapeResult(pool, { id: 'max', company: 'max', kind: 'card' }, { accounts: [{ accountNumber: '3391', txns: [mk(1), mk(2)] }] });
