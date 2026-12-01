@@ -43,6 +43,7 @@ export async function monthIncome(pool, when = new Date()) {
     src.usual_day = src.expected_day ?? src.learned_day;
     src.expected_date = expectedDate(src.usual_day);
   }
+  await markSeenInBalance(pool, sources);
   const total = sources.reduce((s, r) => s + Number(r.actual), 0) + Number(other.actual);
   const expected = sources.reduce((s, r) => s + Number(r.expected || 0), 0);
   return {
@@ -53,6 +54,38 @@ export async function monthIncome(pool, when = new Date()) {
     expenses: Number(expenses),
     balance: Math.round((total - Number(expenses)) * 100) / 100,
   };
+}
+
+/**
+ * An expected income with no line yet, but the bank balance already jumped by about its amount
+ * around its day (the bank counts a "ממתין לביצוע" salary before listing it) → it has arrived.
+ * A jump stops counting once an income line of about the same amount shows up.
+ */
+async function markSeenInBalance(pool, sources) {
+  const waiting = sources.filter((s) => !s.lines && Number(s.expected) > 0 && s.expected_date);
+  if (!waiting.length) return;
+  let jumps = [];
+  try { jumps = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='balance_jumps'`)).rows[0]?.value || '[]'); } catch { return; }
+  if (!jumps.length) return;
+  const DAY = 864e5;
+  const used = new Set();
+  for (const s of waiting) {
+    const exp = Number(s.expected);
+    const due = new Date(`${s.expected_date}T12:00:00+02:00`).getTime();
+    for (const [i, j] of jumps.entries()) {
+      const at = new Date(j.at).getTime();
+      if (used.has(i) || at < due - 3 * DAY || at > due + 10 * DAY) continue;
+      if (Math.abs(j.amount - exp) > exp * 0.1) continue;
+      const tol = Math.max(5, j.amount * 0.02);
+      const listed = (await pool.query(
+        `SELECT 1 FROM transactions WHERE exclude_reason = 'income' AND abs(charged_amount - $1) <= $2
+            AND txn_date >= $3::timestamptz - interval '3 days' LIMIT 1`, [j.amount, tol, j.at])).rowCount;
+      if (listed) { used.add(i); continue; }
+      used.add(i);
+      s.seen_in_balance = { amount: j.amount, at: j.at };
+      break;
+    }
+  }
 }
 
 /**

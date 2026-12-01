@@ -132,8 +132,9 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
   const incomeLines = income.sources.map((s) => {
     const actual = Number(s.actual);
     const expected = s.expected === null ? null : Number(s.expected);
-    const value = s.lines > 0 || !future ? actual : (expected ?? 0);
-    return { name: s.name, icon: s.icon, actual, expected, value, arrived: s.lines > 0 };
+    const seen = s.lines === 0 && future ? s.seen_in_balance : null; // in the balance, not listed yet
+    const value = s.lines > 0 || !future ? actual : seen ? seen.amount : (expected ?? 0);
+    return { name: s.name, icon: s.icon, actual, expected, value, arrived: s.lines > 0 || Boolean(seen), byBalance: Boolean(seen) };
   });
   const otherIncome = Number(income.other.actual);
   const incomeTotal = r2(incomeLines.reduce((s, x) => s + x.value, 0) + otherIncome);
@@ -350,7 +351,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   // income that hasn't arrived yet this month
   const inc = await monthIncome(pool, mid(cur));
   for (const s of inc.sources) {
-    if (s.lines || !Number(s.expected)) continue;
+    if (s.lines || !Number(s.expected) || s.seen_in_balance) continue; // already in the balance
     lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date });
   }
 

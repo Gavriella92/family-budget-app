@@ -156,7 +156,8 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
 
   const incBody = `<div class="subs">
       ${inc.sources.map((x) => subRow({ key: `inc-${x.id}`, icon: x.icon || '💰', name: x.name, amount: x.actual, budget: x.expected, query: `category=income&source=${x.id}`, lines: x.lines, income: true,
-        note: !x.lines && x.expected_date && isNow ? `צפוי ב־${dm(x.expected_date)}` : '' })).join('')}
+        note: x.seen_in_balance && isNow ? `נכנס לפי היתרה בבנק (${ils(x.seen_in_balance.amount)}) – השורה עוד לא הופיעה בתנועות`
+          : !x.lines && x.expected_date && isNow ? `צפוי ב־${dm(x.expected_date)}` : '' })).join('')}
       ${inc.other.lines ? subRow({ key: 'inc-other', icon: '➕', name: 'הכנסות אחרות', amount: inc.other.actual, budget: null, query: 'category=income&source=other', lines: inc.other.lines, income: true }) : ''}
       <div class="muted" style="font-size:12px;padding:6px 4px">לחיצה על הכנסה מאפשרת לשייך אותה או לסמן „לא הכנסה”.</div>
     </div>`;

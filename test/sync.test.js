@@ -524,3 +524,35 @@ test('a saved rule that only repeats the default category is redundant, an overr
   assert.equal(ruleIsRedundant(mk('שופרסל דיל'), all, def), false); // would otherwise be סופר
   assert.equal(ruleIsRedundant({ ...mk('x'), exclude_reason: 'user' }, all, def), false);
 });
+
+test('two salaries both called "משכורת" go to the source with the closest expected amount', async () => {
+  const { matchIncomeSource } = await import('../src/classify.js');
+  const g = { id: 1, patterns: 'משכורת', expected_amount: 11000 };
+  const s = { id: 2, patterns: 'משכורת', expected_amount: 23850 };
+  assert.equal(matchIncomeSource([g, s], { description: 'משכורת', charged_amount: 23852 }), 2);
+  assert.equal(matchIncomeSource([g, s], { description: 'משכורת', charged_amount: 10980 }), 1);
+  // only her source has the word, but the amount is clearly his
+  const s2 = { id: 2, patterns: 'אינטל', expected_amount: 23850 };
+  assert.equal(matchIncomeSource([g, s2], { description: 'משכורת', charged_amount: 23852 }), 2);
+  assert.equal(matchIncomeSource([g, s2], { description: 'משכורת', charged_amount: 11500 }), 1);
+  assert.equal(matchIncomeSource([g, s2], { description: 'העברה', charged_amount: 23852 }), null);
+});
+
+test('a salary already in the bank balance but not listed yet counts as arrived (once)', { skip: !url }, async () => {
+  const { monthIncome } = await import('../src/income.js');
+  const acc = '9-9-999';
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const day = Number(today.slice(8));
+  await pool.query(`INSERT INTO income_sources (name, patterns, expected_amount, expected_day, sort_order) VALUES ('בדיקה ממתינה', 'zzqq', 23850, $1, 99)`, [day]);
+  const mine = () => monthIncome(pool, new Date()).then((r) => r.sources.find((s) => s.name === 'בדיקה ממתינה'));
+  await storeScrapeResult(pool, bank, { accounts: [{ accountNumber: acc, balance: -76865, txns: [] }] });
+  assert.equal((await mine()).seen_in_balance, undefined);
+  // balance went up by the salary, but the bank didn't list the line
+  await storeScrapeResult(pool, bank, { accounts: [{ accountNumber: acc, balance: -53013, txns: [] }] });
+  assert.equal((await mine()).seen_in_balance?.amount, 23852);
+  // the line shows up → the balance hint stops counting (the line itself counts instead)
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, excluded, exclude_reason)
+    VALUES ('hapoalim',$1,'sal-late','pending', now(),'משכורת',23852,'ILS',23852,true,'income')`, [acc]);
+  assert.equal((await mine()).seen_in_balance, undefined);
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key='sal-late'; DELETE FROM income_sources WHERE name='בדיקה ממתינה'; DELETE FROM app_meta WHERE key='balance_jumps'`);
+});

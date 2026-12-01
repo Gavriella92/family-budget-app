@@ -159,14 +159,27 @@ function internalTransferRegex() {
 // Money into the bank that is ours moving around, not income.
 const BUILTIN_INTERNAL_IN = /מפייבוקס שלי|מביט שלי|מחשבון חיסכון|פירעון פיקדון|פרעון פקדון/;
 
-/** Which income source a bank credit belongs to (null = "הכנסות אחרות"). */
+/**
+ * Which income source a bank credit belongs to (null = "הכנסות אחרות").
+ * Banks often write just "משכורת" for both salaries, so the words alone can't tell them apart:
+ * among the sources whose words match, the one whose expected amount is closest wins; and when
+ * the matching source's amount is far off but another source expects almost exactly this
+ * amount, that other source wins.
+ */
 export function matchIncomeSource(sources, row) {
   const text = norm(`${row.description} ${row.memo ?? ''}`);
-  for (const s of sources) {
-    const words = (s.patterns || '').split(/[|,]/).map(norm).filter(Boolean);
-    if (words.some((w) => text.includes(w))) return s.id;
+  const amt = Math.abs(Number(row.charged_amount)) || 0;
+  const exp = (s) => Number(s.expected_amount) || 0;
+  const off = (s) => (exp(s) && amt ? Math.abs(exp(s) - amt) / exp(s) : Infinity);
+  const hits = sources.filter((s) => (s.patterns || '').split(/[|,]/).map(norm).filter(Boolean).some((w) => text.includes(w)));
+  if (!hits.length) return null;
+  let best = hits.length === 1 ? hits[0] : [...hits].sort((a, b) => off(a) - off(b))[0];
+  if (!Number.isFinite(off(best))) best = hits[0];
+  if (off(best) > 0.25) {
+    const near = sources.filter((s) => s !== best && off(s) <= 0.05).sort((a, b) => off(a) - off(b))[0];
+    if (near) best = near;
   }
-  return null;
+  return best.id;
 }
 
 /** Salary that lands at the end of a month is for the next month's budget. */

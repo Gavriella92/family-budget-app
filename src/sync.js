@@ -123,12 +123,33 @@ export async function storeScrapeResult(pool, providerCfg, result) {
       );
       if (ins.rowCount) inserted.push({ id: ins.rows[0].id, ...r });
     }
+    const jumps = [];
     for (const a of result.accounts || []) {
       if (a.balance === undefined || a.balance === null || Number.isNaN(Number(a.balance))) continue;
+      // Money the bank already counts in the balance but doesn't list yet (a salary that is
+      // "ממתין לביצוע" can be missing from the list for a few hours): balance change that the
+      // new lines don't explain.
+      if (providerCfg.kind === 'bank') {
+        const prev = (await client.query('SELECT balance FROM account_balances WHERE provider=$1 AND account_number=$2',
+          [providerCfg.company, a.accountNumber])).rows[0];
+        if (prev) {
+          const newSum = inserted.filter((r) => r.account_number === a.accountNumber).reduce((x, r) => x + Number(r.charged_amount), 0);
+          const jump = Math.round((Number(a.balance) - Number(prev.balance) - newSum) * 100) / 100;
+          if (jump >= 500) jumps.push({ provider: providerCfg.company, account: a.accountNumber, amount: jump, at: new Date().toISOString() });
+        }
+      }
       await client.query(
         `INSERT INTO account_balances (provider, account_number, balance, updated_at) VALUES ($1, $2, $3, now())
          ON CONFLICT (provider, account_number) DO UPDATE SET balance = EXCLUDED.balance, updated_at = now()`,
         [providerCfg.company, a.accountNumber, Number(a.balance)]);
+    }
+    if (jumps.length) {
+      const was = (await client.query(`SELECT value FROM app_meta WHERE key='balance_jumps'`)).rows[0]?.value;
+      let list = [];
+      try { list = JSON.parse(was || '[]'); } catch { /* start over */ }
+      list = [...list, ...jumps].filter((j) => Date.now() - new Date(j.at) < 40 * 864e5).slice(-20);
+      await client.query(`INSERT INTO app_meta (key, value) VALUES ('balance_jumps', $1)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(list)]);
     }
     const dropped = await dropSettledPendings(client, providerCfg.company, batchKeys);
     if (dropped.length) {
