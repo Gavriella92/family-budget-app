@@ -382,6 +382,16 @@ async function api(req, res, url, user) {
                                            WHERE c.id=$2 AND (c.id=f.id OR c.parent_id=f.id)) THEN fixed_item_id END,
          updated_at=now() WHERE id=$1`,
       [id, cat.id, user.id]);
+    // Moved by hand out of the fixed section while its name matches a fixed payment →
+    // this very charge leaves that payment (the payment's word still catches the others).
+    {
+      const { itemByWord } = await import('../fixed.js');
+      const items = (await pool.query('SELECT id, pattern, category_id FROM fixed_items WHERE pattern IS NOT NULL')).rows;
+      const inFixed = (await pool.query(`SELECT 1 FROM categories c JOIN categories f ON f.name='לקבועים' AND f.parent_id IS NULL
+        WHERE c.id=$1 AND (c.id=f.id OR c.parent_id=f.id)`, [cat.id])).rowCount > 0;
+      const override = !inFixed && Boolean(itemByWord(items, tx));
+      await pool.query('UPDATE transactions SET fixed_override=$2 WHERE id=$1', [id, override]);
+    }
     // Make sure budget_amount is filled (a previously excluded line had none).
     await classifyOne(id);
     { const { syncItemCategories } = await import('../fixed.js'); await syncItemCategories(pool); }

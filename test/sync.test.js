@@ -608,9 +608,27 @@ test('a charge moved by hand out of the fixed section leaves its fixed item; the
   const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, budget_amount, budget_date, category_id, category_source)
     VALUES ('max','1','mq1','completed', now(),'MYMAXQ',-150,'ILS',-150,150, now(), $1, 'rule'),
            ('max','1','mq2','completed', now(),'MYMAXQ',-100,'ILS',-100,100, now(), $2, 'user') RETURNING id`, [top, fb]);
+  await pool.query(`UPDATE transactions SET fixed_override=true WHERE dedupe_key='mq2'`);
   const it = (await fixedStatus(pool, new Date())).find((i) => i.pattern === 'MYMAXQ');
   assert.equal(it.paid, 150); // the ₪100 the family moved to "בזבוזים" isn't pocket money
   await pool.query('DELETE FROM transactions WHERE id = ANY($1::bigint[])', [ins.rows.map((r) => r.id)]);
   await pool.query(`DELETE FROM fixed_items WHERE pattern='MYMAXQ'`);
+  await pool.end();
+});
+
+test('a charge whose name matches a fixed payment is classified into its sub-section', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const pool = new pg.Pool({ connectionString: url });
+  const top = (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0].id;
+  const sub = (await pool.query(`INSERT INTO categories (name, icon, parent_id) VALUES ('דמי כיס ק', '🧒', $1) RETURNING id`, [top])).rows[0].id;
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, category_id) VALUES ('דמי כיס ק','MYMAXZ',350,$1)`, [sub]);
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, fixed_override)
+    VALUES ('max','1','mz1','completed', now(),'MYMAXZ',-50,'ILS',-50,false), ('max','1','mz2','completed', now(),'MYMAXZ',-100,'ILS',-100,true) RETURNING id`);
+  await classify(pool, { ids: ins.rows.map((r) => r.id) });
+  const got = (await pool.query(`SELECT dedupe_key, category_id FROM transactions WHERE dedupe_key IN ('mz1','mz2') ORDER BY dedupe_key`)).rows;
+  assert.equal(String(got[0].category_id), String(sub));   // caught by the word
+  assert.notEqual(String(got[1].category_id), String(sub)); // moved out by hand – stays out
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key IN ('mz1','mz2')`);
+  await pool.query(`DELETE FROM fixed_items WHERE pattern='MYMAXZ'`);
   await pool.end();
 });

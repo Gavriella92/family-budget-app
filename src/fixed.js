@@ -14,19 +14,14 @@ async function fixedParent(pool) {
   return (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
 }
 
-/**
- * SQL column: the family moved this very charge to a category outside "לקבועים" – it is not a
- * fixed payment, even though its name matches one (e.g. one MYMAX transfer that wasn't pocket money).
- */
-export const LEFT_FIXED_SQL = `(category_source = 'user' AND NOT excluded AND category_id IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM categories lc JOIN categories lf ON lf.name = 'לקבועים' AND lf.parent_id IS NULL
-     WHERE lc.id = category_id AND (lc.id = lf.id OR lc.parent_id = lf.id))) AS left_fixed`;
+/** SQL column: the family moved this very charge out of the fixed payment its name matches */
+export const LEFT_FIXED_SQL = 'fixed_override AS left_fixed';
 
 const matches = (item, t) => {
   // linked by hand (PayBox / Bit) – only to that item
   if (t.fixed_item_id) return String(t.fixed_item_id) === String(item.id);
   // moved by hand out of the fixed section – this charge only, the item's word still catches the rest
-  if (t.left_fixed) return false;
+  if (t.left_fixed || t.fixed_override) return false;
   const p = norm(item.pattern);
   if (!p || isP2P(t.description)) return false;
   if (norm(t.description).includes(p) || norm(t.memo).includes(p)) return true;
@@ -242,6 +237,11 @@ export async function setItemCategory(pool, id, categoryId) {
   return true;
 }
 
+/** The fixed item whose word catches this charge (ignoring a hand override); P2P never */
+export function itemByWord(items, t) {
+  return items.find((it) => matches(it, { ...t, fixed_item_id: null, fixed_override: false, left_fixed: false })) || null;
+}
+
 /** Link a charge (usually PayBox / Bit) to a fixed payment by hand; itemId null unlinks. */
 export async function linkTxToItem(pool, txId, itemId) {
   if (!itemId) {
@@ -252,7 +252,7 @@ export async function linkTxToItem(pool, txId, itemId) {
   if (!it) return false;
   const cat = it.category_id ?? await fixedParent(pool);
   await pool.query(
-    `UPDATE transactions SET fixed_item_id=$2, category_id=$3, category_source='user', excluded=false, exclude_reason=NULL, updated_at=now() WHERE id=$1`,
+    `UPDATE transactions SET fixed_item_id=$2, category_id=$3, category_source='user', excluded=false, exclude_reason=NULL, fixed_override=false, updated_at=now() WHERE id=$1`,
     [txId, it.id, cat]);
   return true;
 }
