@@ -119,10 +119,12 @@ test('startup cleanup removes duplicates stored before the fix', { skip: !url },
 test('Max pending line with charged amount 0 is dropped when the real charge comes', { skip: !url }, async () => {
   const pending = txn({ description: 'מפגש השלום מס תחנה 208', chargedAmount: 0, originalAmount: -378.31, status: 'pending', date: '2026-11-28T17:53:00.000Z' });
   await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pending] }] });
+  await pool.query(`UPDATE transactions SET note='דלק לטיול' WHERE description='מפגש השלום מס תחנה 208'`);
   const done = txn({ description: 'מפגש השלום מס תחנה 208', chargedAmount: -378.31, originalAmount: -378.31, identifier: 'MX1', date: '2026-11-27T22:00:00.000Z' });
   await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pending, done] }] });
-  const { rows } = await pool.query(`SELECT status FROM transactions WHERE description='מפגש השלום מס תחנה 208'`);
+  const { rows } = await pool.query(`SELECT status, note FROM transactions WHERE description='מפגש השלום מס תחנה 208'`);
   assert.deepEqual(rows.map((r) => r.status), ['completed']);
+  assert.equal(rows[0].note, 'דלק לטיול'); // the family's note moves to the real charge
 });
 
 test('installments of the same deal are separate rows', { skip: !url }, async () => {

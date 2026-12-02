@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS fixed_items_ignored (pattern TEXT PRIMARY KEY);
 -- Fixed payments that can't be recognised by text (PayBox / Bit): no pattern, the family links each charge by hand
 ALTER TABLE fixed_items ALTER COLUMN pattern DROP NOT NULL;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_item_id INT REFERENCES fixed_items(id) ON DELETE SET NULL;
+-- the family's own note on a line ("מתנה ליום הולדת של נועה") – shown next to it, searchable
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS note TEXT;
 
 -- Bank / card logins added from the app (encrypted with the key in data/credentials.key).
 -- Logins in .env keep working as before.

@@ -138,7 +138,7 @@ const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date
   t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
   t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
   pc.name AS parent_name, pc.icon AS parent_icon, c.is_fallback, u.name AS categorized_by_name,
-  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id`;
+  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note`;
 const TX_JOINS = `LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
   LEFT JOIN users u ON u.id = t.categorized_by LEFT JOIN income_sources isrc ON isrc.id = t.income_source_id`;
 
@@ -344,6 +344,15 @@ async function api(req, res, url, user) {
       similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
 
+  mm = p.match(/^\/api\/transactions\/(\d+)\/note$/);
+  if (mm && m === 'PUT') {
+    const b = await readJson(req);
+    const note = String(b.note ?? '').trim().slice(0, 200) || null;
+    const { rowCount } = await pool.query('UPDATE transactions SET note=$2 WHERE id=$1', [Number(mm[1]), note]);
+    if (!rowCount) return send(res, 404, { error: 'not found' });
+    return send(res, 200, { ok: true, note });
+  }
+
   mm = p.match(/^\/api\/transactions\/(\d+)\/fixed$/);
   if (mm && m === 'POST') {
     const b = await readJson(req);
@@ -396,7 +405,7 @@ async function api(req, res, url, user) {
     const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
     const { rows } = await pool.query(
       `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
-        WHERE t.description ILIKE $1 OR t.memo ILIKE $1 OR c.name ILIKE $1 OR pc.name ILIKE $1
+        WHERE t.description ILIKE $1 OR t.memo ILIKE $1 OR t.note ILIKE $1 OR c.name ILIKE $1 OR pc.name ILIKE $1
            OR to_char(abs(t.charged_amount), 'FM999999990') = $2
         ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 150`, [like, q.replace(/[₪,\s]/g, '')]);
     return send(res, 200, { transactions: rows });

@@ -891,7 +891,7 @@ function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
   return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(t.description)}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
-    <div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
+    ${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
 // A category's lines grouped by week (newest first), each week opens in place.
@@ -1002,6 +1002,26 @@ function txTile(t) {
   return `<div class="tile" style="background:${tileColor(top?.id)}">${esc(t.category_icon || top?.icon || '❓')}</div>`;
 }
 
+/** The family's own note under a line's name */
+const noteLine = (t) => (t.note ? `<div class="note-l">📝 ${esc(t.note)}</div>` : '');
+
+/** Write / change / remove the note on a line */
+function noteSheet(t, onDone) {
+  formSheet({
+    title: '📝 הערה',
+    intro: `${t.description} · ${ils(Math.abs(Number(t.budget_amount ?? t.charged_amount)))}`,
+    fields: [{ name: 'note', label: 'על מה זה היה?', value: t.note || '', placeholder: 'למשל: מתנה ליום הולדת של נועה' }],
+    submit: 'שמירה',
+    onSubmit: async (v) => {
+      const r = await api(`/api/transactions/${t.id}/note`, { method: 'PUT', body: { note: v.note } });
+      t.note = r.note;
+      toast(r.note ? '📝 ההערה נשמרה' : 'ההערה נמחקה');
+      onDone?.(r.note);
+    },
+    extra: t.note ? { label: 'מחיקת ההערה', onClick: async () => { await api(`/api/transactions/${t.id}/note`, { method: 'PUT', body: { note: '' } }); t.note = null; toast('ההערה נמחקה'); onDone?.(null); } } : null,
+  });
+}
+
 function txRow(t) {
   const isIncome = t.exclude_reason === 'income';
   const amt = isIncome ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
@@ -1013,7 +1033,7 @@ function txRow(t) {
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
-    <div class="d"><div class="t">${esc(t.description)}${pills}</div><div class="s">${esc(sub)}</div></div>
+    <div class="d"><div class="t">${esc(t.description)}${pills}</div>${noteLine(t)}<div class="s">${esc(sub)}</div></div>
     <div class="a num ${amt < 0 ? 'refund' : ''}">${t.excluded && !isIncome ? '' : (amt < 0 ? '+' : '') + ils(amt)}</div></a>`;
 }
 
@@ -1273,6 +1293,7 @@ async function screenClassify() {
             <div class="s">${esc([dayLabel(t.txn_date), source(t), t.memo].filter(Boolean).join(' · '))}</div></a>
           <div class="amt num">${ils(t.budget_amount)}</div>
         </div>
+        <button class="note-btn" type="button" data-note="${t.id}">${t.note ? `📝 ${esc(t.note)}` : '📝 להוסיף הערה – על מה זה היה?'}</button>
         ${t.to_confirm ? `<div class="confirmrow"><span>${esc(t.category_icon || '🛍️')} נספר ב„${esc(t.category_name)}” – נכון?</span>
           <button class="chip on" data-tx="${t.id}" data-cat="${t.category_id}" data-final="1">✓ כן</button></div>` : ''}
         ${p2pIds.has(String(t.id)) ? `<div class="fixrow" data-amount="${Math.round(t.budget_amount)}"><div class="lbl">📌 תשלום קבוע?</div>${fixChips(t, fixedItems)}</div>` : ''}
@@ -1285,6 +1306,12 @@ async function screenClassify() {
     onDone: removeCard,
   });
   bindFixChips($app, removeCard);
+  $app.querySelectorAll('[data-note]').forEach((b) => {
+    b.onclick = () => {
+      const t = txs.find((x) => String(x.id) === b.dataset.note);
+      noteSheet(t, (note) => { b.textContent = note ? `📝 ${note}` : '📝 להוסיף הערה – על מה זה היה?'; });
+    };
+  });
   function removeCard(id) {
     {
       const el = document.getElementById(`q${id}`);
@@ -1341,6 +1368,7 @@ async function screenTx(id) {
         ${t.exclude_reason === 'income' ? `<br>הכנסה: ${esc(t.income_name || 'הכנסות אחרות')}` : t.excluded ? `<br>לא נספר בתקציב: ${esc(reasons[t.exclude_reason] || t.exclude_reason)}` : ''}
       </div>
     </div>
+    <button class="card linkrow" type="button" id="noteBtn"><span class="ic">📝</span><span class="lr-t">${t.note ? `<b>${esc(t.note)}</b><small>הערה – לחיצה לעריכה</small>` : '<b>להוסיף הערה</b><small>על מה זה היה? תופיע ליד התשלום</small>'}</span><span class="chev">‹</span></button>
     ${!isCredit ? (fixed
       ? `<button class="card linkrow" type="button" id="openFixed"><span class="ic">📌</span><span class="lr-t"><b>תשלום קבוע: ${esc(fixed.name)}</b><small>סכום צפוי, יום בחודש, תת־נושא – לחיצה לעריכה</small></span><span class="chev">‹</span></button>`
       : !p2p ? `<button class="card linkrow" type="button" id="makeFixed"><span class="ic">📌</span><span class="lr-t"><b>להגדיר כתשלום קבוע</b><small>אם זה חיוב שחוזר כל חודש</small></span><span class="chev">‹</span></button>` : '') : ''}
@@ -1356,6 +1384,7 @@ async function screenTx(id) {
       : (p2p ? '<div class="muted" style="margin:0 6px 10px;font-size:13px">פייבוקס/ביט מסווגים תמיד ידנית – רק ההעברה הזו.</div>' : '')}
     <div class="card" style="padding:6px 14px 14px" data-chips>${chipsFor(t.id, t.excluded ? null : t.category_id)}</div>`}`;
   document.getElementById('back').onclick = () => history.back();
+  document.getElementById('noteBtn').onclick = () => noteSheet(t, () => render());
   document.getElementById('openFixed')?.addEventListener('click', async () => {
     const { items } = await api('/api/fixed');
     const item = items.find((x) => x.id === fixed.id);

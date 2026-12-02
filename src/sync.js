@@ -237,6 +237,7 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
       await client.query('UPDATE transactions SET fixed_item_id=$2 WHERE id=$1', [c.id, p.fixed_item_id]);
     }
     if (p.notified_at && !c.notified_at) await client.query('UPDATE transactions SET notified_at=$2 WHERE id=$1', [c.id, p.notified_at]);
+    if (p.note && !c.note) await client.query('UPDATE transactions SET note=$2 WHERE id=$1', [c.id, p.note]);
     await client.query('DELETE FROM transactions WHERE id=$1', [p.id]);
     dropped.push({ pendingId: p.id, completedId: c.id, notified: Boolean(p.notified_at) });
   }
