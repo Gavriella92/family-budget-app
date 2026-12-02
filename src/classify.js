@@ -58,7 +58,39 @@ export async function budgetContext(pool) {
     }
   }
   const billingDay = new Map(billingInfo.map((x) => [x.key, x.day]));
-  return { mode, billingDay, billingInfo, now: new Date() };
+  const now = new Date();
+  const ctx = { mode, billingDay, billingInfo, now, chargedToday: null };
+  if (mode === 'charge') ctx.chargedToday = await cardsChargedToday(pool, billingDay, now);
+  return ctx;
+}
+
+/** The billing day most cards share (0/none → null) */
+function topBillingDay(billingDay) {
+  const counts = {};
+  for (const d of billingDay.values()) if (d > 0) counts[d] = (counts[d] || 0) + 1;
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return top ? Number(top[0]) : null;
+}
+
+/**
+ * Today is the cards' charge day and the bank already shows the charges (≥90% of what the cards
+ * bill today) → that day's bill is done, so the open month is already the next one.
+ * Returns the day, or null.
+ */
+async function cardsChargedToday(pool, billingDay, now) {
+  const day = topBillingDay(billingDay);
+  if (!day) return null;
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  if (Number(today.slice(8)) !== day) return null;
+  const keys = [...billingDay].filter(([, d]) => d === day).map(([k]) => k);
+  const { rows: [r] } = await pool.query(
+    `SELECT (SELECT COALESCE(sum(-charged_amount), 0) FROM transactions
+              WHERE provider !~ '${BANK_SQL_RE}' AND provider || '|' || account_number = ANY($2::text[])
+                AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date = $1::date)::numeric AS billed,
+            (SELECT COALESCE(sum(-charged_amount), 0) FROM transactions
+              WHERE provider ~ '${BANK_SQL_RE}' AND exclude_reason = 'card_settlement'
+                AND (txn_date AT TIME ZONE 'Asia/Jerusalem')::date = $1::date)::numeric AS paid`, [today, keys]);
+  return Number(r.billed) > 0 && Number(r.paid) >= Number(r.billed) * 0.9 ? day : null;
 }
 
 const ilParts = (d) => {
@@ -87,7 +119,9 @@ function budgetDate(row, ctx) {
     if (processedLater) return new Date(row.processed_date);
     const day = ctx.billingDay?.get(`${row.provider}|${row.account_number}`) ?? 2;
     if (day === 0) return row.txn_date; // immediate (debit) card: counts when bought, ~a day later at the bank
-    const from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
+    let from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
+    // today's bill already left the bank → what's still pending goes to the next one
+    if (ctx.chargedToday && day === ctx.chargedToday && ilParts(from).d === day) from = new Date(from.getTime() + 864e5);
     return nextChargeDate(day, from);
   }
   return row.installment_number && row.processed_date ? row.processed_date : row.txn_date;
@@ -114,14 +148,13 @@ export function budgetFields(row, ctx = null) {
 /** The month the family is "currently spending in" (where new purchases land). */
 export function openMonth(ctx) {
   const now = ctx.now || new Date();
-  if (ctx.mode !== 'charge' || !ctx.billingDay.size) return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
-  // most common billing day among the cards
-  const counts = {};
-  for (const d of ctx.billingDay.values()) if (d > 0) counts[d] = (counts[d] || 0) + 1;
-  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-  if (!top) return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
-  const day = Number(top[0]);
-  return nextChargeDate(day, now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const calendar = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  if (ctx.mode !== 'charge' || !ctx.billingDay.size) return calendar;
+  const day = topBillingDay(ctx.billingDay);
+  if (!day) return calendar;
+  // on the charge day itself, once the bank shows the cards' charges, the month is over
+  const from = ctx.chargedToday === day ? new Date(now.getTime() + 864e5) : now;
+  return nextChargeDate(day, from).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
 }
 
 function specificity(r) {

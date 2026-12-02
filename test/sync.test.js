@@ -556,3 +556,31 @@ test('a salary already in the bank balance but not listed yet counts as arrived 
   assert.equal((await mine()).seen_in_balance, undefined);
   await pool.query(`DELETE FROM transactions WHERE dedupe_key='sal-late'; DELETE FROM income_sources WHERE name='בדיקה ממתינה'; DELETE FROM app_meta WHERE key='balance_jumps'`);
 });
+
+test('on the charge day, once the bank shows the cards charge, the open month moves on', { skip: !url }, async () => {
+  const { budgetContext, openMonth } = await import('../src/classify.js');
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const day = Number(today.slice(8));
+  const ym = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const n = new Date(`${today}T12:00:00+02:00`);
+  const nextYm = ym(new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, Math.min(day, 28), 12)));
+  const before = await pool.query(`SELECT key, value FROM app_meta WHERE key IN ('month_mode','billing_day_overrides')`);
+  // every card bills today, so today is "the" charge day
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode','charge') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const keys = [...(await budgetContext(pool)).billingDay.keys(), 'zzcard|77'];
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('billing_day_overrides', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [JSON.stringify(Object.fromEntries(keys.map((k) => [k, day])))]);
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, processed_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('zzcard','77','cc-1','completed', now() - interval '20 days', $1::date + time '12:00','חנות',-1000,'ILS',-1000)`, [today]);
+  const only = () => budgetContext(pool);
+  assert.equal(openMonth(await only()), today.slice(0, 7));          // bill not in the bank yet
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, excluded, exclude_reason)
+    VALUES ('hapoalim','9','cc-paid','completed', $1::date + time '08:00','כרטיס זז',-1000,'ILS',-1000,true,'card_settlement')`, [today]);
+  // note: other settlement lines from earlier tests may exist on other days only
+  const c = await only();
+  assert.equal(c.chargedToday, day);
+  assert.equal(openMonth(c), nextYm);
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key IN ('cc-1','cc-paid')`);
+  await pool.query(`DELETE FROM app_meta WHERE key IN ('month_mode','billing_day_overrides')`);
+  for (const r of before.rows) await pool.query(`INSERT INTO app_meta (key, value) VALUES ($1,$2)`, [r.key, r.value]);
+});

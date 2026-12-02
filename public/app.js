@@ -386,12 +386,15 @@ function monthPicker(isNow) {
   return `<div class="month-pick">
       <button class="round-btn" id="prev" aria-label="חודש קודם">›</button>
       <h2>${monthLabel(month)}${monthMode === 'charge' ? '<small class="mode">לפי מועד החיוב</small>' : ''}</h2>
-      <button class="round-btn" id="next" aria-label="חודש הבא" ${isNow ? 'disabled' : ''}>‹</button>
-    </div>`;
+      <button class="round-btn" id="next" aria-label="חודש הבא" ${canGoNext() ? '' : 'disabled'}>‹</button>
+    </div>
+    ${month > openM ? '<div class="muted" style="text-align:center;font-size:12.5px;margin:-6px 0 10px">חודש הבא – מה שכבר מצטבר בו עד עכשיו</div>' : ''}`;
 }
-function bindMonthPicker(isNow) {
+// one month past the open one: what's already piling up for the next bill
+const canGoNext = () => month < shiftMonth(openM, 1);
+function bindMonthPicker() {
   document.getElementById('prev').onclick = () => { month = shiftMonth(month, -1); render(); };
-  document.getElementById('next').onclick = () => { if (!isNow) { month = shiftMonth(month, 1); render(); } };
+  document.getElementById('next').onclick = () => { if (canGoNext()) { month = shiftMonth(month, 1); render(); } };
 }
 
 async function screenHome() {
@@ -402,7 +405,7 @@ async function screenHome() {
   const t = s.total;
   const isNow = month >= openM;
   const push = await pushState().catch(() => 'unsupported');
-  const daysLeft = isNow ? daysLeftInMonth() : 0;
+  const daysLeft = month === openM ? daysLeftInMonth() : 0;
   // fixed payments still to come this month (not guessing purchases that haven't happened)
   const toCome = fc && fc.future ? Number(fc.fixed.pending || 0) : 0;
 
