@@ -584,3 +584,15 @@ test('on the charge day, once the bank shows the cards charge, the open month mo
   await pool.query(`DELETE FROM app_meta WHERE key IN ('month_mode','billing_day_overrides')`);
   for (const r of before.rows) await pool.query(`INSERT INTO app_meta (key, value) VALUES ($1,$2)`, [r.key, r.value]);
 });
+
+test('charge mode: on the card charge day, a still-pending purchase goes to the next bill', async () => {
+  const { budgetFields } = await import('../src/classify.js');
+  const ctx = (now) => ({ mode: 'charge', billingDay: new Map([['max|1', 2]]), now: new Date(now) });
+  const row = (date) => ({ provider: 'max', account_number: '1', status: 'pending', charged_amount: -40, original_amount: -40, txn_date: date, processed_date: date });
+  const ym = (f) => new Date(f.budget_date).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 10);
+  // the day before the charge: still this bill
+  assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-01T10:00:00Z'))), '2026-12-02');
+  // charge day: everything still pending → January
+  assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
+  assert.equal(ym(budgetFields(row('2026-12-02T08:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
+});

@@ -120,8 +120,8 @@ function budgetDate(row, ctx) {
     const day = ctx.billingDay?.get(`${row.provider}|${row.account_number}`) ?? 2;
     if (day === 0) return row.txn_date; // immediate (debit) card: counts when bought, ~a day later at the bank
     let from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
-    // today's bill already left the bank → what's still pending goes to the next one
-    if (ctx.chargedToday && day === ctx.chargedToday && ilParts(from).d === day) from = new Date(from.getTime() + 864e5);
+    // on the card's charge day its bill is already set: whatever is still pending goes to the next one
+    if (ilParts(from).d === day) from = new Date(from.getTime() + 864e5);
     return nextChargeDate(day, from);
   }
   return row.installment_number && row.processed_date ? row.processed_date : row.txn_date;
