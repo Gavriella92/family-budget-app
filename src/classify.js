@@ -273,16 +273,16 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const fixedItems = fixedTop ? (await pool.query('SELECT id, pattern, category_id FROM fixed_items WHERE pattern IS NOT NULL')).rows : [];
   const itemOf = (row) => (row.fixed_override || row.fixed_item_id || !fixedItems.length ? null : itemByWord(fixedItems, row));
   // once: charges set by hand before this rule existed move to their fixed payment too
-  if (fixedItems.length && !(await pool.query(`SELECT 1 FROM app_meta WHERE key='fixed_adopt_v1'`)).rowCount) {
+  if (fixedItems.length && !(await pool.query(`SELECT 1 FROM app_meta WHERE key='fixed_adopt_v2'`)).rowCount) {
     const { rows: mine } = await pool.query(
       `SELECT t.* FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
         WHERE t.category_source = 'user' AND NOT t.excluded AND t.fixed_item_id IS NULL AND NOT t.fixed_override
-          AND t.txn_date > now() - interval '120 days' AND NOT (c.id = $1 OR c.parent_id = $1)`, [fixedTop]);
+          AND t.txn_date > now() - interval '120 days' AND NOT (c.id = $1 OR COALESCE(c.parent_id = $1, false))`, [fixedTop]);
     for (const r of mine) {
       const it = isP2P(r.description) ? null : itemOf(r);
       if (it) await pool.query('UPDATE transactions SET category_id=$2, updated_at=now() WHERE id=$1', [r.id, it.category_id ?? fixedTop]);
     }
-    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_adopt_v1', now()::text) ON CONFLICT (key) DO NOTHING`);
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_adopt_v2', now()::text) ON CONFLICT (key) DO NOTHING`);
   }
 
   const where = ids
