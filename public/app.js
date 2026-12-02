@@ -567,6 +567,7 @@ function fixedWhenText(i, many = i.lines.length > 1) {
     when = card ? `צפוי בכרטיס ב־${d(i.due_date)}${i.bank_date && i.bank_date !== i.due_date ? ` · יורד מהבנק ב־${d(i.bank_date)}` : ''}` : `צפוי לרדת מהבנק ב־${d(i.due_date)}`;
     if (!i.pattern) when += ' · פייבוקס/ביט';
   } else when = 'עוד לא ירד';
+  if (i.ends_month) when += ` · ${i.ends_month === month ? 'האחרון' : `עד ${monthLabel(i.ends_month)}`}`;
   return when;
 }
 
@@ -716,6 +717,12 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
   const amount = item ? (item.expected ?? '') : tx ? Math.round(Math.abs(Number(tx.budget_amount ?? tx.charged_amount))) : '';
   const name = item ? item.name : tx && !manual ? tx.description : '';
   const pattern = item ? (item.pattern || '') : tx && !manual ? tx.description : '';
+  // installments: the last one is (total − this one) months after this one's month
+  const instEnd = tx?.installment_total && tx.budget_date
+    ? shiftMonth(ilDate(tx.budget_date).slice(0, 7), Number(tx.installment_total) - Number(tx.installment_number)) : null;
+  const ends = item ? (item.ends_month || '') : (instEnd || '');
+  const nowM = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const endOpts = [...new Set([...Array.from({ length: 60 }, (_, k) => shiftMonth(nowM, k)), ...(ends ? [ends] : [])])].sort();
   const { el, form: f, close } = openSheet(`
       <h3>${item ? `✏️ ${esc(item.name)}` : '📋 תשלום קבוע חדש'}</h3>
       ${item ? `<div class="hint" style="margin-top:-4px">${FI_ICON[item.status] || ''} ${fixedWhenText(item)}${item.status === 'paid' ? ` · ${ils(item.paid)}` : item.expected ? ` · צפוי ${ils(item.expected)}` : ''}</div>` : ''}
@@ -724,6 +731,8 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
       </div>
+      <label>עד חודש<select name="ends"><option value="">ללא סיום</option>${endOpts.map((m) => `<option value="${m}" ${m === ends ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>
+      ${instEnd && !item ? `<div class="hint" style="margin-top:-6px">תשלום ${tx.installment_number} מתוך ${tx.installment_total} – האחרון ב${monthLabel(instEnd)}</div>` : ''}
       <label>תת־נושא<select name="cat">${fixedCatOptions(item?.category_id ?? top?.id)}<option value="__new">＋ תת־נושא חדש…</option></select></label>
       <label class="newcat" hidden>שם התת־נושא החדש<input name="newcat" type="text" placeholder="למשל: חוגים, חיות מחמד"></label>
       <div class="lbl">איך מזהים את החיוב?</div>
@@ -783,7 +792,7 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
       } catch (err) { el.querySelector('#shErr').textContent = err.message; return; }
     }
     const body = { name: f.name.value.trim(), expected_amount: f.amount.value || null, expected_day: f.day.value || null,
-      category_id: catId, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()) };
+      category_id: catId, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()), ends_month: f.ends.value || null };
     if (tx) body.linkTx = tx.id;
     try {
       if (item) {

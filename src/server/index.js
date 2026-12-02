@@ -134,6 +134,9 @@ async function serveStatic(req, res, pathname) {
   }
 }
 
+/** "2027-05" or null */
+const endsMonth = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v ?? '')) ? String(v) : null);
+
 const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date, t.description, t.memo, t.status,
   t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
   t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
@@ -451,10 +454,10 @@ async function api(req, res, url, user) {
     let newId;
     try {
       await pool.query(
-        `INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, category_id, sort_order, user_edited)
-         VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT max(sort_order) + 1 FROM fixed_items), 1), true) RETURNING id`,
+        `INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, category_id, sort_order, user_edited, ends_month)
+         VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT max(sort_order) + 1 FROM fixed_items), 1), true, $6) RETURNING id`,
         [String(b.name || pattern).trim().slice(0, 60), pattern, b.expected_amount ? Number(b.expected_amount) : null,
-          b.expected_day ? Number(b.expected_day) : null, catId]).then((r) => { newId = r.rows[0].id; });
+          b.expected_day ? Number(b.expected_day) : null, catId, endsMonth(b.ends_month)]).then((r) => { newId = r.rows[0].id; });
     } catch (e) { if (e.code === '23505') return send(res, 400, { error: 'כבר קיימת הוצאה קבועה עם המילה הזו' }); throw e; }
     if (b.linkTx) { const { linkTxToItem } = await import('../fixed.js'); await linkTxToItem(pool, Number(b.linkTx), newId); }
     return send(res, 200, { ok: true, id: newId });
@@ -480,6 +483,7 @@ async function api(req, res, url, user) {
       const { setItemCategory } = await import('../fixed.js');
       if (!(await setItemCategory(pool, id, Number(b.category_id)))) return send(res, 400, { error: 'תת־נושא לא תקין' });
     }
+    if ('ends_month' in b) await pool.query('UPDATE fixed_items SET ends_month=$2 WHERE id=$1', [id, endsMonth(b.ends_month)]);
     if (b.name) await pool.query('UPDATE fixed_items SET name=$2 WHERE id=$1', [id, String(b.name).trim().slice(0, 60)]);
     try {
       if (b.manual === true) await pool.query('UPDATE fixed_items SET pattern=NULL WHERE id=$1', [id]);

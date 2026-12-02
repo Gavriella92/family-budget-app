@@ -632,3 +632,16 @@ test('a charge whose name matches a fixed payment is classified into its sub-sec
   await pool.query(`DELETE FROM fixed_items WHERE pattern='MYMAXZ'`);
   await pool.end();
 });
+
+test('a fixed payment with an end month is not expected after it', { skip: !url }, async () => {
+  const { fixedStatus } = await import('../src/fixed.js');
+  const pool = new pg.Pool({ connectionString: url });
+  const ym = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const now = new Date();
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, ends_month) VALUES ('תיכון בדיקה','תיכוןזז',468,$1)`, [ym(now)]);
+  const has = async (d) => (await fixedStatus(pool, d)).some((i) => i.pattern === 'תיכוןזז');
+  assert.equal(await has(now), true);                                   // its last month
+  assert.equal(await has(new Date(now.getTime() + 40 * 864e5)), false); // after it: gone
+  await pool.query(`DELETE FROM fixed_items WHERE pattern='תיכוןזז'`);
+  await pool.end();
+});

@@ -164,6 +164,8 @@ ALTER TABLE fixed_items ALTER COLUMN pattern DROP NOT NULL;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_item_id INT REFERENCES fixed_items(id) ON DELETE SET NULL;
 -- the family's own note on a line ("מתנה ליום הולדת של נועה") – shown next to it, searchable
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS note TEXT;
+-- last month (YYYY-MM) a fixed payment is expected, e.g. the 6th of 6 installments; NULL = no end
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS ends_month TEXT;
 -- the family moved this very charge out of the fixed payment its name matches
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_override BOOLEAN NOT NULL DEFAULT FALSE;
 

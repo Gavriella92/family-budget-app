@@ -63,7 +63,9 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
   const leftBank = (t) => isBankId(t.provider) || (t.status === 'completed' && t.processed_date && new Date(t.processed_date) <= today);
   const bankDateOf = (t) => ilDate(isBankId(t.provider) ? t.txn_date : (t.processed_date && new Date(t.processed_date) > today ? t.processed_date : (t.processed_date || t.budget_date)));
 
-  const out = items.map((it) => {
+  // a payment with an end (installments, a loan) isn't expected after its last month
+  const live = items.filter((it) => !it.ends_month || month <= it.ends_month);
+  const out = live.map((it) => {
     const hit = txs.filter((t) => matches(it, t)).sort((x, y) => new Date(y.txn_date) - new Date(x.txn_date));
     const via = hit[0] || hist.find((t) => matches(it, t)) || null;
     const isCard = via ? !isBankId(via.provider) : false;
@@ -112,7 +114,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     const big = Math.abs(diff) > 5 && Math.abs(diff) > Math.abs(expected || 0) * 0.03;
     return {
       id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
-      icon: it.category_icon, expected, expected_day: it.expected_day, status, paid, diff, changed, big,
+      icon: it.category_icon, expected, expected_day: it.expected_day, ends_month: it.ends_month, status, paid, diff, changed, big,
       due_date: dueDate, bank_date: bankDate, via_bank: via ? !isCard : null, paid_state: paidState, elsewhere,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
