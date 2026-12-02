@@ -14,9 +14,19 @@ async function fixedParent(pool) {
   return (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
 }
 
+/**
+ * SQL column: the family moved this very charge to a category outside "לקבועים" – it is not a
+ * fixed payment, even though its name matches one (e.g. one MYMAX transfer that wasn't pocket money).
+ */
+export const LEFT_FIXED_SQL = `(category_source = 'user' AND NOT excluded AND category_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM categories lc JOIN categories lf ON lf.name = 'לקבועים' AND lf.parent_id IS NULL
+     WHERE lc.id = category_id AND (lc.id = lf.id OR lc.parent_id = lf.id))) AS left_fixed`;
+
 const matches = (item, t) => {
   // linked by hand (PayBox / Bit) – only to that item
   if (t.fixed_item_id) return String(t.fixed_item_id) === String(item.id);
+  // moved by hand out of the fixed section – this charge only, the item's word still catches the rest
+  if (t.left_fixed) return false;
   const p = norm(item.pattern);
   if (!p || isP2P(t.description)) return false;
   if (norm(t.description).includes(p) || norm(t.memo).includes(p)) return true;
@@ -46,14 +56,14 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     `SELECT f.*, c.name AS category_name, c.icon AS category_icon FROM fixed_items f
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
   const calMonth = ym(today);
   const todayStr = ilDate(today);
   // how each item is usually paid (bank debit or card), from its latest charge
   const { rows: hist } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, provider, account_number, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, txn_date, budget_date FROM transactions
       WHERE NOT excluded AND txn_date > now() - interval '150 days' ORDER BY txn_date DESC`);
   const leftBank = (t) => isBankId(t.provider) || (t.status === 'completed' && t.processed_date && new Date(t.processed_date) <= today);
   const bankDateOf = (t) => ilDate(isBankId(t.provider) ? t.txn_date : (t.processed_date && new Date(t.processed_date) > today ? t.processed_date : (t.processed_date || t.budget_date)));
@@ -416,7 +426,7 @@ export async function fixedItemOfTx(pool, t) {
 
 export async function chargesOfItem(pool, item, { limit = 24, exceptId = null } = {}) {
   const { rows } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, txn_date, status, budget_amount, charged_amount, provider, account_number
+    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, txn_date, status, budget_amount, charged_amount, provider, account_number
        FROM transactions WHERE txn_date > now() - interval '400 days' ORDER BY txn_date DESC, id DESC`);
   return rows.filter((t) => String(t.id) !== String(exceptId) && matches(item, t)).slice(0, limit);
 }

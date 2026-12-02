@@ -328,7 +328,8 @@ async function api(req, res, url, user) {
     const raw = (await pool.query('SELECT raw FROM transactions WHERE id=$1', [r.id])).rows[0].raw;
     // the fixed payment it belongs to, and similar charges from the past
     const { fixedItemOfTx, chargesOfItem } = await import('../fixed.js');
-    const full = (await pool.query('SELECT id, description, memo, fixed_item_id FROM transactions WHERE id=$1', [r.id])).rows[0];
+    const { LEFT_FIXED_SQL } = await import('../fixed.js');
+    const full = (await pool.query(`SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL} FROM transactions WHERE id=$1`, [r.id])).rows[0];
     const item = await fixedItemOfTx(pool, full);
     let similar;
     if (item) similar = await chargesOfItem(pool, item, { limit: 15, exceptId: r.id });

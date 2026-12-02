@@ -598,3 +598,19 @@ test('charge mode: on the card charge day, a still-pending purchase goes to the 
   assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
   assert.equal(ym(budgetFields(row('2026-12-02T08:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
 });
+
+test('a charge moved by hand out of the fixed section leaves its fixed item; the rest still match by name', { skip: !url }, async () => {
+  const { fixedStatus } = await import('../src/fixed.js');
+  const pool = new pg.Pool({ connectionString: url });
+  const fb = (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
+  const top = (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0].id;
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, category_id) VALUES ('דמי כיס בדיקה','MYMAXQ',350,$1)`, [top]);
+  const ins = await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount, budget_amount, budget_date, category_id, category_source)
+    VALUES ('max','1','mq1','completed', now(),'MYMAXQ',-150,'ILS',-150,150, now(), $1, 'rule'),
+           ('max','1','mq2','completed', now(),'MYMAXQ',-100,'ILS',-100,100, now(), $2, 'user') RETURNING id`, [top, fb]);
+  const it = (await fixedStatus(pool, new Date())).find((i) => i.pattern === 'MYMAXQ');
+  assert.equal(it.paid, 150); // the ₪100 the family moved to "בזבוזים" isn't pocket money
+  await pool.query('DELETE FROM transactions WHERE id = ANY($1::bigint[])', [ins.rows.map((r) => r.id)]);
+  await pool.query(`DELETE FROM fixed_items WHERE pattern='MYMAXQ'`);
+  await pool.end();
+});
