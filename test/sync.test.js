@@ -665,3 +665,20 @@ test('a pending purchase the card company stops listing is cancelled after two s
   assert.equal(back.missed_syncs, 0);
   await pool.query(`DELETE FROM transactions WHERE account_number='8801'`);
 });
+
+test('a monthly card with some quick lines keeps its charge day; a debit card gets 0', { skip: !url }, async () => {
+  const { budgetContext } = await import('../src/classify.js');
+  const add = (acc, txn, proc, i) => pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, processed_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('isracard',$1,$2,'completed',$3,$4,'x',-10,'ILS',-10)`, [acc, `bd-${acc}-${i}`, txn, proc]);
+  const ago = (k) => new Date(Date.now() - k * 864e5);
+  // monthly on the 2nd: 6 purchases a few weeks before, 5 lines charged the next day
+  const charge = new Date(`${ago(40).toISOString().slice(0, 8)}02T10:00:00Z`);
+  for (let i = 0; i < 6; i++) await add('7701', new Date(charge - (8 + i * 4) * 864e5), charge, i);
+  for (let i = 0; i < 5; i++) await add('7701', ago(50 + i * 7), ago(49 + i * 7), 10 + i);
+  // debit: every line one or two days later, on all sorts of days
+  for (let i = 0; i < 10; i++) await add('7702', ago(20 + i * 3), ago(19 + i * 3 - (i % 2)), i);
+  const ctx = await budgetContext(pool);
+  assert.equal(ctx.billingDay.get('isracard|7701'), 2);
+  assert.equal(ctx.billingDay.get('isracard|7702'), 0);
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'bd-%'`);
+});

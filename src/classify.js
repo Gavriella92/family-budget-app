@@ -33,12 +33,13 @@ export async function budgetContext(pool) {
         WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed' AND processed_date IS NOT NULL
           AND (processed_date AT TIME ZONE 'Asia/Jerusalem')::date <> (txn_date AT TIME ZONE 'Asia/Jerusalem')::date
           AND txn_date > now() - interval '200 days')
-     SELECT x.provider, x.account_number, day, n, total, g.gap FROM (
+     SELECT x.provider, x.account_number, day, n, total, g.gap, g.quick FROM (
        SELECT provider, account_number, day, count(*)::int AS n,
               (sum(count(*)) OVER (PARTITION BY provider, account_number))::int AS total,
               row_number() OVER (PARTITION BY provider, account_number ORDER BY count(*) DESC, day) AS rk
          FROM d GROUP BY provider, account_number, day) x
-     JOIN (SELECT provider, account_number, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS gap FROM d GROUP BY 1, 2) g
+     JOIN (SELECT provider, account_number, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS gap,
+                  avg((gap <= 5)::int) AS quick FROM d GROUP BY 1, 2) g
        ON g.provider = x.provider AND g.account_number = x.account_number
       WHERE rk = 1`);
   let overrides = {};
@@ -46,8 +47,10 @@ export async function budgetContext(pool) {
   const billingInfo = rows.map((r) => {
     const key = `${r.provider}|${r.account_number}`;
     const manual = Number.isInteger(overrides[key]) ? overrides[key] : null;
-    // Debit-style card: each purchase leaves the bank a few days later, no monthly charge date
-    const autoDay = Number(r.gap) <= 5 && r.n / r.total < 0.6 ? 0 : r.day;
+    // Debit-style card: nearly every purchase leaves the bank within a few days and there's no
+    // dominant charge day. A monthly card can have some quick lines (standing orders, a purchase
+    // just before the charge) – those alone don't make it a debit card.
+    const autoDay = Number(r.quick) >= 0.8 && r.n / r.total < 0.6 ? 0 : r.day;
     return { key, provider: r.provider, account: r.account_number, auto_day: autoDay, common_day: r.day, gap_days: Math.round(Number(r.gap) * 10) / 10,
       hits: r.n, total: r.total, manual, day: manual ?? autoDay };
   });
