@@ -399,9 +399,11 @@ function bindMonthPicker() {
 
 async function screenHome() {
   const [s, inc, waiting, sav, fx, fc] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/income?month=${month}`), countWaiting(),
-    api('/api/savings').catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
+    api(`/api/savings?month=${month}`).catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
     api(`/api/forecast?month=${month}`).catch(() => null)]);
   fixedItems = fx.items;
+  // the open month moves on by itself (charge day, new month) – an app left open keeps up
+  if (sav?.open_month && sav.open_month !== openM) openM = sav.open_month;
   const t = s.total;
   const isNow = month >= openM;
   const push = await pushState().catch(() => 'unsupported');
@@ -441,7 +443,7 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
   const rows = months.filter((x) => x.income || x.expenses || x.expected);
   const max = Math.max(...rows.map((x) => Math.abs(x.saved)), 1);
   const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
-  const f = isOpen ? v.forecast : null;
+  const f = v.forecast || null; // the server runs it to the end of the shown month (none for past months)
   const shownRow = months.find((x) => x.month === shown);
   let head;
   if (f && f.total !== null) {

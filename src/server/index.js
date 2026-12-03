@@ -432,7 +432,12 @@ async function api(req, res, url, user) {
     const om = ctx.mode === 'charge' ? openMonth(ctx) : undefined;
     const sav = await savingsOverview(pool, { months: 6, openMonth: om });
     const { balanceForecast } = await import('../fixed.js');
-    sav.forecast = sav.bank.length ? await balanceForecast(pool, { openMonth: om, bankTotal: sav.bankTotal }) : null;
+    // the balance forecast runs to the end of the month being looked at (from this calendar
+    // month on): December → 31.12, January → 31.1; earlier months have none
+    const cal = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+    const asked = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : (om || cal);
+    sav.forecast = sav.bank.length && asked >= cal ? await balanceForecast(pool, { openMonth: asked, bankTotal: sav.bankTotal }) : null;
+    sav.open_month = om || cal;
     return send(res, 200, sav);
   }
 
