@@ -707,3 +707,17 @@ test('a bank pending line that leaves the list is never marked cancelled', { ski
   assert.notEqual(row.exclude_reason, 'cancelled');
   await pool.query(`DELETE FROM transactions WHERE account_number='7-7-777'`);
 });
+
+test('a pending line with charged amount 0 (Max) gets its real amount when it becomes final', { skip: !url }, async () => {
+  const d = new Date(Date.now() - 2 * 864e5).toISOString();
+  const pend = txn({ description: 'MYMAX בדיקה', date: d, chargedAmount: 0, originalAmount: -150, status: 'pending' });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '0720', txns: [pend] }] });
+  const done = txn({ description: 'MYMAX בדיקה', date: d, chargedAmount: -150, originalAmount: -150, status: 'completed', identifier: 'mx-777', processedDate: new Date(Date.now() + 30 * 864e5).toISOString() });
+  const r = await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '0720', txns: [done] }] });
+  assert.equal(r.promoted, 1);
+  const row = (await pool.query(`SELECT status, charged_amount FROM transactions WHERE description='MYMAX בדיקה'`)).rows;
+  assert.equal(row.length, 1);
+  assert.equal(row[0].status, 'completed');
+  assert.equal(Number(row[0].charged_amount), -150);
+  await pool.query(`DELETE FROM transactions WHERE description='MYMAX בדיקה'`);
+});

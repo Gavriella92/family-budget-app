@@ -105,9 +105,10 @@ export async function storeScrapeResult(pool, providerCfg, result) {
         const match = cand.rows.find((c) => !batchKeys.has(c.dedupe_key));
         if (match) {
           await client.query(
+            // the real amounts too: Max lists a pending line with charged amount 0
             `UPDATE transactions SET dedupe_key=$2, identifier=$3, status='completed', processed_date=$4,
-               memo=$5, raw=COALESCE($6, raw), updated_at=now() WHERE id=$1`,
-            [match.id, r.dedupe_key, r.identifier, r.processed_date, r.memo, r.raw],
+               memo=$5, raw=COALESCE($6, raw), charged_amount=$7, original_amount=$8, updated_at=now() WHERE id=$1`,
+            [match.id, r.dedupe_key, r.identifier, r.processed_date, r.memo, r.raw, r.charged_amount, r.original_amount],
           );
           promoted++;
           continue;
