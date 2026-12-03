@@ -104,6 +104,7 @@ function ring(pct, ahead = null) {
  */
 function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
   const future = Boolean(f?.future);
+  const varOpen = future && f?.cardsOpen !== false; // budgets can still fill only while the card bill is open
   const sign = (x) => (x < 0 ? '−' : '+');
   // income with its expected date (from /api/income), matched by name
   const srcBy = new Map(inc.sources.map((x) => [x.name, x]));
@@ -170,8 +171,8 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
     </div>`;
   const varBody = `<div class="bank">
       ${cats.map((c) => row(`${esc(c.icon || '')} ${esc(c.name)}`, ils(c.value), '',
-        future && c.budget !== null ? (c.spent > c.budget ? 'בפועל, מעל התקציב' : `תקציב · ירד עד כה ${ils(c.spent)}`) : c.budget !== null ? `מתוך ${ils(c.budget)}` : '')).join('')}
-      ${future ? '<div class="muted" style="font-size:12px;padding:6px 4px">לכל קטגוריה נספר הגבוה מבין התקציב ומה שכבר ירד – כי סביר שעוד נקנה עד סוף החודש.</div>' : ''}
+        varOpen && c.budget !== null ? (c.spent > c.budget ? 'בפועל, מעל התקציב' : `תקציב · ירד עד כה ${ils(c.spent)}`) : c.budget !== null ? `מתוך ${ils(c.budget)}` : '')).join('')}
+      ${varOpen ? '<div class="muted" style="font-size:12px;padding:6px 4px">לכל קטגוריה נספר הגבוה מבין התקציב ומה שכבר ירד – כי סביר שעוד נקנה עד סוף החודש.</div>' : ''}
     </div>`;
 
   const head = future ? (left < 0 ? 'צפוי חסר' : 'צפוי להישאר') : (left < 0 ? 'חסר' : 'נשאר בצד');
@@ -183,7 +184,7 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
     <div class="mc-secs">
       ${section('mc-inc', '💼', 'הכנסות', ils(income), incSoon > 0.5 ? `נכנס <span class="num">${ils(incIn)}</span> · צפוי <span class="num">${ils(incSoon)}</span>` : '', incBody)}
       ${f ? section('mc-fixed', '🧾', 'קבועים', `−${ils(fixedDone + fixedSoon)}`, fixedSoon ? `ירד <span class="num">${ils(fixedDone)}</span> · צפוי <span class="num">${ils(fixedSoon)}</span>` : '', fixedBody) : ''}
-      ${f ? section('mc-var', '🛒', 'משתנים', `−${ils(varTotal)}`, future && varTotal - varSpent > 0.5 ? `ירד <span class="num">${ils(varSpent)}</span> · עוד בתקציב <span class="num">${ils(varTotal - varSpent)}</span>` : '', varBody) : ''}
+      ${f ? section('mc-var', '🛒', 'משתנים', `−${ils(varTotal)}`, varOpen && varTotal - varSpent > 0.5 ? `ירד <span class="num">${ils(varSpent)}</span> · עוד בתקציב <span class="num">${ils(varTotal - varSpent)}</span>` : '', varBody) : ''}
       <div class="brow total ${left < 0 ? 'neg' : 'good'}"><span>${future ? '= צפוי להישאר' : '= נשאר'}</span><b class="num">${sign(left)}${ils(Math.abs(left))}</b></div>
     </div>
   </div>`;

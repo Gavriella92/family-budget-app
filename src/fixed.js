@@ -132,7 +132,10 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
 export async function monthForecast(pool, when = new Date(), opts = {}) {
   const month = ym(when);
   const nowMonth = opts.currentMonth || ym(new Date());
-  const future = month >= nowMonth;
+  // Charge-date months: a month's card bill can be done (the open month moved on) while its
+  // calendar days – salaries, bank debits – are still ahead. It stays a forecast until both end.
+  const cardsOpen = month >= nowMonth;
+  const future = cardsOpen || month >= ym(new Date());
   const [summary, income, items, fixedId] = await Promise.all([
     monthSummary(pool, when), monthIncome(pool, when), fixedStatus(pool, when, opts), fixedParent(pool)]);
 
@@ -148,13 +151,15 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
 
   const fixedCat = summary.find((c) => c.id === fixedId);
   const fixedActual = fixedCat ? Number(fixedCat.spent) : 0;
-  const pendingItems = future ? items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected) : [];
+  // after the month's card bill, only what still comes straight from the bank
+  const pendingItems = future ? items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected && (cardsOpen || i.via_bank !== false)) : [];
   const fixedPending = r2(pendingItems.reduce((s, i) => s + i.expected, 0));
 
   const others = summary.filter((c) => c.id !== fixedId).map((c) => {
     const spent = Number(c.spent);
     const budget = c.budget === null ? null : Number(c.budget);
-    const value = future && budget !== null ? Math.max(budget, spent) : spent;
+    // the rest of a budget can still be spent only while the month's card bill is open
+    const value = cardsOpen && budget !== null ? Math.max(budget, spent) : spent;
     return { id: c.id, name: c.name, icon: c.icon, spent, budget, value };
   });
   const othersTotal = r2(others.reduce((s, x) => s + x.value, 0));
@@ -162,6 +167,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
   return {
     month,
     future,
+    cardsOpen,
     income: { total: incomeTotal, lines: incomeLines, other: otherIncome },
     fixed: { actual: fixedActual, pending: fixedPending, pendingItems: pendingItems.map((i) => ({ name: i.name, expected: i.expected, day: i.expected_day })), total: r2(fixedActual + fixedPending) },
     categories: others,
