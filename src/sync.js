@@ -160,7 +160,15 @@ export async function storeScrapeResult(pool, providerCfg, result) {
         if (d?.notified) inserted.splice(i, 1); // already told the family about the pending one
       }
     }
-    cancelled = await markVanishedPendings(client, providerCfg.company, result, batchKeys);
+    if (providerCfg.kind === 'bank') {
+      // Only card companies drop cancelled purchases from their pending list. A bank's "ממתין
+      // לביצוע" line (a salary on its day) leaves the list once it's processed – never "cancelled".
+      // Undo what an earlier version marked here.
+      await client.query(`UPDATE transactions SET excluded=false, exclude_reason=NULL, missed_syncs=0, updated_at=now()
+                           WHERE provider=$1 AND exclude_reason='cancelled'`, [providerCfg.company]);
+    } else {
+      cancelled = await markVanishedPendings(client, providerCfg.company, result, batchKeys);
+    }
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');

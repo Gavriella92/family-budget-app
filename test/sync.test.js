@@ -693,3 +693,17 @@ test('a computed card charge takes the date the company already set, or moves of
   assert.equal(f(alignChargeDate(ctx, 'isracard', '1', t)), '2027-01-03');    // nothing known: Shabbat → Sunday
   assert.equal(f(alignChargeDate(ctx, 'isracard', '1', new Date('2027-02-02T12:00:00+02:00'))), '2027-02-02');
 });
+
+test('a bank pending line that leaves the list is never marked cancelled', { skip: !url }, async () => {
+  const day = (k) => new Date(Date.now() - k * 864e5).toISOString();
+  const other = txn({ description: 'העברה רגילה', date: day(3), chargedAmount: -20, originalAmount: -20 });
+  const sal = txn({ description: 'משכורת בדיקה', date: day(1), chargedAmount: 11000, originalAmount: 11000, status: 'pending' });
+  const acc = (txns) => ({ accounts: [{ accountNumber: '7-7-777', txns }] });
+  await storeScrapeResult(pool, bank, acc([other, sal]));
+  await storeScrapeResult(pool, bank, acc([other]));
+  const r = await storeScrapeResult(pool, bank, acc([other]));
+  assert.equal(r.cancelled.length, 0);
+  const row = (await pool.query(`SELECT excluded, exclude_reason FROM transactions WHERE description='משכורת בדיקה'`)).rows[0];
+  assert.notEqual(row.exclude_reason, 'cancelled');
+  await pool.query(`DELETE FROM transactions WHERE account_number='7-7-777'`);
+});
