@@ -1,6 +1,6 @@
 // Fixed monthly payments: what's expected, what already left, what's still to come,
 // and a forecast of what will be left at the end of the month.
-import { norm, isP2P, alignChargeDate } from './classify.js';
+import { norm, isP2P, alignChargeDate, topBillingDay } from './classify.js';
 import { monthSummary } from './budget.js';
 import { monthIncome } from './income.js';
 import { isBankId, BANK_SQL_RE } from './providers.js';
@@ -68,8 +68,11 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
   const out = live.map((it) => {
     const hit = txs.filter((t) => matches(it, t)).sort((x, y) => new Date(y.txn_date) - new Date(x.txn_date));
     const via = hit[0] || hist.find((t) => matches(it, t)) || null;
-    const isCard = via ? !isBankId(via.provider) : false;
-    const billDay = isCard ? (ctx.billingDay.get(`${via.provider}|${via.account_number}`) ?? 2) : null;
+    // how it's paid: what the family set, else its charges, else PayBox (always on a card)
+    const payVia = it.pay_via || (via ? (isBankId(via.provider) ? 'bank' : 'card') : /paybox|פייבוקס/i.test(`${it.name} ${it.pattern || ''}`) ? 'card' : null);
+    const isCard = payVia === 'card';
+    const viaCard = isCard && via && !isBankId(via.provider) ? via : null; // the card it went on, when known
+    const billDay = isCard ? (viaCard ? (ctx.billingDay.get(`${viaCard.provider}|${viaCard.account_number}`) ?? 2) : (topBillingDay(ctx.billingDay) ?? 2)) : null;
     const paid = r2(hit.reduce((s, t) => s + Number(t.budget_amount || 0), 0));
     const expected = it.expected_amount === null ? null : Number(it.expected_amount);
 
@@ -78,7 +81,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     let bankDate = null;
     if (it.expected_day) {
       if (isCard && chargeMode && billDay > 0) {
-        bankDate = ilDate(alignChargeDate(ctx, via.provider, via.account_number, new Date(`${dayOf(month, billDay)}T12:00:00+02:00`)));
+        bankDate = ilDate(alignChargeDate(ctx, viaCard?.provider, viaCard?.account_number, new Date(`${dayOf(month, billDay)}T12:00:00+02:00`)));
         // the purchase that this month's card charge covers: before the charge day → this month, otherwise last month
         dueDate = it.expected_day < billDay ? dayOf(month, it.expected_day) : dayOf(prevMonth(month), it.expected_day);
       } else {
@@ -115,7 +118,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     return {
       id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
       icon: it.category_icon, expected, expected_day: it.expected_day, ends_month: it.ends_month, status, paid, diff, changed, big,
-      due_date: dueDate, bank_date: bankDate, via_bank: via ? !isCard : null, paid_state: paidState, elsewhere,
+      due_date: dueDate, bank_date: bankDate, via_bank: payVia ? !isCard : null, pay_via: it.pay_via || null, paid_state: paidState, elsewhere,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
     };
@@ -419,6 +422,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
       if (it.via_bank === false) {
         // on a card: part of that card charge, not a separate debit
         if (!it.bank_date) { if (mo === cur) cardNoDate.push(it); continue; }
+        if (it.bank_date < todayStr) continue; // that card bill has already gone out
         const l = cardLineFor(it.bank_date);
         l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
         l.amount -= it.expected;

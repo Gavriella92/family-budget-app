@@ -73,7 +73,7 @@ export async function budgetContext(pool) {
 }
 
 /** The billing day most cards share (0/none → null) */
-function topBillingDay(billingDay) {
+export function topBillingDay(billingDay) {
   const counts = {};
   for (const d of billingDay.values()) if (d > 0) counts[d] = (counts[d] || 0) + 1;
   const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];

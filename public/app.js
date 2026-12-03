@@ -736,6 +736,9 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
       </div>
+      <label>איך משולם<select name="payvia">
+        ${[['', 'לזהות לבד לפי החיובים'], ['card', '💳 בכרטיס – יורד בחיוב הכרטיס'], ['bank', '🏦 ישירות מהבנק']].map(([v, l]) => `<option value="${v}" ${(item?.pay_via || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
       <label>עד חודש<select name="ends"><option value="">ללא סיום</option>${endOpts.map((m) => `<option value="${m}" ${m === ends ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>
       ${instEnd && !item ? `<div class="hint" style="margin-top:-6px">תשלום ${tx.installment_number} מתוך ${tx.installment_total} – האחרון ב${monthLabel(instEnd)}</div>` : ''}
       <label>תת־נושא<select name="cat">${fixedCatOptions(item?.category_id ?? top?.id)}<option value="__new">＋ תת־נושא חדש…</option></select></label>
@@ -797,7 +800,7 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
       } catch (err) { el.querySelector('#shErr').textContent = err.message; return; }
     }
     const body = { name: f.name.value.trim(), expected_amount: f.amount.value || null, expected_day: f.day.value || null,
-      category_id: catId, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()), ends_month: f.ends.value || null };
+      category_id: catId, manual: isManual, pattern: isManual ? null : (f.pattern.value.trim() || f.name.value.trim()), ends_month: f.ends.value || null, pay_via: f.payvia.value || null };
     if (tx) body.linkTx = tx.id;
     try {
       if (item) {

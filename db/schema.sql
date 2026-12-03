@@ -166,6 +166,8 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_item_id INT REFERENCES f
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS note TEXT;
 -- last month (YYYY-MM) a fixed payment is expected, e.g. the 6th of 6 installments; NULL = no end
 ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS ends_month TEXT;
+-- how a fixed payment is paid: 'card' / 'bank'; NULL = learn it from its charges
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS pay_via TEXT;
 -- the family moved this very charge out of the fixed payment its name matches
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_override BOOLEAN NOT NULL DEFAULT FALSE;
 -- a pending line the card company stopped listing (cancelled purchase): syncs in a row it was missing

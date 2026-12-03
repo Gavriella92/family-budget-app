@@ -740,3 +740,20 @@ test('a pending line whose final line is written differently ("PAYBOX" → "PAYB
   assert.equal(rows[0].excluded, false);
   await pool.query(`DELETE FROM transactions WHERE account_number='0721'`);
 });
+
+test('a fixed payment set to "paid by card" is expected in the next card charge, not on its day from the bank', { skip: !url }, async () => {
+  const { fixedStatus } = await import('../src/fixed.js');
+  const pool = new pg.Pool({ connectionString: url });
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode','charge') ON CONFLICT (key) DO UPDATE SET value='charge'`);
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, expected_day, pay_via) VALUES ('פייבוקס חוג','PAYBOXQQ',132,30,'card')`);
+  const it = (await fixedStatus(pool, new Date())).find((i) => i.pattern === 'PAYBOXQQ');
+  assert.equal(it.via_bank, false);
+  assert.ok(it.bank_date && it.bank_date.slice(8) !== '30', it.bank_date); // on the cards' charge day, not its own day
+  await pool.query(`UPDATE fixed_items SET pay_via='bank' WHERE pattern='PAYBOXQQ'`);
+  const b = (await fixedStatus(pool, new Date())).find((i) => i.pattern === 'PAYBOXQQ');
+  assert.equal(b.via_bank, true);
+  assert.equal(b.bank_date?.slice(8), b.due_date?.slice(8));
+  await pool.query(`DELETE FROM fixed_items WHERE pattern='PAYBOXQQ'`);
+  await pool.query(`DELETE FROM app_meta WHERE key='month_mode'`);
+  await pool.end();
+});
