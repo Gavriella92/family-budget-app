@@ -62,7 +62,12 @@ export async function budgetContext(pool) {
   }
   const billingDay = new Map(billingInfo.map((x) => [x.key, x.day]));
   const now = new Date();
-  const ctx = { mode, billingDay, billingInfo, now, chargedToday: null };
+  // charge dates the card companies already set (a bill moved off Shabbat, say)
+  const { rows: chargeDates } = await pool.query(
+    `SELECT DISTINCT provider, account_number AS account, (processed_date AT TIME ZONE 'Asia/Jerusalem')::date::text AS d
+       FROM transactions WHERE provider !~ '${BANK_SQL_RE}' AND status = 'completed'
+        AND processed_date > now() - interval '5 days' AND processed_date < now() + interval '70 days'`);
+  const ctx = { mode, billingDay, billingInfo, now, chargedToday: null, chargeDates };
   if (mode === 'charge') ctx.chargedToday = await cardsChargedToday(pool, billingDay, now);
   return ctx;
 }
@@ -112,6 +117,24 @@ export function nextChargeDate(day, from) {
   return f.m === 12 ? ilNoon(f.y + 1, 1, day) : ilNoon(f.y, f.m + 1, day);
 }
 
+/**
+ * The real date of a computed card charge: a date the same card (or else the same company)
+ * already got within a few days wins – e.g. Max moving the 2nd to Sunday the 3rd; otherwise a
+ * charge that falls on Shabbat moves to Sunday.
+ */
+export function alignChargeDate(ctx, provider, account, date) {
+  const target = new Date(date);
+  const tStr = target.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  const near = (rows) => rows
+    .map((r) => ({ d: r.d, off: Math.abs(new Date(`${r.d}T12:00:00Z`) - new Date(`${tStr}T12:00:00Z`)) / 864e5 }))
+    .filter((x) => x.off <= 4).sort((a, b) => a.off - b.off)[0];
+  const known = ctx?.chargeDates || [];
+  const hit = near(known.filter((r) => r.provider === provider && r.account === account)) || near(known.filter((r) => r.provider === provider));
+  if (hit) return new Date(`${hit.d}T12:00:00+02:00`);
+  if (new Date(`${tStr}T12:00:00Z`).getUTCDay() === 6) return new Date(new Date(`${tStr}T12:00:00+02:00`).getTime() + 864e5); // Shabbat → Sunday
+  return target;
+}
+
 function budgetDate(row, ctx) {
   const isCard = !isBankId(row.provider);
   if (ctx?.mode === 'charge' && isCard) {
@@ -125,7 +148,7 @@ function budgetDate(row, ctx) {
     let from = new Date(Math.max(new Date(row.txn_date).getTime(), (ctx.now || new Date()).getTime()));
     // on the card's charge day its bill is already set: whatever is still pending goes to the next one
     if (ilParts(from).d === day) from = new Date(from.getTime() + 864e5);
-    return nextChargeDate(day, from);
+    return alignChargeDate(ctx, row.provider, row.account_number, nextChargeDate(day, from));
   }
   return row.installment_number && row.processed_date ? row.processed_date : row.txn_date;
 }

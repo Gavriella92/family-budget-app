@@ -327,7 +327,7 @@ test('charge-date mode: card lines count in the month the card is charged', { sk
   assert.equal(await month('אושר עד'), '2026-11-02');          // bought in October, charged Nov 2 → November
   assert.equal(await month('לאומי למשכנתאו'), '2026-10-01');   // bank: its own date
   const pend = await month('WOLT');                            // pending → next charge date (the 2nd)
-  assert.equal(pend.slice(8), '02');
+  assert.ok(['02', '03'].includes(pend.slice(8)), pend); // the 2nd, or Sunday the 3rd when the 2nd is Shabbat
   await pool.query(`UPDATE app_meta SET value='purchase' WHERE key='month_mode'`);
   await classify(pool, { sinceDays: 3650 });
   assert.equal((await month('אושר עד')).slice(0, 7), '2026-10');
@@ -595,8 +595,8 @@ test('charge mode: on the card charge day, a still-pending purchase goes to the 
   // the day before the charge: still this bill
   assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-01T10:00:00Z'))), '2026-12-02');
   // charge day: everything still pending → January
-  assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
-  assert.equal(ym(budgetFields(row('2026-12-02T08:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-02');
+  assert.equal(ym(budgetFields(row('2026-11-30T10:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-03'); // 2.1.2027 is Shabbat
+  assert.equal(ym(budgetFields(row('2026-12-02T08:00:00Z'), ctx('2026-12-02T10:00:00Z'))), '2027-01-03');
 });
 
 test('a charge moved by hand out of the fixed section leaves its fixed item; the rest still match by name', { skip: !url }, async () => {
@@ -681,4 +681,15 @@ test('a monthly card with some quick lines keeps its charge day; a debit card ge
   assert.equal(ctx.billingDay.get('isracard|7701'), 2);
   assert.equal(ctx.billingDay.get('isracard|7702'), 0);
   await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'bd-%'`);
+});
+
+test('a computed card charge takes the date the company already set, or moves off Shabbat', async () => {
+  const { alignChargeDate } = await import('../src/classify.js');
+  const ctx = { chargeDates: [{ provider: 'max', account: '1927', d: '2027-01-03' }, { provider: 'visaCal', account: '6811', d: '2027-01-02' }] };
+  const t = new Date('2027-01-02T12:00:00+02:00'); // a Saturday
+  const f = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  assert.equal(f(alignChargeDate(ctx, 'max', '0720', t)), '2027-01-03');      // same company, other card
+  assert.equal(f(alignChargeDate(ctx, 'visaCal', '5152', t)), '2027-01-02');  // Cal kept the 2nd
+  assert.equal(f(alignChargeDate(ctx, 'isracard', '1', t)), '2027-01-03');    // nothing known: Shabbat → Sunday
+  assert.equal(f(alignChargeDate(ctx, 'isracard', '1', new Date('2027-02-02T12:00:00+02:00'))), '2027-02-02');
 });

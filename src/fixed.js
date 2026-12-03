@@ -1,6 +1,6 @@
 // Fixed monthly payments: what's expected, what already left, what's still to come,
 // and a forecast of what will be left at the end of the month.
-import { norm, isP2P } from './classify.js';
+import { norm, isP2P, alignChargeDate } from './classify.js';
 import { monthSummary } from './budget.js';
 import { monthIncome } from './income.js';
 import { isBankId, BANK_SQL_RE } from './providers.js';
@@ -78,7 +78,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     let bankDate = null;
     if (it.expected_day) {
       if (isCard && chargeMode && billDay > 0) {
-        bankDate = dayOf(month, billDay);
+        bankDate = ilDate(alignChargeDate(ctx, via.provider, via.account_number, new Date(`${dayOf(month, billDay)}T12:00:00+02:00`)));
         // the purchase that this month's card charge covers: before the charge day → this month, otherwise last month
         dueDate = it.expected_day < billDay ? dayOf(month, it.expected_day) : dayOf(prevMonth(month), it.expected_day);
       } else {
@@ -366,11 +366,16 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   const mid = (ymStr) => new Date(`${ymStr}-15T12:00:00+02:00`);
   const lines = [];
 
-  // income that hasn't arrived yet this month
-  const inc = await monthIncome(pool, mid(cur));
-  for (const s of inc.sources) {
-    if (s.lines || !Number(s.expected) || s.seen_in_balance) continue; // already in the balance
-    lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date });
+  // income that hasn't arrived yet – this month, and what's still due in the months before it
+  // (looking at January from December: December's allowance on the 20th too)
+  const incMonths = calMonth < cur ? [calMonth, cur] : [cur];
+  for (const mo of incMonths) {
+    const inc = await monthIncome(pool, mid(mo));
+    for (const s of inc.sources) {
+      if (s.lines || !Number(s.expected) || s.seen_in_balance) continue; // already in the balance
+      if (mo !== cur && (!s.expected_date || s.expected_date < todayStr)) continue;
+      lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date });
+    }
   }
 
   // card charges that haven't left the bank, by charge date (only those until the end of the month)
@@ -406,7 +411,9 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   for (const mo of months) {
     for (const it of await fixedStatus(pool, mid(mo), { today })) {
       if (it.status === 'paid' || it.status === 'missed' || !it.expected || it.elsewhere) continue;
-      const d = it.bank_date || it.due_date;
+      // no day set (a Bit/PayBox payment, say): still expected this month – shown at its end
+      const undated = !it.bank_date && !it.due_date && mo === cur && it.via_bank !== false;
+      const d = it.bank_date || it.due_date || (undated ? until : null);
       if (!d || d > until || (d < todayStr && mo !== cur)) continue;
       if (it.via_bank === false) {
         // on a card: part of that card charge, not a separate debit
@@ -416,7 +423,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
         l.amount -= it.expected;
         continue;
       }
-      lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late' });
+      lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late', note: undated ? 'בלי יום קבוע' : undefined });
     }
   }
 
