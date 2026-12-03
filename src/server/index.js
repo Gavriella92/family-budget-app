@@ -137,11 +137,30 @@ async function serveStatic(req, res, pathname) {
 /** "2027-05" or null */
 const endsMonth = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v ?? '')) ? String(v) : null);
 
+/**
+ * A line that belongs to a fixed payment shows that payment's name ("נטפליקס") instead of the
+ * card company's text ("NETFLIX.COM LOS GATOS NL") – when the family gave it one.
+ */
+async function withNames(rows) {
+  if (!rows.length) return rows;
+  const { itemByWord } = await import('../fixed.js');
+  const items = (await pool.query('SELECT id, name, pattern, category_id FROM fixed_items')).rows;
+  if (!items.length) return rows;
+  const byId = new Map(items.map((i) => [String(i.id), i]));
+  const byWord = items.filter((i) => i.pattern);
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  for (const t of rows) {
+    const it = t.fixed_item_id ? byId.get(String(t.fixed_item_id)) : (!t.fixed_override && t.description ? itemByWord(byWord, t) : null);
+    if (it?.name && !same(it.name, t.description) && !same(it.name, it.pattern)) t.display_name = it.name;
+  }
+  return rows;
+}
+
 const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date, t.description, t.memo, t.status,
   t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
   t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
   pc.name AS parent_name, pc.icon AS parent_icon, c.is_fallback, u.name AS categorized_by_name,
-  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note`;
+  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note, t.fixed_override`;
 const TX_JOINS = `LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
   LEFT JOIN users u ON u.id = t.categorized_by LEFT JOIN income_sources isrc ON isrc.id = t.income_source_id`;
 
@@ -284,7 +303,7 @@ async function api(req, res, url, user) {
     const ids = url.searchParams.get('ids').split(',').filter((x) => /^\d+$/.test(x)).slice(0, 200);
     const { rows } = await pool.query(
       `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS} WHERE t.id = ANY($1::bigint[]) ORDER BY t.txn_date DESC, t.id DESC`, [ids]);
-    return send(res, 200, { transactions: rows });
+    return send(res, 200, { transactions: await withNames(rows) });
   }
   if (p === '/api/transactions' && m === 'GET') {
     const when = monthParam(url);
@@ -295,7 +314,7 @@ async function api(req, res, url, user) {
       // everything still waiting, from the last ~3 months, whatever month it counts in:
       // untagged lines, and new lines that landed in the default category (בזבוזים משתנים)
       // without the family saying so – they count there but wait for a ✓ or another category
-      return send(res, 200, { transactions: await waitingTransactions() });
+      return send(res, 200, { transactions: await withNames(await waitingTransactions()) });
     }
     if (cat === 'other') extra = ' AND c.is_fallback AND NOT t.excluded';
     else if (cat === 'excluded') extra = ' AND t.excluded';
@@ -318,7 +337,7 @@ async function api(req, res, url, user) {
         WHERE date_trunc('month', COALESCE(t.budget_date, t.txn_date) AT TIME ZONE 'Asia/Jerusalem')
             = date_trunc('month', $1::timestamptz AT TIME ZONE 'Asia/Jerusalem')${extra}
         ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 1000`, params);
-    return send(res, 200, { transactions: rows });
+    return send(res, 200, { transactions: await withNames(rows) });
   }
 
   mm = p.match(/^\/api\/transactions\/(\d+)$/);
@@ -327,7 +346,7 @@ async function api(req, res, url, user) {
       `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS} WHERE t.id=$1`,
       [Number(mm[1])]);
     if (!rows.length) return send(res, 404, { error: 'not found' });
-    const r = rows[0];
+    const r = (await withNames(rows))[0];
     const raw = (await pool.query('SELECT raw FROM transactions WHERE id=$1', [r.id])).rows[0].raw;
     // the fixed payment it belongs to, and similar charges from the past
     const { fixedItemOfTx, chargesOfItem } = await import('../fixed.js');
@@ -421,8 +440,10 @@ async function api(req, res, url, user) {
       `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
         WHERE t.description ILIKE $1 OR t.memo ILIKE $1 OR t.note ILIKE $1 OR c.name ILIKE $1 OR pc.name ILIKE $1
            OR to_char(abs(t.charged_amount), 'FM999999990') = $2
+           OR EXISTS (SELECT 1 FROM fixed_items fi WHERE fi.name ILIKE $1 AND (t.fixed_item_id = fi.id
+                OR (fi.pattern IS NOT NULL AND NOT t.fixed_override AND t.description ILIKE '%' || fi.pattern || '%')))
         ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 150`, [like, q.replace(/[₪,\s]/g, '')]);
-    return send(res, 200, { transactions: rows });
+    return send(res, 200, { transactions: await withNames(rows) });
   }
 
   if (p === '/api/savings' && m === 'GET') {

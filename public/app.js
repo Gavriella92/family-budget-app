@@ -731,6 +731,7 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
       <h3>${item ? `✏️ ${esc(item.name)}` : '📋 תשלום קבוע חדש'}</h3>
       ${item ? `<div class="hint" style="margin-top:-4px">${FI_ICON[item.status] || ''} ${fixedWhenText(item)}${item.status === 'paid' ? ` · ${ils(item.paid)}` : item.expected ? ` · צפוי ${ils(item.expected)}` : ''}</div>` : ''}
       <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${esc(name)}"></label>
+      <div class="hint" style="margin-top:-6px">השם הזה יופיע גם על החיובים עצמם, במקום הטקסט של חברת האשראי.</div>
       <div class="two">
         <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
@@ -903,7 +904,7 @@ function fixedExtraRow(t) {
 function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
-  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(t.description)}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
+  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
     ${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
@@ -1015,6 +1016,9 @@ function txTile(t) {
   return `<div class="tile" style="background:${tileColor(top?.id)}">${esc(t.category_icon || top?.icon || '❓')}</div>`;
 }
 
+/** A line's name: its fixed payment's name when the family gave one ("נטפליקס"), else the card text */
+const txName = (t) => t.display_name || t.description;
+
 /** The family's own note under a line's name */
 const noteLine = (t) => (t.note ? `<div class="note-l">📝 ${esc(t.note)}</div>` : '');
 
@@ -1046,7 +1050,7 @@ function txRow(t) {
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
-    <div class="d"><div class="t">${esc(t.description)}${pills}</div>${noteLine(t)}<div class="s">${esc(sub)}</div></div>
+    <div class="d"><div class="t">${esc(txName(t))}${pills}</div>${noteLine(t)}<div class="s">${esc(sub)}</div></div>
     <div class="a num ${amt < 0 ? 'refund' : ''}">${t.excluded && !isIncome ? '' : (amt < 0 ? '+' : '') + ils(amt)}</div></a>`;
 }
 
@@ -1302,7 +1306,7 @@ async function screenClassify() {
     <div id="qlist">${txs.map((t) => `
       <div class="card qcard" id="q${t.id}">
         <div class="top-row">
-          <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(t.description)}</div>
+          <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>
             <div class="s">${esc([dayLabel(t.txn_date), source(t), t.memo].filter(Boolean).join(' · '))}</div></a>
           <div class="amt num">${ils(t.budget_amount)}</div>
         </div>
@@ -1370,7 +1374,8 @@ async function screenTx(id) {
     <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>${isCredit ? 'פרטי הכנסה' : 'פרטי הוצאה'}</h2><span style="width:40px"></span></div>
     <div class="card detail">
       ${txTile(t)}
-      <div class="desc">${esc(t.description)}</div>
+      <div class="desc">${esc(txName(t))}</div>
+      ${t.display_name ? `<div class="muted" style="font-size:12.5px;margin-top:-4px">${esc(t.description)}</div>` : ''}
       <div class="amount num ${isCredit ? 'refund' : ''}" ${isCredit ? 'style="color:var(--green)"' : ''}>${t.excluded && !isCredit ? 'לא נספר' : (amt < 0 ? '+' : '') + ils(amt)}${t.is_estimate ? ' <span class="pill">משוער</span>' : ''}</div>
       <div class="info">
         ${dayLabel(t.txn_date)} · ${esc(source(t))}${t.status === 'pending' ? ' · ממתינה' : ''}
