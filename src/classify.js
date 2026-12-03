@@ -295,6 +295,7 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
 
   let changed = 0;
   for (const row of rows) {
+    if (row.exclude_reason === 'cancelled') continue; // a purchase the card company cancelled – left out until it shows up again
     if (row.category_source === 'user') {
       // Set by hand: keep the choice, only refresh which month/amount it counts as.
       const b = budgetFields(row, ctx);

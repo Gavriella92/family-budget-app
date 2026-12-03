@@ -1,5 +1,6 @@
 import { monthSummary, formatSummaryLine, findInSummary } from './budget.js';
 import { sendToAll } from './push.js';
+import { isBankId } from './providers.js';
 
 const n = (x) => Math.round(Number(x)).toLocaleString('he-IL');
 const MAX_SINGLE = 4; // more new lines than this in one sync → one combined notification
@@ -78,6 +79,25 @@ export async function notifyNew(pool, { send = sendToAll, log = console.log } = 
   const fresh = rows.filter((r) => !r.excluded && Number(r.budget_amount) > 0 &&
     new Date(r.txn_date) >= new Date(Date.now() - 10 * 24 * 3600 * 1000));
   const ids = rows.map((r) => r.id);
+  // refunds on a card: tell, and name the charge it cancels when it's clear which one
+  const credits = rows.filter((r) => !isBankId(r.provider) && Number(r.charged_amount || r.original_amount) > 0 &&
+    new Date(r.txn_date) >= new Date(Date.now() - 10 * 24 * 3600 * 1000));
+  for (const r of credits) {
+    const amt = Number(r.charged_amount) || Number(r.original_amount);
+    const word = String(r.description).trim().split(/\s+/).slice(0, 2).join(' ');
+    const orig = (await pool.query(
+      `SELECT id, txn_date FROM transactions WHERE provider=$1 AND id <> $2 AND description ILIKE $3
+          AND abs(abs(COALESCE(NULLIF(charged_amount, 0), original_amount)) - $4) <= $4 * 0.05
+          AND COALESCE(NULLIF(charged_amount, 0), original_amount) < 0 AND txn_date > now() - interval '120 days'
+        ORDER BY txn_date DESC LIMIT 1`, [r.provider, r.id, `${word}%`, amt])).rows[0];
+    const when = (d) => new Date(d).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' });
+    await send(pool, {
+      title: `↩️ זיכוי ${n(amt)} ₪ · ${r.description}`,
+      body: orig ? `מבטל את החיוב מ־${when(orig.txn_date)}` : 'הזיכוי יקטין את החיוב הבא בכרטיס',
+      url: `/#tx/${r.id}`,
+      tag: `credit-${r.id}`,
+    });
+  }
   if (!fresh.length) {
     if (ids.length) await pool.query('UPDATE transactions SET notified_at = now() WHERE id = ANY($1::bigint[])', [ids]);
     return { sent: 0 };
@@ -163,4 +183,16 @@ export async function notifyFixedChanges(pool, opts = {}) {
     }
   }
   if (sent) log(`Fixed-payment alerts sent: ${sent}`);
+}
+
+/** Purchases the card company cancelled (they stopped showing up): one message each. */
+export async function notifyCancelled(pool, lines, { send = sendToAll } = {}) {
+  for (const l of lines) {
+    await send(pool, {
+      title: `❌ בוטל: ${l.description} · ${n(l.amount)} ₪`,
+      body: 'חברת האשראי כבר לא מציגה את העסקה – הוסרה מהחודש ומהצפי',
+      url: `/#tx/${l.id}`,
+      tag: `cancel-${l.id}`,
+    });
+  }
 }

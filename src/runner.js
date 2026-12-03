@@ -2,7 +2,7 @@ import { configuredProviders } from './providers.js';
 import { runScraper } from './scrape.js';
 import { storeScrapeResult } from './sync.js';
 import { classify } from './classify.js';
-import { notifyNew, notifyFailures, notifyFixedChanges } from './notify.js';
+import { notifyNew, notifyFailures, notifyFixedChanges, notifyCancelled } from './notify.js';
 
 const LOCK_ID = 7314201; // only one sync at a time (daemon vs. manual run)
 
@@ -48,7 +48,8 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
         [run, stored.accounts, stored.txnCount, stored.inserted.length],
       );
       log(`✅ ${p.id}: ${stored.txnCount} lines, ${stored.inserted.length} new, ${stored.promoted} pending→completed (${secs}s${result.retried ? ', retried' : ''})`);
-      results.push({ provider: p, success: true, newIds: stored.inserted.map((r) => r.id) });
+      if (stored.cancelled?.length) log(`   ${stored.cancelled.length} pending line(s) no longer listed → cancelled`);
+      results.push({ provider: p, success: true, newIds: stored.inserted.map((r) => r.id), cancelled: stored.cancelled || [] });
     }
     const c = await classify(pool, { sinceDays: days + 90 });
     log(`Classified: ${c.changed} updated of ${c.checked}`);
@@ -59,6 +60,7 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
     } catch (e) { log(`Fixed-payment detection failed: ${e.message}`); }
     if (notify) {
       try {
+        await notifyCancelled(pool, results.flatMap((r) => r.cancelled || []));
         await notifyNew(pool, { log });
         await notifyFixedChanges(pool, { log });
         await notifyFailures(pool, results);

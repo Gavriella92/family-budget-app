@@ -168,6 +168,8 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS note TEXT;
 ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS ends_month TEXT;
 -- the family moved this very charge out of the fixed payment its name matches
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_override BOOLEAN NOT NULL DEFAULT FALSE;
+-- a pending line the card company stopped listing (cancelled purchase): syncs in a row it was missing
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS missed_syncs INT NOT NULL DEFAULT 0;
 
 -- Bank / card logins added from the app (encrypted with the key in data/credentials.key).
 -- Logins in .env keep working as before.

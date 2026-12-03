@@ -1361,7 +1361,7 @@ async function screenTx(id) {
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && isBank(t.provider);
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
-  const reasons = { card_settlement: 'חיוב כרטיס מרוכז', income: 'הכנסה', internal_transfer: 'העברה בין החשבונות שלנו', user: 'סומן ידנית' };
+  const reasons = { card_settlement: 'חיוב כרטיס מרוכז', income: 'הכנסה', internal_transfer: 'העברה בין החשבונות שלנו', user: 'סומן ידנית', cancelled: 'העסקה בוטלה – חברת האשראי כבר לא מציגה אותה' };
   const detailsHtml = details?.length ? `<details class="card details"><summary>פרטים נוספים מ${esc(providerLabel(t.provider))}</summary>
       <dl>${details.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>` : '';
   $app.innerHTML = `

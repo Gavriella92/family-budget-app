@@ -645,3 +645,23 @@ test('a fixed payment with an end month is not expected after it', { skip: !url 
   await pool.query(`DELETE FROM fixed_items WHERE pattern='תיכוןזז'`);
   await pool.end();
 });
+
+test('a pending purchase the card company stops listing is cancelled after two syncs, and comes back if it reappears', { skip: !url }, async () => {
+  const day = (k) => new Date(Date.now() - k * 864e5).toISOString();
+  const keep = txn({ description: 'קפה קבוע', date: day(3), chargedAmount: -20, originalAmount: -20, status: 'completed' });
+  const gone = txn({ description: 'חשבונית ירוקה בדיקה', date: day(2), chargedAmount: 0, originalAmount: -64, status: 'pending' });
+  const acc = (txns) => ({ accounts: [{ accountNumber: '8801', txns }] });
+  await storeScrapeResult(pool, card, acc([keep, gone]));
+  const st = async () => (await pool.query(`SELECT excluded, exclude_reason, missed_syncs FROM transactions WHERE description='חשבונית ירוקה בדיקה'`)).rows[0];
+  const r1 = await storeScrapeResult(pool, card, acc([keep]));
+  assert.equal((await st()).excluded, false); // one miss isn't enough
+  assert.equal(r1.cancelled.length, 0);
+  const r2 = await storeScrapeResult(pool, card, acc([keep]));
+  assert.equal((await st()).exclude_reason, 'cancelled');
+  assert.equal(r2.cancelled[0].amount, 64);
+  await storeScrapeResult(pool, card, acc([keep, gone])); // back again
+  const back = await st();
+  assert.equal(back.excluded, false);
+  assert.equal(back.missed_syncs, 0);
+  await pool.query(`DELETE FROM transactions WHERE account_number='8801'`);
+});

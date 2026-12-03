@@ -70,6 +70,7 @@ const UPSERT_COLUMNS = [
 export async function storeScrapeResult(pool, providerCfg, result) {
   const rows = (result.accounts || []).flatMap((a) => normalizeAccount(providerCfg.company, providerCfg.kind, a));
   const batchKeys = new Set(rows.map((r) => r.dedupe_key));
+  let cancelled = [];
   const client = await pool.connect();
   const inserted = [];
   let updated = 0;
@@ -159,6 +160,7 @@ export async function storeScrapeResult(pool, providerCfg, result) {
         if (d?.notified) inserted.splice(i, 1); // already told the family about the pending one
       }
     }
+    cancelled = await markVanishedPendings(client, providerCfg.company, result, batchKeys);
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -166,7 +168,7 @@ export async function storeScrapeResult(pool, providerCfg, result) {
   } finally {
     client.release();
   }
-  return { accounts: (result.accounts || []).length, txnCount: rows.length, inserted, updated, promoted, rows };
+  return { accounts: (result.accounts || []).length, txnCount: rows.length, inserted, updated, promoted, rows, cancelled };
 }
 
 const normDesc = (d) => String(d || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -242,4 +244,38 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
     dropped.push({ pendingId: p.id, completedId: c.id, notified: Boolean(p.notified_at) });
   }
   return dropped;
+}
+
+/**
+ * A cancelled purchase simply disappears from the card company's pending list. A pending line
+ * missing from two successful syncs in a row (its account was scraped, its date inside the
+ * window) counts as cancelled: kept but left out of the budget (exclude_reason 'cancelled').
+ * If it shows up again it comes back as it was. Returns the newly cancelled lines.
+ */
+export async function markVanishedPendings(client, provider, result, batchKeys) {
+  const out = [];
+  for (const a of result.accounts || []) {
+    const txns = a.txns || [];
+    if (!txns.length) continue; // nothing scraped for this account – can't tell
+    const from = new Date(Math.min(...txns.map((t) => new Date(t.date).getTime())));
+    const { rows } = await client.query(
+      `SELECT id, dedupe_key, description, charged_amount, original_amount, missed_syncs, exclude_reason
+         FROM transactions WHERE provider=$1 AND account_number=$2 AND status='pending' AND txn_date >= $3`,
+      [provider, a.accountNumber, from]);
+    for (const r of rows) {
+      if (batchKeys.has(r.dedupe_key)) {
+        if (r.exclude_reason === 'cancelled') {
+          await client.query(`UPDATE transactions SET missed_syncs=0, excluded=false, exclude_reason=NULL, updated_at=now() WHERE id=$1`, [r.id]);
+        } else if (r.missed_syncs) await client.query('UPDATE transactions SET missed_syncs=0 WHERE id=$1', [r.id]);
+        continue;
+      }
+      if (r.exclude_reason === 'cancelled') continue;
+      const missed = r.missed_syncs + 1;
+      if (missed >= 2) {
+        await client.query(`UPDATE transactions SET missed_syncs=$2, excluded=true, exclude_reason='cancelled', updated_at=now() WHERE id=$1`, [r.id, missed]);
+        out.push({ id: r.id, description: r.description, amount: Math.abs(Number(r.charged_amount)) || Math.abs(Number(r.original_amount)) || 0 });
+      } else await client.query('UPDATE transactions SET missed_syncs=$2 WHERE id=$1', [r.id, missed]);
+    }
+  }
+  return out;
 }
