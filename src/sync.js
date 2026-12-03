@@ -210,6 +210,21 @@ export async function cleanupPendings(pool) {
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }
 
+/**
+ * The same merchant on a pending line and its final line. Card companies often write it
+ * differently: "PAYBOX" → "PAYBOX TEL AVIV IL", or cut a long name at another length.
+ */
+export function sameMerchant(a, b) {
+  const x = normDesc(a);
+  const y = normDesc(b);
+  if (x === y) return true;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  if (s.length >= 5 && l.startsWith(s)) return true;
+  let i = 0;
+  while (i < s.length && s[i] === l[i]) i++;
+  return i >= 12;
+}
+
 export async function dropSettledPendings(client, provider, batchKeys = new Set()) {
   const pend = (await client.query(
     `SELECT * FROM transactions WHERE provider=$1 AND status='pending' AND txn_date > now() - interval '60 days' ORDER BY txn_date`,
@@ -224,7 +239,7 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
     const pa = amountOf(p);
     const pt = new Date(p.txn_date).getTime();
     const stale = !batchKeys.has(p.dedupe_key);
-    const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number && normDesc(c.description) === normDesc(p.description));
+    const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number && sameMerchant(c.description, p.description));
     const score = (c) => {
       const ca = amountOf(c);
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
@@ -243,7 +258,9 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
         `UPDATE transactions SET category_id=$2, category_source='user', excluded=$3, exclude_reason=$4,
            fixed_item_id=COALESCE(fixed_item_id, $5), income_source_id=COALESCE(income_source_id, $6), categorized_by=$7, rule_id=NULL, updated_at=now()
          WHERE id=$1`,
-        [c.id, p.category_id, p.excluded, p.exclude_reason, p.fixed_item_id, p.income_source_id, p.categorized_by]);
+        // a pending line we marked "cancelled" was only waiting for this final one – not excluded
+        [c.id, p.category_id, p.exclude_reason === 'cancelled' ? false : p.excluded, p.exclude_reason === 'cancelled' ? null : p.exclude_reason,
+          p.fixed_item_id, p.income_source_id, p.categorized_by]);
     } else if (p.fixed_item_id && !c.fixed_item_id) {
       await client.query('UPDATE transactions SET fixed_item_id=$2 WHERE id=$1', [c.id, p.fixed_item_id]);
     }

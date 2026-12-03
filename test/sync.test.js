@@ -721,3 +721,22 @@ test('a pending line with charged amount 0 (Max) gets its real amount when it be
   assert.equal(Number(row[0].charged_amount), -150);
   await pool.query(`DELETE FROM transactions WHERE description='MYMAX בדיקה'`);
 });
+
+test('a pending line whose final line is written differently ("PAYBOX" → "PAYBOX TEL AVIV IL") is settled, not cancelled', { skip: !url }, async () => {
+  const day = (k) => new Date(Date.now() - k * 864e5).toISOString();
+  const keep = txn({ description: 'קפה קבוע 2', date: day(3), chargedAmount: -20, originalAmount: -20, status: 'completed' });
+  const pend = txn({ description: 'PAYBOX', date: day(2), chargedAmount: 0, originalAmount: -132, status: 'pending' });
+  const acc = (txns) => ({ accounts: [{ accountNumber: '0721', txns }] });
+  await storeScrapeResult(pool, card, acc([keep, pend]));
+  await pool.query(`UPDATE transactions SET note='מתנה לנועה', category_source='user' WHERE description='PAYBOX' AND account_number='0721'`);
+  const fin = txn({ description: 'PAYBOX TEL AVIV IL', date: day(2).slice(0, 10) + 'T00:00:00.000Z', chargedAmount: -132, originalAmount: -132, status: 'completed', identifier: 'pb-1' });
+  const r1 = await storeScrapeResult(pool, card, acc([keep, fin]));
+  const r2 = await storeScrapeResult(pool, card, acc([keep, fin]));
+  assert.equal(r1.cancelled.length + r2.cancelled.length, 0); // no "cancelled" push
+  const rows = (await pool.query(`SELECT status, note, excluded FROM transactions WHERE account_number='0721' AND description ILIKE 'PAYBOX%'`)).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'completed');
+  assert.equal(rows[0].note, 'מתנה לנועה');
+  assert.equal(rows[0].excluded, false);
+  await pool.query(`DELETE FROM transactions WHERE account_number='0721'`);
+});
