@@ -471,16 +471,17 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
         ${f.lines.map((l) => {
           const amt = `<b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b>`;
-          if (l.kind === 'cards' && l.expected?.length) {
+          if (l.kind === 'cards' && (l.expected?.length || l.budget)) {
             return `<details class="fc-cards"><summary class="brow"><span>💳 ${esc(l.name)} <small class="muted">${l.date ? dm(l.date) : ''} ‹</small></span>${amt}</summary>
               <div class="brow sub"><span>כבר בכרטיס <small class="muted">${l.n} עסקאות</small></span><b class="num">−${ils(l.known)}</b></div>
-              <div class="brow sub"><span>קבועים שעוד צפויים להיכנס <small class="muted">${l.expected.map((e) => esc(e.name)).join(', ')}</small></span><b class="num">−${ils(l.expected.reduce((a, e) => a + e.amount, 0))}</b></div>
+              ${l.expected?.length ? `<div class="brow sub"><span>קבועים שעוד צפויים להיכנס <small class="muted">${l.expected.map((e) => esc(e.name)).join(', ')}</small></span><b class="num">−${ils(l.expected.reduce((a, e) => a + e.amount, 0))}</b></div>` : ''}
+              ${l.budget ? `<div class="brow sub"><span>עוד צפוי לפי התקציב <small class="muted">${l.budgetCats.map((c) => `${esc(c.name)} ${ils(c.left)}`).join(' · ')}</small></span><b class="num">−${ils(l.budget)}</b></div>` : ''}
             </details>`;
           }
           return `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.kind === 'cards' && l.n ? ` · ${l.n} עסקאות` : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>${amt}</div>`;
         }).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
         <div class="brow total"><span>= יתרה צפויה ב־${dm(f.until)}</span><b class="num ${f.total < 0 ? 'neg' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</b></div>
-        <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). לא כולל קניות שעוד לא נעשו${f.cardsLater ? `, וקניות של ${ils(f.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
+        <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). ${f.lines.some((l) => l.budget) ? 'מה שנשאר בתקציב המשתנים נכלל בחיוב הכרטיסים' : 'לא כולל קניות שעוד לא נעשו'}${f.cardsLater ? `, וקניות של ${ils(f.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}
       <div class="sav-title">חיסכון לפי חודש</div>
       <div class="sav-bars">${rows.map((x) => `

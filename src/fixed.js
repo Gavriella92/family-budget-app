@@ -357,7 +357,7 @@ export async function fixedItemFromTx(pool, txId) {
  * balance now + income still to arrive − card charges still to leave − fixed bank debits still to leave.
  * Purchases that haven't happened yet are not guessed.
  */
-export async function balanceForecast(pool, { openMonth, bankTotal, today = new Date() } = {}) {
+export async function balanceForecast(pool, { openMonth, bankTotal, today = new Date(), cardsMonth = null } = {}) {
   const todayStr = today.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
   const calMonth = todayStr.slice(0, 7);
   const cur = openMonth || calMonth;
@@ -417,6 +417,20 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
         continue;
       }
       lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late' });
+    }
+  }
+
+  // The budget still left in variable categories (supermarket, fuel…) of a month whose card bill
+  // is still open: it will be bought and charged with that bill.
+  if (cardsMonth && cur >= cardsMonth) {
+    const fc = await monthForecast(pool, mid(cur), { currentMonth: cardsMonth, today });
+    const left = r2(fc.categories.reduce((a, c) => a + Math.max(0, (c.value || 0) - (c.spent || 0)), 0));
+    if (left > 0) {
+      const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
+      const l = inMonth[0] || cardLineFor(`${cur}-${String(Math.min(28, Number(fc.chargeDay) || 2)).padStart(2, '0')}`);
+      l.budget = left;
+      l.budgetCats = fc.categories.filter((c) => (c.value || 0) - (c.spent || 0) > 0.5).map((c) => ({ name: c.name, icon: c.icon, left: r2(c.value - c.spent) }));
+      l.amount -= left;
     }
   }
 
