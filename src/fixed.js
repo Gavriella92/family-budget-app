@@ -408,22 +408,32 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
 
   // fixed payments that come straight from the bank and haven't left yet
   const months = calMonth < cur ? [calMonth, cur] : [cur];
+  const cardNoDate = []; // on a card, but no charge date to place it by
   for (const mo of months) {
     for (const it of await fixedStatus(pool, mid(mo), { today })) {
       if (it.status === 'paid' || it.status === 'missed' || !it.expected || it.elsewhere) continue;
       // no day set (a Bit/PayBox payment, say): still expected this month – shown at its end
-      const undated = !it.bank_date && !it.due_date && mo === cur && it.via_bank !== false;
+      const undated = !it.bank_date && !it.due_date && mo === cur;
       const d = it.bank_date || it.due_date || (undated ? until : null);
       if (!d || d > until || (d < todayStr && mo !== cur)) continue;
       if (it.via_bank === false) {
         // on a card: part of that card charge, not a separate debit
-        if (!it.bank_date) continue;
+        if (!it.bank_date) { if (mo === cur) cardNoDate.push(it); continue; }
         const l = cardLineFor(it.bank_date);
         l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
         l.amount -= it.expected;
         continue;
       }
       lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late', note: undated ? 'בלי יום קבוע' : undefined });
+    }
+  }
+  // card payments with no charge date of their own join this month's first card charge
+  if (cardNoDate.length) {
+    const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const l = inMonth[0] || cardLineFor(until);
+    for (const it of cardNoDate) {
+      l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
+      l.amount -= it.expected;
     }
   }
 
