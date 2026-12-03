@@ -905,7 +905,7 @@ function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
   return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
-    ${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
+    ${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
 // A category's lines grouped by week (newest first), each week opens in place.
@@ -1019,6 +1019,9 @@ function txTile(t) {
 /** A line's name: its fixed payment's name when the family gave one ("נטפליקס"), else the card text */
 const txName = (t) => t.display_name || t.description;
 
+/** The card company's own text, under a renamed line – what to look for on its site */
+const origLine = (t) => (t.display_name ? `<div class="orig-l">${esc(t.description)}</div>` : '');
+
 /** The family's own note under a line's name */
 const noteLine = (t) => (t.note ? `<div class="note-l">📝 ${esc(t.note)}</div>` : '');
 
@@ -1050,7 +1053,7 @@ function txRow(t) {
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
-    <div class="d"><div class="t">${esc(txName(t))}${pills}</div>${noteLine(t)}<div class="s">${esc(sub)}</div></div>
+    <div class="d"><div class="t">${esc(txName(t))}${pills}</div>${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>
     <div class="a num ${amt < 0 ? 'refund' : ''}">${t.excluded && !isIncome ? '' : (amt < 0 ? '+' : '') + ils(amt)}</div></a>`;
 }
 
@@ -1306,7 +1309,7 @@ async function screenClassify() {
     <div id="qlist">${txs.map((t) => `
       <div class="card qcard" id="q${t.id}">
         <div class="top-row">
-          <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>
+          <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>${origLine(t)}
             <div class="s">${esc([dayLabel(t.txn_date), source(t), t.memo].filter(Boolean).join(' · '))}</div></a>
           <div class="amt num">${ils(t.budget_amount)}</div>
         </div>
