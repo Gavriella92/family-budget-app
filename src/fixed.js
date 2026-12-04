@@ -52,7 +52,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
     `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date,
-            NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
+            installment_number, installment_total, note, NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
   const calMonth = ym(today);
@@ -125,6 +125,9 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
       lines: hit.map((t) => String(t.id)),
       // interest on this month's charges – or, before it's charged, on its last charge
       interest: r2((hit.length ? hit : via ? [via] : []).reduce((a, t) => a + (Number(t.interest) || 0), 0)) || 0,
+      // the charge's own details, shown on the row like in the lists: 5/12, the family's note
+      installment: hit.length === 1 && hit[0].installment_total ? `${hit[0].installment_number}/${hit[0].installment_total}` : null,
+      notes: hit.map((t) => t.note).filter(Boolean),
     };
   });
   return out;
