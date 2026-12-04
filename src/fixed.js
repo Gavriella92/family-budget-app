@@ -51,14 +51,16 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     `SELECT f.*, c.name AS category_name, c.icon AS category_icon FROM fixed_items f
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date,
+            NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
   const calMonth = ym(today);
   const todayStr = ilDate(today);
   // how each item is usually paid (bank debit or card), from its latest charge
   const { rows: hist } = await pool.query(
-    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, txn_date, budget_date FROM transactions
+    `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, txn_date, budget_date,
+            NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
       WHERE NOT excluded AND txn_date > now() - interval '150 days' ORDER BY txn_date DESC`);
   const leftBank = (t) => isBankId(t.provider) || (t.status === 'completed' && t.processed_date && new Date(t.processed_date) <= today);
   const bankDateOf = (t) => ilDate(isBankId(t.provider) ? t.txn_date : (t.processed_date && new Date(t.processed_date) > today ? t.processed_date : (t.processed_date || t.budget_date)));
@@ -121,6 +123,8 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
       due_date: dueDate, bank_date: bankDate, via_bank: payVia ? !isCard : null, pay_via: it.pay_via || null, paid_state: paidState, elsewhere,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
+      // interest on this month's charges – or, before it's charged, on its last charge
+      interest: r2((hit.length ? hit : via ? [via] : []).reduce((a, t) => a + (Number(t.interest) || 0), 0)) || 0,
     };
   });
   return out;

@@ -585,7 +585,7 @@ function fixedItemRow(i) {
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
   const opens = !many && !i.lines[0];
   const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
-    <span class="nm">${esc(i.name)}<small>${when}</small></span>
+    <span class="nm">${esc(i.name)}${i.interest > 0 ? ` <span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span>` : ''}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many || opens ? '<span class="chev small">‹</span>' : ''}
   </${tag.split(' ')[0]}>`;
@@ -908,7 +908,7 @@ function fixedExtraRow(t) {
 function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.shown_date || t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
-  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span>${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}${interestPill(t)}</div>
+  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span></div>${tagsLine([t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : '', interestPill(t)])}
     ${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
@@ -1020,6 +1020,9 @@ function txTile(t) {
   return `<div class="tile" style="background:${tileColor(top?.id)}">${esc(t.category_icon || top?.icon || '❓')}</div>`;
 }
 
+/** Tags (ממתינה, 5/12, 💸 ריבית) on a line of their own, so the name isn't cut for them */
+const tagsLine = (parts) => { const h = parts.filter(Boolean).join(''); return h ? `<div class="tg">${h}</div>` : ''; };
+
 /** A payment that carries interest (a "קרדיט" installment deal) */
 const interestPill = (t) => (Number(t.interest) > 0 ? `<span class="pill int" title="ריבית בתשלום הזה: ₪${Number(t.interest).toFixed(2)}">💸 ריבית</span>` : '');
 
@@ -1061,7 +1064,7 @@ function txRow(t) {
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
-    <div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span>${pills}</div>${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>
+    <div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span></div>${tagsLine([pills])}${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>
     <div class="a num ${amt < 0 ? 'refund' : ''}">${t.excluded && !isIncome ? '' : (amt < 0 ? '+' : '') + ils(amt)}</div></a>`;
 }
 
