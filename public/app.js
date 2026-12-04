@@ -598,15 +598,16 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
   const waiting = items.filter((i) => ['pending', 'late'].includes(i.status));
   const waitSum = waiting.reduce((a, i) => a + (i.expected || 0), 0);
   const flag = !items.length ? '' : waiting.length
-    ? `<span class="pend">${waiting.some((i) => i.status === 'late') ? '⚠️' : '⏳'} עוד ${ils(waitSum)}</span>`
+    ? `<span class="pend">${waiting.some((i) => i.status === 'late') ? '⚠️' : '⏳'} עוד ${ils(waitSum)} צפוי</span>`
     : '<span class="done">✅</span>';
   const extra = items.filter((i) => i.status === 'paid' && i.changed).reduce((a, i) => a + i.diff, 0);
   const diffFlag = Math.abs(extra) >= 1 ? `<span class="pend">${extra > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(extra))}</span>` : '';
   const paidIds = items.flatMap((i) => i.lines);
   return `<div class="subacc ${open ? 'open' : ''}" data-acc="${key}">
     <div class="subrow head"><span class="e">${esc(icon)}</span>
-      <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${lines}</span> ${flag} ${diffFlag}</span>
+      <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${lines}</span>${waiting.length ? '' : ` ${flag}`}</span>
         <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
+        ${waiting.length || diffFlag ? `<div class="sub-flags">${waiting.length ? flag : ''}${diffFlag}</div>` : ''}
         ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}
         ${note ? `<div style="font-size:12px;margin-top:4px;color:var(--warn, #e08a12);font-weight:600">⏳ ${esc(note)}</div>` : ''}</div>
       <span class="chev small">‹</span></div>

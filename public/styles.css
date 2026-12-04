@@ -570,3 +570,6 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .fi .nm .tg { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 1px; }
 .fi .nm .tg .pill { margin: 0; font-size: 11px; padding: 1px 8px; }
 .fi .nm .note-l { display: block; font-weight: 500; }
+/* "⏳ עוד ₪X צפוי" on its own line, so a long sub-section name isn't cut */
+.subrow .sub-flags { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12.5px; margin-top: 2px; }
+.subrow .sub-flags .pend { margin: 0; }
