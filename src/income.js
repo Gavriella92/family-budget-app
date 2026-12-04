@@ -95,17 +95,28 @@ async function markSeenInBalance(pool, sources) {
 export async function savingsOverview(pool, { months = 6, now = new Date(), openMonth } = {}) {
   const ym = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
   const cur = openMonth || ym(now);
+  // Each month's number is the one its month card shows: what's left of its income after its
+  // expenses – the final number for a month that's over, the forecast for one still running.
+  const { monthForecast } = await import('./fixed.js');
+  // The first month with data is partial: income from before the first sync is missing, while its
+  // card charges include purchases from the month before.
+  const first = (await pool.query(
+    `SELECT to_char(min(COALESCE(budget_date, txn_date)) AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS m FROM transactions`)).rows[0]?.m || null;
   const list = [];
   for (let i = months - 1; i >= 0; i--) {
     const [y, m] = cur.split('-').map(Number);
     const d = new Date(Date.UTC(y, m - 1 - i, 15, 10));
-    const inc = await monthIncome(pool, d);
-    list.push({ month: ym(d), income: inc.total, expenses: inc.expenses, saved: inc.balance, current: i === 0 });
+    const month = ym(d);
+    const fc = await monthForecast(pool, d, { currentMonth: cur });
+    list.push({
+      month, income: fc.income.total, expenses: fc.expenses, saved: fc.left,
+      expected: fc.future, partial: Boolean(first && month <= first), current: month === cur,
+    });
   }
-  // only months that have data count towards the total
   const withData = list.filter((x) => x.income || x.expenses);
-  const closed = withData.filter((x) => !x.current);
+  const closed = withData.filter((x) => !x.expected && !x.partial);
   const lastClosed = closed.at(-1) || null;
+  const sum = (xs) => Math.round(xs.reduce((s, x) => s + x.saved, 0) * 100) / 100;
 
   const bank = (await pool.query(
     `SELECT provider, account_number, balance, updated_at FROM account_balances WHERE provider ~ '${BANK_SQL_RE}' ORDER BY provider, account_number`)).rows
@@ -119,7 +130,9 @@ export async function savingsOverview(pool, { months = 6, now = new Date(), open
   const bankTotal = bank.reduce((s, r) => s + r.balance, 0);
   return {
     months: list,
-    total: Math.round(closed.reduce((s, x) => s + x.saved, 0) * 100) / 100,
+    total: sum(closed),
+    closedCount: closed.length,
+    totalWithForecast: sum(withData.filter((x) => !x.partial)),
     lastClosed,
     bank,
     bankTotal,

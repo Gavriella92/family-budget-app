@@ -440,8 +440,8 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
   const sign = (x) => (x < 0 ? '−' : '+');
   const mName = (m) => MONTHS[Number(m.slice(5)) - 1];
   // this month's row shows the forecast (income incl. expected − expected expenses), not "so far"
-  const months = v.months.map((x) => (x.current && isOpen && fc?.future ? { ...x, saved: fc.left, expected: true } : x));
-  const rows = months.filter((x) => x.income || x.expenses || x.expected);
+  const months = v.months; // each month's number = its month card (forecast while it runs)
+  const rows = months.filter((x) => x.income || x.expenses);
   const max = Math.max(...rows.map((x) => Math.abs(x.saved)), 1);
   const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
   const f = v.forecast || null; // the server runs it to the end of the shown month (none for past months)
@@ -483,14 +483,15 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
         <div class="brow total"><span>= יתרה צפויה ב־${dm(f.until)}</span><b class="num ${f.total < 0 ? 'neg' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</b></div>
         <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). ${f.lines.some((l) => l.budget) ? 'מה שנשאר בתקציב המשתנים נכלל בחיוב הכרטיסים' : 'לא כולל קניות שעוד לא נעשו'}${f.cardsLater ? `, וקניות של ${ils(f.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}
-      <div class="sav-title">חיסכון לפי חודש</div>
+      <div class="sav-title">כמה נשאר בצד בכל חודש <small class="muted" style="font-weight:400">הכנסות פחות הוצאות</small></div>
       <div class="sav-bars">${rows.map((x) => `
-        <div class="sav-row ${x.current ? 'cur' : ''}"><span class="m">${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}${x.current ? (x.expected ? ' (צפוי)' : ' (עד כה)') : ''}</span>
-          <div class="sb"><i class="${x.saved < 0 ? 'neg' : ''}" style="width:${(Math.abs(x.saved) / max) * 100}%"></i></div>
-          <b class="num ${x.saved < 0 ? 'neg' : 'good'}">${sign(x.saved)}${ils(x.saved)}</b></div>`).join('') || '<div class="muted">אין עדיין נתונים</div>'}
+        <div class="sav-row ${x.month === shown ? 'cur' : ''} ${x.partial ? 'partial' : ''}"><span class="m">${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}${x.partial ? ' (חלקי)' : x.expected ? ' (צפוי)' : ''}</span>
+          <div class="sb"><i class="${x.saved < 0 ? 'neg' : ''}" style="width:${x.partial ? 0 : (Math.abs(x.saved) / max) * 100}%"></i></div>
+          <b class="num ${x.partial ? 'muted' : x.saved < 0 ? 'neg' : 'good'}">${sign(x.saved)}${ils(x.saved)}</b></div>`).join('') || '<div class="muted">אין עדיין נתונים</div>'}
       </div>
-      ${rows.filter((x) => !x.current).length > 1 ? `<div class="brow total"><span>סה״כ בחודשים שנסגרו</span><b class="num ${v.total < 0 ? 'neg' : 'good'}">${sign(v.total)}${ils(v.total)}</b></div>` : ''}
-      <div class="muted" style="font-size:12px;line-height:1.6;padding:8px 4px 2px">חיסכון של חודש = ההכנסות שלו פחות ההוצאות שלו. הקניות בכרטיס כבר כלולות, גם אם החיוב עוד לא ירד — לכן אחרי חיוב הכרטיסים של תחילת החודש הבא, זה הסכום שבאמת נשאר.</div>
+      ${v.closedCount ? `<div class="brow total"><span>סה״כ בחודשים שהסתיימו <small class="muted">${v.closedCount}</small></span><b class="num ${v.total < 0 ? 'neg' : 'good'}">${sign(v.total)}${ils(v.total)}</b></div>` : ''}
+      ${rows.some((x) => x.expected) ? `<div class="brow"><span>כולל הצפי ל${rows.filter((x) => x.expected).map((x) => mName(x.month)).join(' ול')}</span><b class="num ${v.totalWithForecast < 0 ? 'neg' : 'good'}">${sign(v.totalWithForecast)}${ils(v.totalWithForecast)}</b></div>` : ''}
+      <div class="muted" style="font-size:12px;line-height:1.6;padding:8px 4px 2px">כל חודש מראה את אותו מספר כמו כרטיס החודש שלו: סופי לחודש שהסתיים, צפוי לחודש שעוד רץ.${rows.some((x) => x.partial) ? ' חודש „חלקי” הוא החודש שבו התחיל המעקב – חסרים בו נתונים, ולכן הוא לא נכלל בסה״כ.' : ''}</div>
     </div>
   </div>`;
 }
