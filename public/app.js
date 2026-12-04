@@ -605,7 +605,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
   const paidIds = items.flatMap((i) => i.lines);
   return `<div class="subacc ${open ? 'open' : ''}" data-acc="${key}">
     <div class="subrow head"><span class="e">${esc(icon)}</span>
-      <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${lines}</span>${waiting.length ? '' : ` ${flag}`}</span>
+      <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)} <span class="x">· ${items.length ? `${items.filter((i) => i.status === 'paid').length} מתוך ${items.length} שולמו` : lines}</span>${waiting.length ? '' : ` ${flag}`}</span>
         <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
         ${waiting.length || diffFlag ? `<div class="sub-flags">${waiting.length ? flag : ''}${diffFlag}</div>` : ''}
         ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}
