@@ -1369,8 +1369,24 @@ function bindFixChips(root, onDone) {
   });
 }
 
+/** An installment deal: how much, how much is left, and what it costs in interest */
+function dealCard(d) {
+  const when = d.purchaseDate ? new Date(d.purchaseDate).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : null;
+  const hasInterest = (d.interest || 0) > 0 || (d.interestTotal || 0) > 0;
+  const row = (k, v, cls = '') => `<div class="brow ${cls}"><span>${k}</span><b class="num">${v}</b></div>`;
+  return `<div class="card deal">
+    <div class="sav-title">💳 עסקה בתשלומים${hasInterest ? ' <span class="pill" style="background:#fff1e0;color:#b45309">כולל ריבית</span>' : ''}</div>
+    <div class="brow"><span>תשלום</span><b>${d.number} מתוך ${d.total}</b></div>
+    ${d.amount ? row(`סכום העסקה${when ? ` <small class="muted">· ${when}</small>` : ''}`, ils(d.amount)) : ''}
+    ${d.left !== null && d.left !== undefined ? row('נשאר לשלם', ils(d.left)) : ''}
+    ${d.interest ? row('ריבית בתשלום הזה', `₪${Number(d.interest).toFixed(2)}`, 'warn') : ''}
+    ${d.interestTotal ? row(`ריבית על כל העסקה <small class="muted">בערך · ${d.total} × ${ils(d.payment)} = ${ils(d.totalPaid)}</small>`, ils(d.interestTotal), 'warn') : ''}
+    ${hasInterest && d.amount && d.interestTotal ? `<div class="muted" style="font-size:12px;line-height:1.5;padding:6px 4px 0">על עסקה של ${ils(d.amount)} תשלמו בערך ${ils(d.totalPaid)} – ${Math.round((d.interestTotal / d.amount) * 1000) / 10}% יותר. בעסקת „קרדיט” הריבית נוספת לכל תשלום; תשלומים רגילים (בלי ריבית) או חיוב רגיל זולים יותר.</div>` : ''}
+  </div>`;
+}
+
 async function screenTx(id) {
-  const { transaction: t, details, canRemember, p2p, fixed, similar = [] } = await api(`/api/transactions/${id}`);
+  const { transaction: t, details, deal, canRemember, p2p, fixed, similar = [] } = await api(`/api/transactions/${id}`);
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && isBank(t.provider);
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
@@ -1393,6 +1409,7 @@ async function screenTx(id) {
         ${t.exclude_reason === 'income' ? `<br>הכנסה: ${esc(t.income_name || 'הכנסות אחרות')}` : t.excluded ? `<br>לא נספר בתקציב: ${esc(reasons[t.exclude_reason] || t.exclude_reason)}` : ''}
       </div>
     </div>
+    ${deal ? dealCard(deal) : ''}
     <button class="card linkrow" type="button" id="noteBtn"><span class="ic">📝</span><span class="lr-t">${t.note ? `<b>${esc(t.note)}</b><small>הערה – לחיצה לעריכה</small>` : '<b>להוסיף הערה</b><small>על מה זה היה? תופיע ליד התשלום</small>'}</span><span class="chev">‹</span></button>
     ${!isCredit ? (fixed
       ? `<button class="card linkrow" type="button" id="openFixed"><span class="ic">📌</span><span class="lr-t"><b>תשלום קבוע: ${esc(fixed.name)}</b><small>סכום צפוי, יום בחודש, תת־נושא – לחיצה לעריכה</small></span><span class="chev">‹</span></button>`

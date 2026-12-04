@@ -138,6 +138,28 @@ async function serveStatic(req, res, pathname) {
 const endsMonth = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v ?? '')) ? String(v) : null);
 
 /**
+ * An installment deal, from what the card company sent: deal amount, what's still to pay, when it
+ * was made and the interest (Max: dealData.interestAmount is this payment's share).
+ * Total interest ≈ payment × number of payments − deal amount (equal payments).
+ */
+function dealInfo(t, raw) {
+  const total = Number(t.installment_total) || 0;
+  if (!total || total < 2) return null;
+  const d = raw?.dealData || {};
+  const num = (x) => (x === undefined || x === null || x === '' || Number.isNaN(Number(x)) ? null : Number(x));
+  const amount = (num(d.amount) ?? (num(raw?.originalAmount) !== null ? Math.abs(num(raw.originalAmount)) : Math.abs(Number(t.original_amount) || 0))) || null;
+  const payment = Math.abs(num(raw?.actualPaymentAmount) ?? num(d.amountIls) ?? (Number(t.budget_amount) || 0)) || null;
+  const interest = num(d.interestAmount);
+  const totalPaid = payment ? Math.round(payment * total * 100) / 100 : null;
+  const interestTotal = amount && totalPaid && totalPaid - amount > 0.5 ? Math.round((totalPaid - amount) * 100) / 100 : (interest ? null : 0);
+  return {
+    number: Number(t.installment_number), total, amount, payment,
+    left: num(d.amountLeft), purchaseDate: raw?.purchaseDate || null, plan: raw?.planName || null,
+    interest, interestTotal, totalPaid,
+  };
+}
+
+/**
  * Installment 2 and on has no purchase day of its own – the card company stamps it with the deal's
  * day of the month. It's shown on the day its bill cycle started: the day after the card's
  * previous charge. (Which month it counts in doesn't change.)
@@ -385,7 +407,7 @@ async function api(req, res, url, user) {
             AND txn_date > now() - interval '400 days'
           ORDER BY txn_date DESC LIMIT 15`, [r.id, r.description])).rows;
     }
-    return send(res, 200, { transaction: r, details: rawDetails(raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description),
+    return send(res, 200, { transaction: r, details: rawDetails(raw), deal: dealInfo(r, raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description),
       fixed: item ? { id: item.id, name: item.name } : null,
       similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
