@@ -449,14 +449,14 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
   let head;
   if (f && f.total !== null) {
     const monthDelta = fc?.future ? fc.left : null;
-    head = `<div class="title"><div class="name">יתרה וחיסכון</div>
+    head = `<div class="title"><div class="name">תחזית סוף החודש</div>
         <div class="sub">היום <span class="num">${v.bankTotal < 0 ? '−' : ''}${ils(v.bankTotal)}</span>${monthDelta !== null ? ` · ${mName(shown)} צפוי ${monthDelta < 0 ? 'לגרוע' : 'להוסיף'} <span class="num">${ils(monthDelta)}</span>` : ''}</div></div>
       <div class="left"><div class="v num ${f.total < 0 ? 'over' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</div><div class="k">בעו"ש ב־${dm(f.until)}</div></div>`;
   } else if (shownRow && (shownRow.income || shownRow.expenses)) {
-    head = `<div class="title"><div class="name">יתרה וחיסכון</div><div class="sub">ב${mName(shown)} ${shownRow.saved >= 0 ? 'נשאר בצד' : 'הוצאנו יותר מההכנסות'}</div></div>
+    head = `<div class="title"><div class="name">כמה נשאר בצד</div><div class="sub">ב${mName(shown)} ${shownRow.saved >= 0 ? 'נשאר בצד' : 'הוצאנו יותר מההכנסות'}</div></div>
       <div class="left"><div class="v num ${shownRow.saved < 0 ? 'over' : 'good'}">${sign(shownRow.saved)}${ils(shownRow.saved)}</div><div class="k">${shownRow.saved >= 0 ? 'חיסכון' : 'גירעון'}</div></div>`;
   } else {
-    head = `<div class="title"><div class="name">יתרה וחיסכון</div><div class="sub">אין עדיין נתונים לחודש הזה</div></div><div class="left"></div>`;
+    head = `<div class="title"><div class="name">כמה נשאר בצד</div><div class="sub">אין עדיין נתונים לחודש הזה</div></div><div class="left"></div>`;
   }
   return `<div class="card cat ${open ? 'open' : ''}" data-acc="savings">
     <div class="head">
