@@ -908,7 +908,7 @@ function fixedExtraRow(t) {
 function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.shown_date || t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
-  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}${interestPill(t)}</div>
+  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span>${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}${interestPill(t)}</div>
     ${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
@@ -1061,7 +1061,7 @@ function txRow(t) {
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
-    <div class="d"><div class="t">${esc(txName(t))}${pills}</div>${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>
+    <div class="d"><div class="t"><span class="nm">${esc(txName(t))}</span>${pills}</div>${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>
     <div class="a num ${amt < 0 ? 'refund' : ''}">${t.excluded && !isIncome ? '' : (amt < 0 ? '+' : '') + ils(amt)}</div></a>`;
 }
 
