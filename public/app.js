@@ -585,7 +585,7 @@ function fixedItemRow(i) {
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
   const opens = !many && !i.lines[0];
   const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
-    <span class="nm">${esc(i.name)}${i.interest > 0 ? ` <span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span>` : ''}<small>${when}</small></span>
+    <span class="nm">${esc(i.name)}<small>${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span> ` : ''}${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many || opens ? '<span class="chev small">‹</span>' : ''}
   </${tag.split(' ')[0]}>`;
