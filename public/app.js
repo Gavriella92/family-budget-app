@@ -592,6 +592,19 @@ function fixedItemRow(i) {
   return many ? `<div class="fi-wrap">${row}<div class="fi-lines" hidden></div></div>` : row;
 }
 
+// "N/M שולמו" only when all of it already left the bank; card purchases not yet charged → "חויבו" + 💳 ₪X יורד ב־date
+function cntFlag(items) {
+  const done = items.filter((i) => i.status === 'paid');
+  const onCard = done.filter((i) => i.paid_state === 'card');
+  const word = onCard.length ? 'חויבו' : 'שולמו';
+  let card = '';
+  if (onCard.length) {
+    const dates = [...new Set(onCard.map((i) => i.bank_date).filter(Boolean))].sort();
+    const amt = onCard.reduce((a, i) => a + (i.paid || 0), 0);
+    card = `<span class="cnt">💳 ${ils(amt)} יורד ${dates.length === 1 ? `ב־${dm(dates[0])}` : 'בחיוב הקרוב'}</span>`;
+  }
+  return `<span class="cnt">${done.length}/${items.length} ${word}</span>${card}`;
+}
 function subRow({ key, icon, name, amount, budget, query, lines, income, items = [], note = '' }) {
   const p = budget ? (amount / budget) * 100 : 0;
   const open = openCats.has(key);
@@ -607,7 +620,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
     <div class="subrow head"><span class="e">${esc(icon)}</span>
       <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)}${items.length ? '' : ` <span class="x">· ${lines}</span>`}${waiting.length ? '' : ` ${flag}`}</span>
         <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
-        ${items.length || diffFlag ? `<div class="sub-flags">${items.length ? `<span class="cnt">${items.filter((i) => i.status === 'paid').length}/${items.length} שולמו</span>` : ''}${waiting.length ? flag : ''}${diffFlag}</div>` : ''}
+        ${items.length || diffFlag ? `<div class="sub-flags">${items.length ? cntFlag(items) : ''}${waiting.length ? flag : ''}${diffFlag}</div>` : ''}
         ${budget ? `<div class="bar thin"><i class="${income ? (p >= 100 ? '' : 'warn') : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}
         ${note ? `<div style="font-size:12px;margin-top:4px;color:var(--warn, #e08a12);font-weight:600">⏳ ${esc(note)}</div>` : ''}</div>
       <span class="chev small">‹</span></div>
