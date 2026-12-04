@@ -907,7 +907,7 @@ function fixedExtraRow(t) {
 
 function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
-  const sub = [dayLabel(t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
+  const sub = [dayLabel(t.shown_date || t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
   return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
     ${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
@@ -1063,7 +1063,7 @@ function txRow(t) {
 
 // Lists are grouped by the day of the purchase (in charge-date months the budget
 // date is the card's charge day, which would put everything on the 2nd).
-const purchaseDay = (t) => ilDate(t.txn_date);
+const purchaseDay = (t) => ilDate(t.shown_date || t.txn_date); // installments: the day their bill cycle started
 const byPurchaseDesc = (a, b) => (purchaseDay(b).localeCompare(purchaseDay(a)) || b.id - a.id);
 
 function groupedList(txs) {
@@ -1071,7 +1071,7 @@ function groupedList(txs) {
   let out = ''; let last = '';
   for (const t of [...txs].sort(byPurchaseDesc)) {
     const d = purchaseDay(t);
-    if (d !== last) { out += `${last ? '</div>' : ''}<div class="day">${dayLabel(t.txn_date)}</div><div class="txs">`; last = d; }
+    if (d !== last) { out += `${last ? '</div>' : ''}<div class="day">${dayLabel(t.shown_date || t.txn_date)}</div><div class="txs">`; last = d; }
     out += txRow(t);
   }
   return `${out}</div>`;

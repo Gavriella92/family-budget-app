@@ -138,11 +138,34 @@ async function serveStatic(req, res, pathname) {
 const endsMonth = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v ?? '')) ? String(v) : null);
 
 /**
+ * Installment 2 and on has no purchase day of its own – the card company stamps it with the deal's
+ * day of the month. It's shown on the day its bill cycle started: the day after the card's
+ * previous charge. (Which month it counts in doesn't change.)
+ */
+async function withShownDates(rows) {
+  const inst = rows.filter((t) => Number(t.installment_number) >= 2 && t.processed_date);
+  if (!inst.length) return;
+  const accs = [...new Set(inst.map((t) => `${t.provider}|${t.account_number}`))];
+  const { rows: charges } = await pool.query(
+    `SELECT DISTINCT provider || '|' || account_number AS k, (processed_date AT TIME ZONE 'Asia/Jerusalem')::date::text AS d
+       FROM transactions WHERE provider || '|' || account_number = ANY($1::text[]) AND status = 'completed' AND processed_date IS NOT NULL`, [accs]);
+  const il = (x) => new Date(x).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  for (const t of inst) {
+    const own = il(t.processed_date);
+    const before = new Date(new Date(`${own}T12:00:00Z`).getTime() - 10 * 864e5).toISOString().slice(0, 10);
+    const prev = charges.filter((c) => c.k === `${t.provider}|${t.account_number}` && c.d <= before).map((c) => c.d).sort().at(-1);
+    const base = prev || new Date(Date.UTC(Number(own.slice(0, 4)), Number(own.slice(5, 7)) - 2, Number(own.slice(8)), 12)).toISOString().slice(0, 10);
+    t.shown_date = new Date(new Date(`${base}T12:00:00+02:00`).getTime() + 864e5).toISOString();
+  }
+}
+
+/**
  * A line that belongs to a fixed payment shows that payment's name ("נטפליקס") instead of the
  * card company's text ("NETFLIX.COM LOS GATOS NL") – when the family gave it one.
  */
 async function withNames(rows) {
   if (!rows.length) return rows;
+  await withShownDates(rows);
   const { itemByWord } = await import('../fixed.js');
   const items = (await pool.query('SELECT id, name, pattern, category_id FROM fixed_items')).rows;
   if (!items.length) return rows;
@@ -160,7 +183,7 @@ const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date
   t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
   t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
   pc.name AS parent_name, pc.icon AS parent_icon, c.is_fallback, u.name AS categorized_by_name,
-  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note, t.fixed_override`;
+  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note, t.fixed_override, t.processed_date`;
 const TX_JOINS = `LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
   LEFT JOIN users u ON u.id = t.categorized_by LEFT JOIN income_sources isrc ON isrc.id = t.income_source_id`;
 
