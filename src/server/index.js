@@ -205,7 +205,8 @@ const TX_FIELDS = `t.id, t.provider, t.account_number, t.txn_date, t.budget_date
   t.budget_amount, t.is_estimate, t.installment_number, t.installment_total, t.category_id, t.category_source,
   t.excluded, t.exclude_reason, c.name AS category_name, c.icon AS category_icon, c.parent_id AS category_parent_id,
   pc.name AS parent_name, pc.icon AS parent_icon, c.is_fallback, u.name AS categorized_by_name,
-  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note, t.fixed_override, t.processed_date`;
+  t.charged_amount, t.income_source_id, isrc.name AS income_name, isrc.icon AS income_icon, t.fixed_item_id, t.note, t.fixed_override, t.processed_date,
+  NULLIF(t.raw->'dealData'->>'interestAmount', '')::numeric AS interest`;
 const TX_JOINS = `LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
   LEFT JOIN users u ON u.id = t.categorized_by LEFT JOIN income_sources isrc ON isrc.id = t.income_source_id`;
 

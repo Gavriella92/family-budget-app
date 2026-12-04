@@ -908,7 +908,7 @@ function fixedExtraRow(t) {
 function miniRow(t, canFix = false) {
   const amt = t.exclude_reason === 'income' ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const sub = [dayLabel(t.shown_date || t.txn_date), t.memo && t.memo.length < 40 ? t.memo : null, source(t)].filter(Boolean).join(' · ');
-  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}</div>
+  return `<a class="mini" href="#tx/${t.id}"><div class="d"><div class="t">${esc(txName(t))}${t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : ''}${interestPill(t)}</div>
     ${origLine(t)}${noteLine(t)}<div class="s">${esc(sub)}</div></div>${canFix ? `<button class="fixbtn" data-addfixed="${t.id}" type="button">➕ קבוע</button>` : ''}<div class="a num ${amt < 0 ? 'refund' : ''}">${amt < 0 ? '+' : ''}${ils(amt)}</div></a>`;
 }
 
@@ -1020,6 +1020,9 @@ function txTile(t) {
   return `<div class="tile" style="background:${tileColor(top?.id)}">${esc(t.category_icon || top?.icon || '❓')}</div>`;
 }
 
+/** A payment that carries interest (a "קרדיט" installment deal) */
+const interestPill = (t) => (Number(t.interest) > 0 ? `<span class="pill int" title="ריבית בתשלום הזה: ₪${Number(t.interest).toFixed(2)}">💸 ריבית</span>` : '');
+
 /** A line's name: its fixed payment's name when the family gave one ("נטפליקס"), else the card text */
 const txName = (t) => t.display_name || t.description;
 
@@ -1054,6 +1057,7 @@ function txRow(t) {
   const pills = [
     t.status === 'pending' ? '<span class="pill gray">ממתינה</span>' : '',
     t.installment_total ? `<span class="pill gray">${t.installment_number}/${t.installment_total}</span>` : '',
+    interestPill(t),
     t.is_estimate ? '<span class="pill gray">משוער</span>' : '',
   ].join('');
   return `<a class="tx ${t.excluded && !isIncome ? 'dim' : ''}" href="#tx/${t.id}">${txTile(t)}
