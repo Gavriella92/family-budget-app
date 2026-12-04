@@ -592,18 +592,10 @@ function fixedItemRow(i) {
   return many ? `<div class="fi-wrap">${row}<div class="fi-lines" hidden></div></div>` : row;
 }
 
-// "N/M שולמו" only when all of it already left the bank; card purchases not yet charged → "חויבו" + 💳 ₪X יורד ב־date
+// "שולמו" only when all of it already left the bank; a card purchase not yet charged → "חויבו"
 function cntFlag(items) {
   const done = items.filter((i) => i.status === 'paid');
-  const onCard = done.filter((i) => i.paid_state === 'card');
-  const word = onCard.length ? 'חויבו' : 'שולמו';
-  let card = '';
-  if (onCard.length) {
-    const dates = [...new Set(onCard.map((i) => i.bank_date).filter(Boolean))].sort();
-    const amt = onCard.reduce((a, i) => a + (i.paid || 0), 0);
-    card = `<span class="cnt">💳 ${ils(amt)} יורד ${dates.length === 1 ? `ב־${dm(dates[0])}` : 'בחיוב הקרוב'}</span>`;
-  }
-  return `<span class="cnt">${done.length}/${items.length} ${word}</span>${card}`;
+  return `<span class="cnt">${done.length}/${items.length} ${done.some((i) => i.paid_state === 'card') ? 'חויבו' : 'שולמו'}</span>`;
 }
 function subRow({ key, icon, name, amount, budget, query, lines, income, items = [], note = '' }) {
   const p = budget ? (amount / budget) * 100 : 0;
