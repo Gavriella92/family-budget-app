@@ -1328,7 +1328,7 @@ async function screenClassify() {
         <div class="top-row">
           <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>${origLine(t)}
             <div class="s">${esc([dayLabel(t.txn_date), source(t), t.memo].filter(Boolean).join(' · '))}</div></a>
-          <div class="amt num">${ils(t.budget_amount)}</div>
+          ${Number(t.budget_amount) < 0 ? `<div class="amt num" style="color:var(--green)">+${ils(t.budget_amount)}<small style="display:block;font-size:11px;font-weight:600;text-align:left">זיכוי</small></div>` : `<div class="amt num">${ils(t.budget_amount)}</div>`}
         </div>
         <button class="note-btn" type="button" data-note="${t.id}">${t.note ? `📝 ${esc(t.note)}` : '📝 להוסיף הערה – על מה זה היה?'}</button>
         ${t.to_confirm ? `<div class="confirmrow"><span>${esc(t.category_icon || '🛍️')} נספר ב„${esc(t.category_name)}” – נכון?</span>
@@ -1401,7 +1401,7 @@ function dealCard(d) {
 async function screenTx(id) {
   const { transaction: t, details, deal, canRemember, p2p, fixed, similar = [] } = await api(`/api/transactions/${id}`);
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
-  const isCredit = Number(t.charged_amount) > 0 && isBank(t.provider);
+  const isCredit = Number(t.charged_amount) > 0 && (isBank(t.provider) || t.exclude_reason === 'income');
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
   const reasons = { card_settlement: 'חיוב כרטיס מרוכז', income: 'הכנסה', internal_transfer: 'העברה בין החשבונות שלנו', user: 'סומן ידנית', cancelled: 'העסקה בוטלה – חברת האשראי כבר לא מציגה אותה' };
   const detailsHtml = details?.length ? `<details class="card details"><summary>פרטים נוספים מ${esc(providerLabel(t.provider))}</summary>
@@ -2061,15 +2061,40 @@ async function boot() {
   $avatar.onclick = () => { location.hash = '#settings'; };
   await Promise.all([loadCategories(), loadSettings()]);
   month = openM;
-  render();
+  if (!(await pendingNav())) render();
   updateSyncChip();
 }
 
+// A tapped notification: the service worker leaves its address; go there once (within a minute)
+async function pendingNav() {
+  try {
+    if (!('caches' in window)) return false;
+    const c = await caches.open('nav');
+    const r = await c.match('/__pending_nav');
+    if (!r) return false;
+    await c.delete('/__pending_nav');
+    const { url, t } = await r.json();
+    if (Date.now() - t > 60000) return false;
+    const u = new URL(url, location.origin);
+    if (u.origin !== location.origin || !u.hash || u.hash === location.hash) return false;
+    location.hash = u.hash;
+    return true;
+  } catch { return false; }
+}
+
 window.addEventListener('hashchange', render);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { render(); updateSyncChip(); } });
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !me) return;
+  if (await pendingNav()) return; // hashchange renders
+  render(); updateSyncChip();
+});
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');
-  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'navigate') location.href = e.data.url; });
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type !== 'navigate') return;
+    caches?.open('nav').then((c) => c.delete('/__pending_nav')).catch(() => {});
+    location.href = e.data.url;
+  });
 }
 (async () => {
   const code = (location.hash.match(/^#code=([\w-]+)/) || [])[1];

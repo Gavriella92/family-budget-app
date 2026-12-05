@@ -757,3 +757,13 @@ test('a fixed payment set to "paid by card" is expected in the next card charge,
   await pool.query(`DELETE FROM app_meta WHERE key='month_mode'`);
   await pool.end();
 });
+
+test('a credit from the card company itself is "other income", a shop refund stays in its category', { skip: !url }, async () => {
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, charged_amount)
+    VALUES ('max','7127','cc-credit','completed','2026-08-03T10:00:00Z','מקס',45.51,53.7),
+           ('max','7127','cc-shop','completed','2026-08-03T10:00:00Z','מקס סטוק',80,80)`);
+  await classify(pool, { sinceDays: 3650 });
+  const r = Object.fromEntries((await pool.query(
+    `SELECT dedupe_key, excluded, exclude_reason FROM transactions WHERE dedupe_key LIKE 'cc-%'`)).rows.map((x) => [x.dedupe_key, `${x.excluded}:${x.exclude_reason}`]));
+  assert.deepEqual(r, { 'cc-credit': 'true:income', 'cc-shop': 'false:null' });
+});

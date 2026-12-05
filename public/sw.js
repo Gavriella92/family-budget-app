@@ -21,6 +21,9 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = new URL(event.notification.data?.url || '/#home', self.location.origin).href;
   event.waitUntil((async () => {
+    // The Android app opens on its home screen whatever we ask for – leave the address where
+    // the page will look for it when it starts (or comes back to the front)
+    try { await (await caches.open('nav')).put('/__pending_nav', new Response(JSON.stringify({ url, t: Date.now() }))); } catch { /* ignore */ }
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) {
       if (new URL(w.url).origin === self.location.origin) {

@@ -216,6 +216,8 @@ function internalTransferRegex() {
  * Lines excluded by the sync itself (card settlements, bank income) stay excluded.
  */
 // Money into the bank that is ours moving around, not income.
+// A credit from the card company itself (benefit, fee refund) – not a refund of a purchase
+export const CARD_COMPANY_CREDIT = /^\s*(מקס|max|כאל|cal|ישראכרט|isracard|אמריקן אקספרס|american express|דיינרס|diners)\s*($|[-–:])/i;
 const BUILTIN_INTERNAL_IN = /מפייבוקס שלי|מביט שלי|מחשבון חיסכון|פירעון פיקדון|פרעון פקדון/;
 
 /**
@@ -349,6 +351,10 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
         next.exclude_reason = 'income';
         next.income_source_id = matchIncomeSource(sources, row);
       }
+    } else if (!isBank && charged > 0 && CARD_COMPANY_CREDIT.test(row.description)) {
+      // the card company credited us: "הכנסות אחרות", never an expense category
+      next.excluded = true;
+      next.exclude_reason = 'income';
     } else if (isBank && charged < 0 && settlement.test(row.description)) {
       next.excluded = true;
       next.exclude_reason = 'card_settlement';

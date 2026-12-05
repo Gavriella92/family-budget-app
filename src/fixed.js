@@ -391,9 +391,9 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   // card charges that haven't left the bank, by charge date (only those until the end of the month)
   const { rows: cards } = await pool.query(
     `SELECT (COALESCE(CASE WHEN processed_date > now() THEN processed_date END, budget_date) AT TIME ZONE 'Asia/Jerusalem')::date::text AS d,
-            SUM(budget_amount)::numeric(12,2) AS amount, COUNT(*)::int AS n
+            SUM(CASE WHEN excluded THEN -charged_amount ELSE budget_amount END)::numeric(12,2) AS amount, COUNT(*)::int AS n
        FROM transactions
-      WHERE provider !~ '${BANK_SQL_RE}' AND NOT excluded AND budget_amount IS NOT NULL
+      WHERE provider !~ '${BANK_SQL_RE}' AND ((NOT excluded AND budget_amount IS NOT NULL) OR exclude_reason = 'income')
         AND (status = 'pending' OR processed_date > now())
       GROUP BY 1 ORDER BY 1`);
   const soon = cards.filter((c) => c.d < todayStr);
