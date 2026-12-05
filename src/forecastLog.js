@@ -1,0 +1,121 @@
+// "צפוי להישאר" history: every time the month's bottom line moves, write down which parts moved and why.
+// A snapshot of the breakdown is kept per month; the next look (a sync, or opening the app) compares to it.
+import { monthForecast } from './fixed.js';
+
+const r2 = (x) => Math.round(Number(x) * 100) / 100;
+const MONTH = `date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem'`;
+const n = (x) => `₪${Math.round(Math.abs(Number(x))).toLocaleString('he-IL')}`;
+
+/** The month's forecast as named parts (+ income, − expenses), plus what is needed to explain a change. */
+export async function forecastParts(pool, fc, when) {
+  const parts = {};
+  for (const l of fc.income.lines) parts[`inc:${l.name}`] = { kind: 'inc', icon: l.icon || '💰', name: l.name, value: r2(l.value), arrived: l.arrived, expected: l.expected, actual: l.actual };
+  const other = (await pool.query(
+    `SELECT id, description, charged_amount FROM transactions WHERE excluded AND exclude_reason = 'income' AND income_source_id IS NULL
+        AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when])).rows;
+  parts['inc:other'] = { kind: 'inc-other', icon: '➕', name: 'הכנסות אחרות', value: r2(fc.income.other),
+    lines: other.map((t) => ({ id: String(t.id), d: t.description, a: Number(t.charged_amount) })) };
+  let itemsPaid = 0;
+  for (const i of fc.fixedParts || []) {
+    parts[`fix:${i.id}`] = { kind: 'fix', icon: '🧾', name: i.name, value: r2(i.value), paid: i.paid, expected: i.expected };
+    if (i.paid !== null) itemsPaid += Number(i.paid);
+  }
+  parts['fix:other'] = { kind: 'fix-other', icon: '🧾', name: 'חיובים נוספים בקבועים', value: r2(fc.fixed.actual - itemsPaid) };
+  for (const c of fc.categories) parts[`cat:${c.id}`] = { kind: 'cat', icon: c.icon || '🛒', name: c.name, value: r2(c.value), spent: r2(c.spent), budget: c.budget };
+  return { left: r2(fc.left), cardsOpen: fc.cardsOpen, parts };
+}
+
+/** Why one part moved (exported for tests). Returns null when it didn't. */
+export function explainPart(key, a, b, { closed = false } = {}) {
+  const was = a ? a.value : 0;
+  const now = b ? b.value : 0;
+  const diff = r2(now - was);
+  if (Math.abs(diff) < 1) return null;
+  const p = b || a;
+  const isInc = p.kind === 'inc' || p.kind === 'inc-other';
+  const delta = isInc ? diff : -diff; // effect on "צפוי להישאר"
+  let why;
+  if (p.kind === 'inc') {
+    if (!a) why = 'מקור הכנסה חדש';
+    else if (!b) why = 'מקור ההכנסה הוסר';
+    else if (!a.arrived && b.arrived) why = b.expected ? `נכנס ${n(now)} במקום ${n(b.expected)} שציפינו` : `נכנס ${n(now)}`;
+    else if (a.arrived && b.arrived) why = `הסכום שנכנס השתנה מ־${n(was)} ל־${n(now)}`;
+    else if (a.arrived && !b.arrived) why = 'ההכנסה שויכה למקום אחר';
+    else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
+  } else if (p.kind === 'inc-other') {
+    const seen = new Set((a?.lines || []).map((l) => l.id));
+    const fresh = (b?.lines || []).filter((l) => !seen.has(l.id));
+    why = fresh.length
+      ? `${diff > 0 ? 'הכנסה לא צפויה' : 'שינוי בהכנסות'}: ${fresh.map((l) => `${l.d} ${n(l.a)}`).join(', ')}`
+      : diff > 0 ? 'הכנסה נוספת שלא הייתה צפויה' : 'הכנסה הועברה למקור אחר או סומנה „לא הכנסה”';
+  } else if (p.kind === 'fix') {
+    if (!a) why = `תשלום קבוע חדש · ${n(now)}`;
+    else if (!b) why = 'התשלום הקבוע הוסר מהרשימה';
+    else if (a.paid === null && b.paid !== null) why = b.expected ? `ירד ${n(b.paid)} במקום ${n(b.expected)} שציפינו` : `ירד ${n(b.paid)}`;
+    else if (a.paid !== null && b.paid !== null) why = `החיוב השתנה מ־${n(a.paid)} ל־${n(b.paid)}`;
+    else if (now === 0) why = closed ? 'נספר בחודש אחר / כבר לא צפוי החודש' : 'כבר לא צפוי החודש';
+    else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
+  } else if (p.kind === 'fix-other') {
+    why = diff > 0 ? 'חיוב בקבועים שלא שייך לתשלום קבוע ברשימה' : 'חיוב בקבועים הועבר או בוטל';
+  } else {
+    // a budget category: counted as max(budget, spent) while the card bill is open
+    if (!a) why = 'קטגוריה חדשה';
+    else if (!b) why = 'הקטגוריה הוסרה';
+    else if (a.budget !== b.budget) why = b.budget === null ? 'התקציב בוטל' : a.budget === null ? `נקבע תקציב ${n(b.budget)}` : `התקציב שונה מ־${n(a.budget)} ל־${n(b.budget)}`;
+    else if (closed) why = 'חיוב הכרטיס של החודש נסגר – מה שנשאר בתקציב כבר לא יוצא';
+    else if (b.budget !== null && b.spent > b.budget && diff > 0) why = `חריגה מהתקציב · ירד ${n(b.spent)} מתוך ${n(b.budget)}`;
+    else if (diff < 0) why = 'הוצאה הועברה לקטגוריה אחרת או זוכתה';
+    else why = `ירד ${n(b.spent)}`;
+  }
+  return { key, icon: p.icon, name: p.name, delta: r2(delta), why };
+}
+
+/** Compare the month's forecast with its last snapshot; write the change (if any) and the new snapshot. */
+export async function recordForecast(pool, fc, when) {
+  if (!fc?.future) return null;
+  const snap = await forecastParts(pool, fc, when);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`forecast:${fc.month}`]);
+    const prev = (await client.query('SELECT "left", parts FROM forecast_snaps WHERE month=$1', [fc.month])).rows[0];
+    let change = null;
+    if (prev && Math.abs(Number(prev.left) - snap.left) >= 1) {
+      const closed = prev.parts.cardsOpen === true && snap.cardsOpen === false;
+      const keys = new Set([...Object.keys(prev.parts.parts || {}), ...Object.keys(snap.parts)]);
+      const items = [...keys].map((k) => explainPart(k, prev.parts.parts?.[k], snap.parts[k], { closed })).filter(Boolean)
+        .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
+      change = (await client.query('INSERT INTO forecast_changes (month, before, after, items) VALUES ($1, $2, $3, $4) RETURNING id, at',
+        [fc.month, prev.left, snap.left, JSON.stringify(items)])).rows[0];
+    }
+    const stored = { cardsOpen: snap.cardsOpen, parts: snap.parts };
+    if (!prev || change || JSON.stringify(prev.parts) !== JSON.stringify(stored)) {
+      await client.query(`INSERT INTO forecast_snaps (month, at, "left", parts) VALUES ($1, now(), $2, $3)
+        ON CONFLICT (month) DO UPDATE SET at=now(), "left"=EXCLUDED."left", parts=EXCLUDED.parts`, [fc.month, snap.left, JSON.stringify(stored)]);
+    }
+    await client.query('COMMIT');
+    return change;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** The open month(s) after a sync: so a change gets the sync's time even if nobody opens the app. */
+export async function recordAfterSync(pool) {
+  const { budgetContext, openMonth } = await import('./classify.js');
+  const ctx = await budgetContext(pool);
+  const om = openMonth(ctx);
+  const cal = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  for (const mo of [...new Set([cal, om])]) {
+    const when = new Date(`${mo}-15T12:00:00+02:00`);
+    await recordForecast(pool, await monthForecast(pool, when, { currentMonth: om }), when);
+  }
+}
+
+export async function forecastLog(pool, month) {
+  return (await pool.query('SELECT id, at, before, after, items FROM forecast_changes WHERE month=$1 ORDER BY at DESC, id DESC LIMIT 100', [month])).rows
+    .map((r) => ({ id: r.id, at: r.at, before: Number(r.before), after: Number(r.after), delta: r2(Number(r.after) - Number(r.before)), items: r.items }));
+}

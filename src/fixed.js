@@ -181,6 +181,9 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
     income: { total: incomeTotal, lines: incomeLines, other: otherIncome },
     fixed: { actual: fixedActual, pending: fixedPending, pendingItems: pendingItems.map((i) => ({ name: i.name, expected: i.expected, day: i.expected_day })), total: r2(fixedActual + fixedPending) },
     categories: others,
+    // each fixed payment's share (paid, or still expected) – for the "what changed" log
+    fixedParts: items.map((i) => ({ id: i.id, name: i.name, expected: i.expected, paid: i.status === 'paid' ? i.paid : null,
+      value: i.status === 'paid' ? i.paid : pendingItems.includes(i) ? i.expected : 0 })),
     expenses,
     left: r2(incomeTotal - expenses),
   };

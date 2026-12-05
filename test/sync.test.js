@@ -767,3 +767,26 @@ test('a credit from the card company itself is "other income", a shop refund sta
     `SELECT dedupe_key, excluded, exclude_reason FROM transactions WHERE dedupe_key LIKE 'cc-%'`)).rows.map((x) => [x.dedupe_key, `${x.excluded}:${x.exclude_reason}`]));
   assert.deepEqual(r, { 'cc-credit': 'true:income', 'cc-shop': 'false:null' });
 });
+
+test('forecast log: a change to "צפוי להישאר" is written with its reasons', { skip: !url }, async () => {
+  const { recordForecast, forecastLog, explainPart } = await import('../src/forecastLog.js');
+  const fc = (o = {}) => ({
+    month: '2031-05', future: true, cardsOpen: true, left: 1000,
+    income: { lines: [{ name: 'משכורת', icon: '💼', value: 10000, arrived: false, expected: 10000, actual: 0 }], other: 0 },
+    fixedParts: [{ id: 1, name: 'ביטוח', expected: 142, paid: null, value: 142 }],
+    fixed: { actual: 0 },
+    categories: [{ id: 5, name: 'סופר', icon: '🛒', spent: 4000, budget: 5000, value: 5000 }],
+    ...o,
+  });
+  const when = new Date('2031-05-15T12:00:00+02:00');
+  assert.equal(await recordForecast(pool, fc(), when), null); // first look: just remembered
+  assert.equal(await recordForecast(pool, fc(), when), null); // nothing moved
+  await recordForecast(pool, fc({ left: 830, fixedParts: [{ id: 1, name: 'ביטוח', expected: 142, paid: 172, value: 172 }], fixed: { actual: 172 },
+    categories: [{ id: 5, name: 'סופר', icon: '🛒', spent: 5140, budget: 5000, value: 5140 }] }), when);
+  const [c] = await forecastLog(pool, '2031-05');
+  assert.equal(c.delta, -170);
+  assert.deepEqual(c.items.map((i) => [i.name, i.delta]), [['סופר', -140], ['ביטוח', -30]]);
+  assert.match(c.items[0].why, /חריגה/);
+  assert.match(c.items[1].why, /במקום/);
+  assert.match(explainPart('cat:5', { kind: 'cat', value: 1300, spent: 200, budget: 1300 }, { kind: 'cat', value: 1500, spent: 200, budget: 1500 }).why, /התקציב שונה/);
+});

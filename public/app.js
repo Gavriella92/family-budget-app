@@ -180,6 +180,7 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
     <div class="h-k">${monthLabel(month)} · ${future ? 'צפי לחודש' : 'סיכום החודש'}</div>
     <div class="h-v num ${left < 0 ? 'neg' : 'pos'}">${head} ${ils(Math.abs(left))}</div>
     <div class="h-split">נכנס <b class="num">${ils(income)}</b> · יוצא <b class="num">${ils(out)}</b></div>
+    ${future && f?.last_change ? `<button type="button" class="fc-last" id="fcLog">${f.last_change.delta > 0 ? '📈' : '📉'} <b dir="ltr" class="num ${f.last_change.delta > 0 ? 'pos' : 'neg'}">${sign(f.last_change.delta)}${ils(f.last_change.delta)}</b> ${whenShort(f.last_change.at)} · מה השתנה ‹</button>` : ''}
     ${budgetTile || incomeTile ? `<div class="mtiles">${budgetTile}${incomeTile}</div>` : ''}
     <div class="mc-secs">
       ${section('mc-inc', '💼', 'הכנסות', ils(income), incSoon > 0.5 ? `נכנס <span class="num">${ils(incIn)}</span> · צפוי <span class="num">${ils(incSoon)}</span>` : '', incBody)}
@@ -188,6 +189,26 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
       <div class="brow total ${left < 0 ? 'neg' : 'good'}"><span>${future ? '= צפוי להישאר' : '= נשאר'}</span><b class="num">${sign(left)}${ils(Math.abs(left))}</b></div>
     </div>
   </div>`;
+}
+
+const whenShort = (iso) => {
+  const t = new Date(iso).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
+  const d = dayLabel(iso);
+  return d === 'היום' || d === 'אתמול' ? `${d} ${t}` : `ב־${dm(ilDate(iso))}`;
+};
+/** What moved "צפוי להישאר" this month, newest first */
+async function forecastLogSheet(mo) {
+  const { changes } = await api(`/api/forecast-log?month=${mo}`);
+  const sign = (x) => (x < 0 ? '−' : '+');
+  openSheet(`<h3>מה שינה את „צפוי להישאר”</h3>
+    <div class="hint" style="margin-top:-4px">${monthLabel(mo)} · כל שינוי במספר, ומה גרם לו</div>
+    <div class="fc-log">${changes.map((c) => `<div class="fc-ch">
+        <div class="fc-h"><span>${whenShort(c.at)}</span><span class="muted">מ־<span class="num">${ils(c.before)}</span> ל־<span class="num">${ils(c.after)}</span></span>
+          <b class="num ${c.delta > 0 ? 'pos' : 'neg'}">${sign(c.delta)}${ils(c.delta)}</b></div>
+        ${c.items.map((i) => `<div class="fc-it"><span class="e">${esc(i.icon || '')}</span><span class="t"><b>${esc(i.name)}</b><small>${esc(i.why)}</small></span>
+          <span class="num ${i.delta > 0 ? 'pos' : 'neg'}">${sign(i.delta)}${ils(i.delta)}</span></div>`).join('')}
+      </div>`).join('') || '<div class="muted" style="padding:10px 0">עוד לא היו שינויים</div>'}</div>
+    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
 }
 
 // ---------- login ----------
@@ -422,6 +443,7 @@ async function screenHome() {
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
     <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>`;
+  document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
 
   bindMonthPicker(isNow);
   document.getElementById('bannerPush')?.addEventListener('click', async () => { await enablePush(); render(); });

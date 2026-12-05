@@ -513,7 +513,20 @@ async function api(req, res, url, user) {
     const ctx = await budgetContext(pool);
     const opts = { currentMonth: openMonth(ctx) };
     if (p === '/api/fixed') return send(res, 200, { items: await fixedStatus(pool, monthParam(url), opts) });
-    return send(res, 200, await monthForecast(pool, monthParam(url), opts));
+    const when = monthParam(url);
+    const fc = await monthForecast(pool, when, opts);
+    try {
+      const { recordForecast, forecastLog } = await import('../forecastLog.js');
+      await recordForecast(pool, fc, when);
+      fc.last_change = (await forecastLog(pool, fc.month))[0] || null;
+    } catch (e) { console.error('forecast log:', e.message); }
+    return send(res, 200, fc);
+  }
+  if (p === '/api/forecast-log' && m === 'GET') {
+    const { forecastLog } = await import('../forecastLog.js');
+    const mo = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : null;
+    if (!mo) return send(res, 400, { error: 'month' });
+    return send(res, 200, { changes: await forecastLog(pool, mo) });
   }
   if (p === '/api/fixed-items' && m === 'POST') {
     const b = await readJson(req);

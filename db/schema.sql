@@ -189,3 +189,20 @@ CREATE TABLE IF NOT EXISTS widget_tokens (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_used   TIMESTAMPTZ
 );
+
+-- "צפוי להישאר" history: the last breakdown per month, and every change to the bottom line with its reasons
+CREATE TABLE IF NOT EXISTS forecast_snaps (
+  month   TEXT PRIMARY KEY,                -- YYYY-MM
+  at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  "left"  NUMERIC(12,2) NOT NULL,
+  parts   JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS forecast_changes (
+  id      SERIAL PRIMARY KEY,
+  month   TEXT NOT NULL,
+  at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  before  NUMERIC(12,2) NOT NULL,
+  after   NUMERIC(12,2) NOT NULL,
+  items   JSONB NOT NULL                   -- [{ icon, name, delta, why }]
+);
+CREATE INDEX IF NOT EXISTS forecast_changes_month ON forecast_changes (month, at DESC);
