@@ -59,6 +59,10 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
       if (d.added) log(`Fixed payments: ${d.added} new`);
     } catch (e) { log(`Fixed-payment detection failed: ${e.message}`); }
     try {
+      const { autoLink } = await import('./planned.js');
+      await autoLink(pool);
+    } catch (e) { log(`Planned-expense linking failed: ${e.message}`); }
+    try {
       const { recordAfterSync } = await import('./forecastLog.js');
       await recordAfterSync(pool);
     } catch (e) { log(`Forecast log failed: ${e.message}`); }

@@ -208,3 +208,21 @@ CREATE TABLE IF NOT EXISTS forecast_changes (
 CREATE INDEX IF NOT EXISTS forecast_changes_month ON forecast_changes (month, at DESC);
 -- rebuilt afterwards from the lines' dates (src/cli/backfill-forecast-log.js), not recorded live
 ALTER TABLE forecast_changes ADD COLUMN IF NOT EXISTS restored BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- One-time expenses the family knows are coming ("טיול בני עקיבא ₪420 בדצמבר"), counted in the
+-- month's forecast until the charge arrives and is linked (by keyword, or confirmed by amount).
+CREATE TABLE IF NOT EXISTS planned_items (
+  id                   SERIAL PRIMARY KEY,
+  name                 TEXT NOT NULL,
+  amount               NUMERIC(12,2) NOT NULL,
+  month                TEXT NOT NULL,                 -- YYYY-MM it is planned for
+  expected_date        DATE,
+  keyword              TEXT,                          -- given, or learned from the linked charge
+  tx_id                BIGINT REFERENCES transactions(id) ON DELETE SET NULL,
+  prev_category_id     INT,                           -- the linked charge's category before, to undo
+  prev_category_source TEXT,
+  rejected             BIGINT[] NOT NULL DEFAULT '{}', -- charges the family said are not it
+  created_by           INT,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS planned_items_month ON planned_items (month);

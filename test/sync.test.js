@@ -790,3 +790,29 @@ test('forecast log: a change to "צפוי להישאר" is written with its reas
   assert.match(c.items[1].why, /במקום/);
   assert.match(explainPart('cat:5', { kind: 'cat', value: 1300, spent: 200, budget: 1300 }, { kind: 'cat', value: 1500, spent: 200, budget: 1500 }).why, /התקציב שונה/);
 });
+
+test('planned one-time expense: counted until its charge comes, suggested by amount, linked and learned', { skip: !url }, async () => {
+  const P = await import('../src/planned.js');
+  const { monthForecast } = await import('../src/fixed.js');
+  const when = new Date('2031-03-15T12:00:00+02:00');
+  const id = await P.createPlanned(pool, { name: 'טיול בני עקיבא', amount: 420, month: '2031-03' });
+  let fc = await monthForecast(pool, when, { currentMonth: '2031-03' });
+  assert.equal(fc.planned.open, 420);
+  const before = fc.left;
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, charged_amount)
+    VALUES ('hapoalim','1','pl-1','completed','2031-03-10T10:00:00+02:00','BNEI AKIVA TRIP',-440,-440),
+           ('hapoalim','1','pl-2','completed','2031-03-11T10:00:00+02:00','שופרסל',-900,-900)`);
+  await classify(pool, { sinceDays: 3650 });
+  const sg = await P.suggestions(pool);
+  assert.deepEqual(sg.map((x) => x.tx.description), ['BNEI AKIVA TRIP']); // within 15%, the supermarket is not
+  await P.linkPlanned(pool, id, sg[0].tx.id);
+  const it = (await pool.query('SELECT keyword FROM planned_items WHERE id=$1', [id])).rows[0];
+  assert.equal(it.keyword, 'BNEI');
+  fc = await monthForecast(pool, when, { currentMonth: '2031-03' });
+  assert.equal(fc.planned.open, 0);
+  assert.equal(fc.planned.spent, 440);
+  assert.equal(Math.round(before - fc.left), 20); // the charge came out 20 more than planned (the supermarket stays within its budget)
+  // undo: back to where it was, and it isn't offered again
+  await P.unlinkPlanned(pool, id);
+  assert.equal((await P.suggestions(pool)).length, 0);
+});

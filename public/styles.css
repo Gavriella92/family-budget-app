@@ -591,3 +591,10 @@ button.fx-gh { width: 100%; border: 0; background: none; font: inherit; color: v
 .fc-it .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fc-it .t small { color: var(--muted); font-size: 12px; }
 .fc-it .num { font-weight: 700; white-space: nowrap; }
+/* planned one-time expenses */
+button.brow.plan-row { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: right; cursor: pointer; border-radius: 12px; }
+button.brow.plan-row:active { background: var(--bg2); }
+.pick-list { max-height: 55vh; overflow-y: auto; margin: 4px 0 10px; }
+.mc-add { display: block; width: 100%; margin-top: 10px; border: 1.5px dashed var(--line); background: none; border-radius: 16px; padding: 10px 12px; font: inherit; font-size: 14px; font-weight: 700; color: var(--brand, #6c7cff); cursor: pointer; text-align: center; }
+.mc-add small { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+.plan-q .confirmrow { flex-wrap: wrap; }

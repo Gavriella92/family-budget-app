@@ -21,6 +21,12 @@ export async function forecastParts(pool, fc, when) {
     if (i.paid !== null) itemsPaid += Number(i.paid);
   }
   parts['fix:other'] = { kind: 'fix-other', icon: '🧾', name: 'חיובים נוספים בקבועים', value: r2(fc.fixed.actual - itemsPaid) };
+  let linkedHere = 0;
+  for (const pl of fc.planned?.items || []) {
+    parts[`plan:${pl.id}`] = { kind: 'plan', icon: '🗓️', name: pl.name, value: r2(pl.open + pl.counted), linked: pl.linked, amount: pl.amount, txAmount: pl.tx_amount };
+    linkedHere += pl.counted;
+  }
+  if (fc.planned) parts['plan:other'] = { kind: 'plan-other', icon: '🗓️', name: 'הוצאות מתוכננות', value: r2(fc.planned.spent - linkedHere) };
   for (const c of fc.categories) parts[`cat:${c.id}`] = { kind: 'cat', icon: c.icon || '🛒', name: c.name, value: r2(c.value), spent: r2(c.spent), budget: c.budget };
   return { left: r2(fc.left), cardsOpen: fc.cardsOpen, parts };
 }
@@ -55,6 +61,14 @@ export function explainPart(key, a, b, { closed = false } = {}) {
     else if (a.paid !== null && b.paid !== null) why = `החיוב השתנה מ־${n(a.paid)} ל־${n(b.paid)}`;
     else if (now === 0) why = closed ? 'נספר בחודש אחר / כבר לא צפוי החודש' : 'כבר לא צפוי החודש';
     else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
+  } else if (p.kind === 'plan') {
+    if (!a) why = `הוצאה מתוכננת חדשה · ${n(b.amount)}`;
+    else if (!b) why = 'ההוצאה המתוכננת נמחקה';
+    else if (!a.linked && b.linked) why = now ? `החיוב הגיע: ${n(b.txAmount)} במקום ${n(a.amount)} שתוכנן` : 'החיוב הגיע ונספר בחודש אחר';
+    else if (a.linked && !b.linked) why = 'הקישור לחיוב בוטל';
+    else why = `הסכום המתוכנן שונה מ־${n(was)} ל־${n(now)}`;
+  } else if (p.kind === 'plan-other') {
+    why = diff > 0 ? 'חיוב שוייך להוצאה מתוכננת' : 'חיוב הוצא מהוצאות מתוכננות';
   } else if (p.kind === 'fix-other') {
     why = diff > 0 ? 'חיוב בקבועים שלא שייך לתשלום קבוע ברשימה' : 'חיוב בקבועים הועבר או בוטל';
   } else {

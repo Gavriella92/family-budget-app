@@ -146,8 +146,10 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
   // calendar days – salaries, bank debits – are still ahead. It stays a forecast until both end.
   const cardsOpen = month >= nowMonth;
   const future = cardsOpen || month >= ym(new Date());
-  const [summary, income, items, fixedId] = await Promise.all([
-    monthSummary(pool, when), monthIncome(pool, when), fixedStatus(pool, when, opts), fixedParent(pool)]);
+  const { plannedCategoryId, plannedForMonth } = await import('./planned.js');
+  const [summary, income, items, fixedId, plannedId] = await Promise.all([
+    monthSummary(pool, when), monthIncome(pool, when), fixedStatus(pool, when, opts), fixedParent(pool), plannedCategoryId(pool)]);
+  const plans = await plannedForMonth(pool, month, { future });
 
   const incomeLines = income.sources.map((s) => {
     const actual = Number(s.actual);
@@ -165,7 +167,11 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
   const pendingItems = future ? items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected && (cardsOpen || i.via_bank !== false)) : [];
   const fixedPending = r2(pendingItems.reduce((s, i) => s + i.expected, 0));
 
-  const others = summary.filter((c) => c.id !== fixedId).map((c) => {
+  // planned one-time expenses: their own section – charges linked to them, and those still expected
+  const plannedCat = plannedId ? summary.find((c) => c.id === plannedId) : null;
+  const plannedSpent = plannedCat ? Number(plannedCat.spent) : 0;
+  const plannedOpen = r2(plans.reduce((a, p) => a + p.open, 0));
+  const others = summary.filter((c) => c.id !== fixedId && c.id !== plannedId).map((c) => {
     const spent = Number(c.spent);
     const budget = c.budget === null ? null : Number(c.budget);
     // the rest of a budget can still be spent only while the month's card bill is open
@@ -173,7 +179,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
     return { id: c.id, name: c.name, icon: c.icon, spent, budget, value };
   });
   const othersTotal = r2(others.reduce((s, x) => s + x.value, 0));
-  const expenses = r2(fixedActual + fixedPending + othersTotal);
+  const expenses = r2(fixedActual + fixedPending + othersTotal + plannedSpent + plannedOpen);
   return {
     month,
     future,
@@ -181,6 +187,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
     income: { total: incomeTotal, lines: incomeLines, other: otherIncome },
     fixed: { actual: fixedActual, pending: fixedPending, pendingItems: pendingItems.map((i) => ({ name: i.name, expected: i.expected, day: i.expected_day })), total: r2(fixedActual + fixedPending) },
     categories: others,
+    planned: { items: plans, spent: plannedSpent, open: plannedOpen, total: r2(plannedSpent + plannedOpen), categoryId: plannedId },
     // each fixed payment's share (paid, or still expected) – for the "what changed" log
     fixedParts: items.map((i) => ({ id: i.id, name: i.name, expected: i.expected, paid: i.status === 'paid' ? i.paid : null,
       value: i.status === 'paid' ? i.paid : pendingItems.includes(i) ? i.expected : 0 })),
@@ -439,6 +446,15 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
         continue;
       }
       lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late', note: undated ? 'בלי יום קבוע' : undefined });
+    }
+  }
+  // planned one-time expenses still to come: on their date (or the month's end) – card or bank isn't known
+  {
+    const { listPlanned } = await import('./planned.js');
+    for (const p of (await listPlanned(pool, cur)).items.filter((x) => !x.tx_id)) {
+      const d = p.expected_date && p.expected_date >= todayStr ? p.expected_date : (p.expected_date ? todayStr : until);
+      if (d > until) continue;
+      lines.push({ kind: 'planned', icon: '🗓️', name: p.name, amount: -Number(p.amount), date: d, note: 'מתוכנן' });
     }
   }
   // card payments with no charge date of their own join this month's first card charge

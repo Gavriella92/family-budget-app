@@ -102,7 +102,7 @@ function ring(pct, ahead = null) {
  * sides), two tiles (budget used so far, expenses against income) and three sections that open
  * to show where every number comes from – income, fixed, variable.
  */
-function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
+function monthCard({ f, t, inc, toCome, isNow, daysLeft, plan = null }) {
   const future = Boolean(f?.future);
   const varOpen = future && f?.cardsOpen !== false; // budgets can still fill only while the card bill is open
   const sign = (x) => (x < 0 ? '−' : '+');
@@ -185,10 +185,93 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft }) {
     <div class="mc-secs">
       ${section('mc-inc', '💼', 'הכנסות', ils(income), incSoon > 0.5 ? `נכנס <span class="num">${ils(incIn)}</span> · צפוי <span class="num">${ils(incSoon)}</span>` : '', incBody)}
       ${f ? section('mc-fixed', '🧾', 'קבועים', `−${ils(fixedDone + fixedSoon)}`, fixedSoon ? `ירד <span class="num">${ils(fixedDone)}</span> · צפוי <span class="num">${ils(fixedSoon)}</span>` : '', fixedBody) : ''}
+      ${f?.planned && (f.planned.items.length || f.planned.spent || plan?.overdue?.length) ? section('mc-plan', '🗓️', 'מתוכננות', `−${ils(f.planned.total)}`,
+        f.planned.open ? `${f.planned.spent ? `ירד <span class="num">${ils(f.planned.spent)}</span> · ` : ''}צפוי <span class="num">${ils(f.planned.open)}</span>` : '', planBody(f, plan)) : ''}
       ${f ? section('mc-var', '🛒', 'משתנים', `−${ils(varTotal)}`, varOpen && varTotal - varSpent > 0.5 ? `ירד <span class="num">${ils(varSpent)}</span> · עוד בתקציב <span class="num">${ils(varTotal - varSpent)}</span>` : '', varBody) : ''}
       <div class="brow total ${left < 0 ? 'neg' : 'good'}"><span>${future ? '= צפוי להישאר' : '= נשאר'}</span><b class="num">${sign(left)}${ils(Math.abs(left))}</b></div>
     </div>
+    ${future && f?.planned ? '<button type="button" class="mc-add" data-plan-new>＋ הוצאה מתוכננת <small>טיול, מתנה, חידוש מנוי – משהו שיודעים שיגיע החודש</small></button>' : ''}
   </div>`;
+}
+
+/** The planned one-time expenses of the month: still expected ⏳, or charged ✅ */
+function planBody(f, plan) {
+  const items = plan?.items || [];
+  const row = (i, late = false) => {
+    const done = Boolean(i.tx_id);
+    const sub = done ? `ירד ${dayLabel(i.tx_date)} · ${esc(i.tx_description || '')}`
+      : late ? `לא הגיע ב${monthLabel(i.month)}` : i.expected_date ? `צפוי ב־${dm(i.expected_date)}` : 'צפוי החודש';
+    return `<button type="button" class="brow plan-row" data-plan="${i.id}"><span>${done ? '✅' : late ? '⚠️' : '⏳'} ${esc(i.name)} <small class="muted">${sub}</small></span>
+      <b class="num">${ils(done ? i.tx_amount : i.amount)}${done && Math.abs(i.tx_amount - i.amount) >= 1 ? ` <small class="muted">(תוכנן ${ils(i.amount)})</small>` : ''}</b></button>`;
+  };
+  const extra = f.planned.spent - items.filter((i) => i.tx_id).reduce((a, i) => a + (f.planned.items.find((x) => x.id === i.id)?.counted || 0), 0);
+  return `<div class="bank">
+      ${items.map((i) => row(i)).join('')}
+      ${(plan?.overdue || []).map((i) => row(i, true)).join('')}
+      ${extra >= 1 ? `<div class="brow sub"><span>חיובים נוספים שסומנו כמתוכננים</span><b class="num">${ils(extra)}</b></div>` : ''}
+      <div class="muted" style="font-size:12px;padding:6px 4px">עד שהחיוב מגיע נספר הסכום המתוכנן. כשמגיע חיוב בסכום דומה – נשאל ב„לסיווג” אם זה הוא.</div>
+    </div>`;
+}
+
+/** New planned expense, or edit one */
+function planSheet({ item = null, month: mo, onDone }) {
+  formSheet({
+    title: item ? '🗓️ הוצאה מתוכננת' : '🗓️ הוצאה מתוכננת חדשה',
+    intro: item ? '' : 'משהו שיודעים שיגיע החודש – נספר בתחזית עד שהחיוב מגיע',
+    fields: [
+      { name: 'name', label: 'מה זה', value: item?.name || '', placeholder: 'למשל: טיול בני עקיבא', required: true },
+      { name: 'amount', label: 'כמה בערך (₪)', type: 'number', value: item?.amount ?? '', required: true },
+      { name: 'expected_date', label: 'מתי בערך (לא חובה)', type: 'date', value: item?.expected_date || '' },
+      { name: 'keyword', label: 'מילה בשם החיוב (לא חובה)', value: item?.keyword || '', placeholder: 'למשל: עקיבא',
+        hint: 'אם יודעים איך החיוב ייקרא – הוא יקושר לבד. בלי מילה נשאל כשיגיע חיוב בסכום דומה.' },
+    ],
+    submit: item ? 'שמירה' : 'הוספה',
+    onSubmit: async (v) => {
+      const body = { name: v.name, amount: Number(v.amount), expected_date: v.expected_date || null, keyword: v.keyword || null };
+      if (item) await api(`/api/planned/${item.id}`, { method: 'PUT', body });
+      else await api('/api/planned', { method: 'POST', body: { ...body, month: mo } });
+      toast(item ? '🗓️ נשמר' : '🗓️ נוסף לתכנון החודש');
+      onDone?.();
+    },
+  });
+}
+
+/** A planned expense: edit, link its charge, move a late one, delete */
+async function planItemSheet(id, mo, onDone) {
+  const { items, overdue } = await api(`/api/planned?month=${mo}`);
+  const it = [...items, ...overdue].find((x) => String(x.id) === String(id));
+  if (!it) return;
+  const late = it.month < mo && !it.tx_id;
+  const { el, close } = openSheet(`
+    <h3>🗓️ ${esc(it.name)}</h3>
+    <div class="hint" style="margin-top:-4px">תוכנן ל${monthLabel(it.month)} · <span class="num">${ils(it.amount)}</span>${it.expected_date ? ` · ב־${dm(it.expected_date)}` : ''}${it.keyword ? ` · מזהה: „${esc(it.keyword)}”` : ''}</div>
+    ${it.tx_id ? `<a class="card linkrow" href="#tx/${it.tx_id}" data-close><span class="ic">✅</span><span class="lr-t"><b>${esc(it.tx_description)} · <span class="num">${ils(it.tx_amount)}</span></b><small>החיוב ${dayLabel(it.tx_date)}</small></span><span class="chev">‹</span></a>
+      <button class="btn ghost block" type="button" data-unlink>זה לא החיוב הזה – לבטל קישור</button>`
+    : `<button class="btn brand block" type="button" data-pick>🔗 החיוב כבר הגיע – לבחור אותו</button>
+      ${late ? `<button class="btn ghost block" type="button" data-move>להעביר ל${monthLabel(mo)}</button>` : ''}`}
+    <button class="btn ghost block" type="button" data-edit>✏️ עריכה</button>
+    <button class="btn ghost block" style="color:var(--red)" type="button" data-del>🗑 מחיקה</button>
+    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
+  const after = () => { close(); onDone?.(); };
+  el.querySelector('[data-edit]').onclick = () => { close(); setTimeout(() => planSheet({ item: it, month: mo, onDone }), 220); };
+  el.querySelector('[data-del]').onclick = async () => {
+    close();
+    if (!(await confirmSheet({ title: `למחוק את „${it.name}”?`, text: it.tx_id ? 'החיוב יחזור לקטגוריה שהייתה לו.' : 'הוא יצא מהתכנון של החודש.', ok: 'מחיקה', danger: true }))) return;
+    await api(`/api/planned/${it.id}`, { method: 'DELETE' }); toast('🗑 נמחק'); onDone?.();
+  };
+  el.querySelector('[data-unlink]')?.addEventListener('click', async () => { await api(`/api/planned/${it.id}/unlink`, { method: 'POST' }); toast('בוטל'); after(); });
+  el.querySelector('[data-move]')?.addEventListener('click', async () => { await api(`/api/planned/${it.id}`, { method: 'PUT', body: { month: mo } }); toast(`🗓️ עבר ל${monthLabel(mo)}`); after(); });
+  el.querySelector('[data-pick]')?.addEventListener('click', async () => {
+    close();
+    const { candidates } = await api(`/api/planned/${it.id}/candidates`);
+    const s2 = openSheet(`<h3>איזה חיוב זה?</h3>
+      <div class="hint" style="margin-top:-4px">„${esc(it.name)}” · תוכנן <span class="num">${ils(it.amount)}</span> · הקרובים בסכום ראשונים</div>
+      <div class="pick-list">${candidates.map((c) => `<button type="button" class="brow plan-row" data-tx="${c.id}"><span>${esc(c.description)} <small class="muted">${dayLabel(c.txn_date)} · ${esc(source({ provider: c.provider, account_number: c.account_number }))}</small></span><b class="num">${ils(c.amount)}</b></button>`).join('') || '<div class="muted" style="padding:10px 0">אין חיובים מתאימים</div>'}</div>
+      <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+    s2.el.querySelectorAll('[data-tx]').forEach((b) => {
+      b.onclick = async () => { await api(`/api/planned/${it.id}/link`, { method: 'POST', body: { tx_id: Number(b.dataset.tx) } }); toast('🔗 קושר'); s2.close(); onDone?.(); };
+    });
+  });
 }
 
 const whenShort = (iso) => {
@@ -423,6 +506,7 @@ async function screenHome() {
   const [s, inc, waiting, sav, fx, fc] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/income?month=${month}`), countWaiting(),
     api(`/api/savings?month=${month}`).catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
     api(`/api/forecast?month=${month}`).catch(() => null)]);
+  const plan = fc?.future ? await api(`/api/planned?month=${month}`).catch(() => null) : null;
   fixedItems = fx.items;
   // the open month moves on by itself (charge day, new month) – an app left open keeps up
   if (sav?.open_month && sav.open_month !== openM) openM = sav.open_month;
@@ -439,11 +523,13 @@ async function screenHome() {
     ${!Object.keys(PROVIDERS).length ? '<a class="banner warm" href="#accounts"><span class="em">🏦</span><span class="grow">חברו את הבנק וכרטיסי האשראי כדי שההוצאות יופיעו כאן</span><span>‹</span></a>' : ''}
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
-    ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft })}
+    ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft, plan })}
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
     <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>`;
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
+  $app.querySelector('[data-plan-new]')?.addEventListener('click', () => planSheet({ month, onDone: () => render() }));
+  $app.querySelectorAll('[data-plan]').forEach((b) => { b.onclick = () => planItemSheet(b.dataset.plan, month, () => render()); });
 
   bindMonthPicker(isNow);
   document.getElementById('bannerPush')?.addEventListener('click', async () => { await enablePush(); render(); });
@@ -703,7 +789,7 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
     if (f.type === 'select') {
       return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
     }
-    const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : 'text';
+    const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : f.type === 'date' ? 'date' : 'text';
     return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0"' : ''} ${f.required ? 'required' : ''}
       ${f.type === 'password' ? 'autocomplete="new-password" minlength="8"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(f.value ?? '')}"></label>
       ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
@@ -1264,7 +1350,8 @@ async function screenSearch() {
 function chipsFor(txId, selectedId) {
   const sel = selectedId ? categories.find((c) => c.id === selectedId) : null;
   const selTop = sel ? (sel.parent_id ?? sel.id) : null;
-  const tops = topLevel().filter((c) => !c.is_fallback);
+  // "הוצאות מתוכננות" is reached by linking a charge to a plan, not as a category to pick
+  const tops = topLevel().filter((c) => !c.is_fallback && (c.name !== 'הוצאות מתוכננות' || c.id === selTop));
   let html = `<div class="chips">${tops.map((c) =>
     `<button class="chip ${c.id === selTop ? 'on' : ''}" data-tx="${txId}" data-cat="${c.id}"><span class="e">${esc(c.icon || '📁')}</span>${esc(c.name)}</button>`).join('')}
     <button class="chip ghost" data-tx="${txId}" data-exclude="1">🚫 לא לספור</button></div>`;
@@ -1333,13 +1420,44 @@ function bindChips(root, { onDone, rememberFn }) {
 async function waitingList() {
   return (await api('/api/transactions?category=other&recent=1')).transactions;
 }
-async function countWaiting() { return (await waitingList()).length; }
+async function countWaiting() {
+  const [w, sg] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] }))]);
+  return w.length + sg.suggestions.length;
+}
+const planQ = (sg) => `<div class="card qcard plan-q" data-pq="${sg.planned.id}-${sg.tx.id}">
+    <div class="top-row"><a href="#tx/${sg.tx.id}" style="min-width:0"><div class="t">${esc(sg.tx.description)}</div>
+      <div class="s">${esc([dayLabel(sg.tx.txn_date), source({ provider: sg.tx.provider, account_number: sg.tx.account_number })].join(' · '))}</div></a>
+      <div class="amt num">${ils(sg.tx.amount)}</div></div>
+    <div class="confirmrow"><span>🗓️ זו ההוצאה המתוכננת „${esc(sg.planned.name)}” (<span class="num">${ils(sg.planned.amount)}</span>)?</span>
+      <button class="chip on" type="button" data-pyes="${sg.planned.id}" data-ptx="${sg.tx.id}">✓ כן</button>
+      <button class="chip" type="button" data-pno="${sg.planned.id}" data-ptx="${sg.tx.id}">לא</button></div>
+  </div>`;
+function bindPlanQ(root) {
+  const gone = (b) => { b.closest('.plan-q')?.remove(); updateBadge(); if (!document.querySelector('.qcard')) render(); };
+  root.querySelectorAll('[data-pyes]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/planned/${b.dataset.pyes}/link`, { method: 'POST', body: { tx_id: Number(b.dataset.ptx) } });
+      toast('🗓️ קושר להוצאה המתוכננת');
+      document.getElementById(`q${b.dataset.ptx}`)?.remove(); // it no longer waits for a category
+      root.querySelectorAll(`[data-ptx="${b.dataset.ptx}"]`).forEach((x) => x !== b && x.closest('.plan-q')?.remove());
+      gone(b);
+    };
+  });
+  root.querySelectorAll('[data-pno]').forEach((b) => {
+    b.onclick = async () => { await api(`/api/planned/${b.dataset.pno}/reject`, { method: 'POST', body: { tx_id: Number(b.dataset.ptx) } }); gone(b); };
+  });
+}
 
 
 async function screenClassify() {
-  const txs = await waitingList();
+  const [txs, { suggestions: plans }] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] }))]);
   const p2pIds = new Set(txs.filter((t) => /paybox|פייבוקס|(^|[^a-z])bit([^a-z]|$)|(^|\s)ביט(\s|$)/i.test(t.description)).map((t) => String(t.id)));
   const fixedItems = p2pIds.size ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
+  if (!txs.length && plans.length) {
+    $app.innerHTML = `<div id="qlist">${plans.map(planQ).join('')}</div>`;
+    bindPlanQ($app);
+    return;
+  }
   if (!txs.length) {
     $app.innerHTML = '<div class="empty"><span class="big">🎉</span>הכל מסווג!<br><span class="muted">כשתגיע הוצאה שלא זיהינו או שנספרה בבזבוזים, היא תופיע כאן לאישור</span></div>';
     return;
@@ -1347,7 +1465,7 @@ async function screenClassify() {
   $app.innerHTML = `
     <div class="card toggle"><div class="txt">לזכור לפעם הבאה<small>הוצאות הבאות מאותו בית עסק יסווגו לבד</small></div>
       <label class="switch"><input type="checkbox" id="rememberAll" ${rememberDefault ? 'checked' : ''}><span></span></label></div>
-    <div id="qlist">${txs.map((t) => `
+    <div id="qlist">${plans.map(planQ).join('')}${txs.map((t) => `
       <div class="card qcard" id="q${t.id}">
         <div class="top-row">
           <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>${origLine(t)}
@@ -1367,6 +1485,7 @@ async function screenClassify() {
     onDone: removeCard,
   });
   bindFixChips($app, removeCard);
+  bindPlanQ($app);
   $app.querySelectorAll('[data-note]').forEach((b) => {
     b.onclick = () => {
       const t = txs.find((x) => String(x.id) === b.dataset.note);
@@ -1423,7 +1542,7 @@ function dealCard(d) {
 }
 
 async function screenTx(id) {
-  const { transaction: t, details, deal, canRemember, p2p, fixed, similar = [] } = await api(`/api/transactions/${id}`);
+  const { transaction: t, details, deal, canRemember, p2p, fixed, similar = [], plan, openPlans = [] } = await api(`/api/transactions/${id}`);
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && (isBank(t.provider) || t.exclude_reason === 'income');
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
@@ -1451,6 +1570,8 @@ async function screenTx(id) {
     ${!isCredit ? (fixed
       ? `<button class="card linkrow" type="button" id="openFixed"><span class="ic">📌</span><span class="lr-t"><b>תשלום קבוע: ${esc(fixed.name)}</b><small>סכום צפוי, יום בחודש, תת־נושא – לחיצה לעריכה</small></span><span class="chev">‹</span></button>`
       : !p2p ? `<button class="card linkrow" type="button" id="makeFixed"><span class="ic">📌</span><span class="lr-t"><b>להגדיר כתשלום קבוע</b><small>אם זה חיוב שחוזר כל חודש</small></span><span class="chev">‹</span></button>` : '') : ''}
+    ${plan ? `<button class="card linkrow" type="button" id="openPlan"><span class="ic">🗓️</span><span class="lr-t"><b>הוצאה מתוכננת: ${esc(plan.name)}</b><small>תוכנן <span class="num">${ils(plan.amount)}</span> – לחיצה לפרטים</small></span><span class="chev">‹</span></button>`
+      : openPlans.length ? `<div class="card" style="padding:10px 14px 12px"><div class="lbl" style="font-weight:700;margin-bottom:6px">🗓️ זו הוצאה שתכננתם?</div><div class="chips">${openPlans.map((x) => `<button class="chip" type="button" data-linkplan="${x.id}">${esc(x.name)} · <span class="num">${ils(x.amount)}</span></button>`).join('')}</div></div>` : ''}
     ${similar.length ? similarCard(t, similar, fixed) : ''}
     ${detailsHtml}
     ${isCredit ? await incomeChooser(t) : `
@@ -1470,6 +1591,10 @@ async function screenTx(id) {
     if (item) fixedItemSheet({ item, onDone: () => render() });
   });
   document.getElementById('makeFixed')?.addEventListener('click', () => fixedItemSheet({ tx: t, onDone: () => render() }));
+  document.getElementById('openPlan')?.addEventListener('click', () => planItemSheet(plan.id, plan.month, () => render()));
+  $app.querySelectorAll('[data-linkplan]').forEach((b) => {
+    b.onclick = async () => { await api(`/api/planned/${b.dataset.linkplan}/link`, { method: 'POST', body: { tx_id: t.id } }); toast('🗓️ קושר להוצאה המתוכננת'); render(); };
+  });
   $app.querySelector('#moreSimilar')?.addEventListener('click', (e) => { $app.querySelectorAll('.sim-row[hidden]').forEach((r) => { r.hidden = false; }); e.target.remove(); });
   const done = () => { history.length > 1 ? history.back() : (location.hash = '#home'); };
   if (isCredit) {

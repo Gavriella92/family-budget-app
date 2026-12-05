@@ -408,9 +408,53 @@ async function api(req, res, url, user) {
             AND txn_date > now() - interval '400 days'
           ORDER BY txn_date DESC LIMIT 15`, [r.id, r.description])).rows;
     }
+    // a planned one-time expense this charge pays for, or open ones it could be
+    const plan = (await pool.query('SELECT id, name, amount::float AS amount, month FROM planned_items WHERE tx_id=$1', [r.id])).rows[0] || null;
+    const openPlans = plan || Number(r.charged_amount) >= 0 ? [] : (await pool.query(
+      `SELECT id, name, amount::float AS amount, month FROM planned_items WHERE tx_id IS NULL AND NOT ($1::bigint = ANY(rejected))
+          AND to_date(month || '-01', 'YYYY-MM-DD') BETWEEN ($2::timestamptz - interval '45 days') AND ($2::timestamptz + interval '20 days') ORDER BY month, id`,
+      [r.id, r.txn_date])).rows;
     return send(res, 200, { transaction: r, details: rawDetails(raw), deal: dealInfo(r, raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description),
-      fixed: item ? { id: item.id, name: item.name } : null,
+      fixed: item ? { id: item.id, name: item.name } : null, plan, openPlans,
       similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
+  }
+
+  // ----- planned one-time expenses
+  if (p.startsWith('/api/planned')) {
+    const P = await import('../planned.js');
+    if (p === '/api/planned' && m === 'GET') {
+      const mo = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : null;
+      if (!mo) return send(res, 400, { error: 'month' });
+      await P.autoLink(pool);
+      return send(res, 200, await P.listPlanned(pool, mo));
+    }
+    if (p === '/api/planned-suggestions' && m === 'GET') return send(res, 200, { suggestions: await P.suggestions(pool) });
+    const clean = (b) => {
+      const out = {};
+      if ('name' in b) { out.name = String(b.name || '').trim().slice(0, 60); if (!out.name) throw new Error('צריך שם'); }
+      if ('amount' in b) { out.amount = Math.abs(Number(b.amount)); if (!(out.amount > 0)) throw new Error('צריך סכום'); }
+      if ('month' in b) { if (!/^\d{4}-\d{2}$/.test(b.month || '')) throw new Error('חודש לא תקין'); out.month = b.month; }
+      if ('expected_date' in b) out.expected_date = /^\d{4}-\d{2}-\d{2}$/.test(b.expected_date || '') ? b.expected_date : null;
+      if ('keyword' in b) out.keyword = String(b.keyword || '').trim().slice(0, 40) || null;
+      return out;
+    };
+    try {
+      if (p === '/api/planned' && m === 'POST') {
+        const b = clean(await readJson(req));
+        if (!b.name || !b.amount || !b.month) return send(res, 400, { error: 'צריך שם, סכום וחודש' });
+        return send(res, 200, { id: await P.createPlanned(pool, b, user.id) });
+      }
+      const pm = p.match(/^\/api\/planned\/(\d+)(?:\/(link|unlink|reject|candidates))?$/);
+      if (pm) {
+        const id = Number(pm[1]);
+        if (!pm[2] && m === 'PUT') { await P.updatePlanned(pool, id, clean(await readJson(req))); return send(res, 200, { ok: true }); }
+        if (!pm[2] && m === 'DELETE') { await P.deletePlanned(pool, id); return send(res, 200, { ok: true }); }
+        if (pm[2] === 'candidates' && m === 'GET') return send(res, 200, { candidates: await P.candidates(pool, id) });
+        if (pm[2] === 'link' && m === 'POST') { await P.linkPlanned(pool, id, Number((await readJson(req)).tx_id)); return send(res, 200, { ok: true }); }
+        if (pm[2] === 'unlink' && m === 'POST') { await P.unlinkPlanned(pool, id); return send(res, 200, { ok: true }); }
+        if (pm[2] === 'reject' && m === 'POST') { await P.rejectSuggestion(pool, id, Number((await readJson(req)).tx_id)); return send(res, 200, { ok: true }); }
+      }
+    } catch (e) { return send(res, 400, { error: e.message }); }
   }
 
   mm = p.match(/^\/api\/transactions\/(\d+)\/note$/);
