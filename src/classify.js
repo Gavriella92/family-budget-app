@@ -321,13 +321,15 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
     [ids ?? sinceDays],
   );
 
+  // bank income: by arrival day; a credit on a card: the month of the card bill it reduces
+  const incomeDate = (row) => (isBankId(row.provider) ? incomeMonthDate(row.txn_date, shiftDay) : budgetDate(row, ctx));
   let changed = 0;
   for (const row of rows) {
     if (row.exclude_reason === 'cancelled') continue; // a purchase the card company cancelled – left out until it shows up again
     if (row.category_source === 'user') {
       // Set by hand: keep the choice, only refresh which month/amount it counts as.
       const b = budgetFields(row, ctx);
-      if (row.exclude_reason === 'income') b.budget_date = incomeMonthDate(row.txn_date, shiftDay);
+      if (row.exclude_reason === 'income') b.budget_date = incomeDate(row);
       const same = (row.budget_amount === null ? b.budget_amount === null : Number(row.budget_amount) === b.budget_amount) &&
         row.is_estimate === b.is_estimate && String(row.budget_date) === String(b.budget_date);
       if (!same) {
@@ -391,7 +393,7 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
       }
     }
     const b = budgetFields({ ...row, ...next }, ctx);
-    if (next.exclude_reason === 'income') b.budget_date = incomeMonthDate(row.txn_date, shiftDay);
+    if (next.exclude_reason === 'income') b.budget_date = incomeDate(row);
     const same = row.excluded === next.excluded && row.exclude_reason === next.exclude_reason &&
       (row.income_source_id ?? null) === next.income_source_id &&
       row.category_id === next.category_id && row.category_source === next.category_source &&
