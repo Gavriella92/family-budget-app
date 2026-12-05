@@ -382,6 +382,14 @@ test('fixed items: paid / pending / changed, forecast uses max(budget, actual), 
   await notifyFixedChanges(pool, { send, log: () => {} });
   assert.equal(sent.filter((m) => m.title.includes('הוט')).length, 1);
   assert.match(sent[0].body, /140/);
+  // a charge seen days ago, whose expected amount was changed afterwards: no alert
+  await storeScrapeResult(pool, bank, { accounts: [{ accountNumber: '12-600-9', txns: [
+    txn({ description: 'סלקום תקשורת', chargedAmount: -90, date: `${ym}-01T09:00:00Z`, identifier: 'f3' })] }] });
+  await pool.query(`UPDATE transactions SET first_seen_at = now() - interval '10 days' WHERE description = 'סלקום תקשורת'`);
+  await classify(pool, { sinceDays: 60 });
+  await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, expected_day) VALUES ('סלקום', 'סלקום', 60, 1)`);
+  await notifyFixedChanges(pool, { send, log: () => {} });
+  assert.equal(sent.filter((m) => m.title.includes('סלקום')).length, 0);
 });
 
 test('fixed detection: subscriptions found from one month, stable words, deleted ones stay deleted', { skip: !url }, async () => {

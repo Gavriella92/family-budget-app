@@ -170,6 +170,12 @@ export async function notifyFixedChanges(pool, opts = {}) {
   for (const m of months) {
     for (const it of await fixedStatus(pool, m)) {
       if (it.status !== 'paid' || !it.big) continue;
+      // only about a charge that just came in – an old one looks "different" once the expected
+      // amount is updated (by the family or by detection), and that's not news
+      const fresh = (await pool.query(
+        `SELECT max(first_seen_at) > now() - interval '2 days' AS fresh FROM transactions WHERE id = ANY($1::bigint[])`,
+        [it.lines.map(Number)])).rows[0]?.fresh;
+      if (!fresh) continue;
       const key = `fixed_alert:${it.id}:${m.toISOString().slice(0, 7)}:${it.paid}`;
       const ins = await pool.query(`INSERT INTO app_meta (key, value) VALUES ($1, 'x') ON CONFLICT (key) DO NOTHING`, [key]);
       if (!ins.rowCount) continue;
