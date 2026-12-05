@@ -338,7 +338,9 @@ input:focus { outline: none; border-color: var(--brand); background: #fff; }
 .mini-field input { padding: 8px 10px !important; border-radius: 10px !important; max-width: none !important; }
 .mini-field select { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg, #f5f6fb); font: inherit; font-size: 14px; color: var(--ink, inherit); }
 .fixed-sum { margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: var(--bg2); font-size: 13px; font-weight: 600; color: var(--ink2); }
-.subrow .pend { font-size: 11.5px; font-weight: 700; color: var(--amber); white-space: nowrap; }
+.subrow .pend { font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.subrow .pend b { color: var(--ink); font-weight: 700; }
+.subrow .pend.late, .subrow .pend.late b { color: #d9820f; font-weight: 700; }
 .subrow .done { font-size: 12px; }
 .subacc .fixed-items { padding: 0 6px; margin-top: 0; }
 .mini-head { font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 8px 6px 2px; }
