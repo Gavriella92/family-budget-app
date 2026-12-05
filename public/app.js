@@ -201,9 +201,9 @@ async function forecastLogSheet(mo) {
   const { changes } = await api(`/api/forecast-log?month=${mo}`);
   const sign = (x) => (x < 0 ? '−' : '+');
   openSheet(`<h3>מה שינה את „צפוי להישאר”</h3>
-    <div class="hint" style="margin-top:-4px">${monthLabel(mo)} · כל שינוי במספר, ומה גרם לו</div>
+    <div class="hint" style="margin-top:-4px">${monthLabel(mo)} · כל שינוי במספר, ומה גרם לו${changes.some((c) => c.restored) ? '<br>„שוחזר” – נבנה אחר כך לפי תאריכי התנועות, עם התקציבים של היום' : ''}</div>
     <div class="fc-log">${changes.map((c) => `<div class="fc-ch">
-        <div class="fc-h"><span>${whenShort(c.at)}</span><span class="muted">מ־<span class="num">${ils(c.before)}</span> ל־<span class="num">${ils(c.after)}</span></span>
+        <div class="fc-h"><span>${whenShort(c.at)}${c.restored ? ' <small class="muted" style="font-weight:500">· שוחזר</small>' : ''}</span><span class="muted">מ־<span class="num">${ils(c.before)}</span> ל־<span class="num">${ils(c.after)}</span></span>
           <b class="num ${c.delta > 0 ? 'pos' : 'neg'}">${sign(c.delta)}${ils(c.delta)}</b></div>
         ${c.items.map((i) => `<div class="fc-it"><span class="e">${esc(i.icon || '')}</span><span class="t"><b>${esc(i.name)}</b><small>${esc(i.why)}</small></span>
           <span class="num ${i.delta > 0 ? 'pos' : 'neg'}">${sign(i.delta)}${ils(i.delta)}</span></div>`).join('')}

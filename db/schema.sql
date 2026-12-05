@@ -206,3 +206,5 @@ CREATE TABLE IF NOT EXISTS forecast_changes (
   items   JSONB NOT NULL                   -- [{ icon, name, delta, why }]
 );
 CREATE INDEX IF NOT EXISTS forecast_changes_month ON forecast_changes (month, at DESC);
+-- rebuilt afterwards from the lines' dates (src/cli/backfill-forecast-log.js), not recorded live
+ALTER TABLE forecast_changes ADD COLUMN IF NOT EXISTS restored BOOLEAN NOT NULL DEFAULT FALSE;

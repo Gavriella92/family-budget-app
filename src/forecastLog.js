@@ -51,7 +51,7 @@ export function explainPart(key, a, b, { closed = false } = {}) {
   } else if (p.kind === 'fix') {
     if (!a) why = `תשלום קבוע חדש · ${n(now)}`;
     else if (!b) why = 'התשלום הקבוע הוסר מהרשימה';
-    else if (a.paid === null && b.paid !== null) why = b.expected ? `ירד ${n(b.paid)} במקום ${n(b.expected)} שציפינו` : `ירד ${n(b.paid)}`;
+    else if (a.paid === null && b.paid !== null) why = was < 1 ? `ירד ${n(b.paid)} – לא היה צפוי החודש` : `ירד ${n(b.paid)} במקום ${n(was)} שציפינו`;
     else if (a.paid !== null && b.paid !== null) why = `החיוב השתנה מ־${n(a.paid)} ל־${n(b.paid)}`;
     else if (now === 0) why = closed ? 'נספר בחודש אחר / כבר לא צפוי החודש' : 'כבר לא צפוי החודש';
     else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
@@ -116,6 +116,6 @@ export async function recordAfterSync(pool) {
 }
 
 export async function forecastLog(pool, month) {
-  return (await pool.query('SELECT id, at, before, after, items FROM forecast_changes WHERE month=$1 ORDER BY at DESC, id DESC LIMIT 100', [month])).rows
-    .map((r) => ({ id: r.id, at: r.at, before: Number(r.before), after: Number(r.after), delta: r2(Number(r.after) - Number(r.before)), items: r.items }));
+  return (await pool.query('SELECT id, at, before, after, items, restored FROM forecast_changes WHERE month=$1 ORDER BY at DESC, id DESC LIMIT 100', [month])).rows
+    .map((r) => ({ id: r.id, at: r.at, before: Number(r.before), after: Number(r.after), delta: r2(Number(r.after) - Number(r.before)), items: r.items, restored: r.restored }));
 }
