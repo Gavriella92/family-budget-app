@@ -728,8 +728,8 @@ function catCard(c) {
   if (items.length && !fixedOrderManual) subsShown = autoOrder(subsShown, itemsOf);
   const body = c.children.length
     ? `${items.length ? fixedSummary(items) : ''}
-      ${items.length ? `<div class="subs-tools"><button type="button" class="link-btn" data-reorder="${c.id}" data-shown="${subsShown.map((x) => x.id).join(',')}">↕️ סידור</button></div>` : ''}
-      <div class="subs">
+      <div class="subs ${items.length ? 'with-head' : ''}">
+        ${items.length ? `<div class="subs-head"><span>לפי נושא</span><button type="button" data-reorder="${c.id}" data-shown="${subsShown.map((x) => x.id).join(',')}">שינוי סדר</button></div>` : ''}
         ${subsShown.map((x) => subRow({ key: `cat-${x.id}`, icon: x.icon || '•', name: x.name, amount: x.spent, budget: x.budget, query: `category=${x.id}`, lines: x.lines, items: itemsOf(x.id) })).join('') || '<div class="muted" style="padding:6px">אין הוצאות החודש</div>'}
         ${c.direct_lines || directItems.length ? subRow({ key: `dir-${c.id}`, icon: '📎', name: 'בלי תת־נושא', amount: c.direct_spent, budget: null, query: `category=${c.id}&direct=1`, lines: c.direct_lines, items: directItems }) : ''}
       </div>`
