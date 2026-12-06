@@ -898,7 +898,7 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
       return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
     }
     const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : f.type === 'date' ? 'date' : 'text';
-    return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0"' : ''} ${f.required ? 'required' : ''}
+    return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0" step="any"' : ''} ${f.required ? 'required' : ''}
       ${f.type === 'password' ? 'autocomplete="new-password" minlength="8"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(f.value ?? '')}"></label>
       ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
   };
@@ -958,7 +958,7 @@ function fixedItemSheet({ manual = false, tx = null, item = null, onDone } = {})
       <label>שם<input name="name" type="text" required placeholder="למשל: חוג כדורגל, משכנתא, ועד בית" value="${esc(name)}"></label>
       <div class="hint" style="margin-top:-6px">השם הזה יופיע גם על החיובים עצמם, במקום הטקסט של חברת האשראי.</div>
       <div class="two">
-        <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="1" placeholder="₪" value="${amount}"></label>
+        <label>סכום בחודש<input name="amount" type="number" inputmode="decimal" min="0" step="any" placeholder="₪" value="${amount}"></label>
         <label>יום בחודש<input name="day" type="number" inputmode="numeric" min="1" max="31" placeholder="לא חובה" value="${day}"></label>
       </div>
       <label>איך משולם<select name="payvia">
@@ -1914,11 +1914,11 @@ async function screenSettings(arg) {
       <div class="lrow"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted" style="display:block;font-size:12px;font-weight:400">סכום התשלומים הקבועים (${fx.items.length})</small></span>
         <span class="num" style="font-weight:700">${ils(fx.items.reduce((a, i) => a + (i.expected || 0), 0))}</span></div>` : `
       <div class="lrow"><span class="n">${esc(c.icon || '')} ${esc(c.name)}</span>
-        <input type="number" inputmode="numeric" min="0" step="100" data-budget="${c.id}" value="${c.monthly_budget ?? ''}" placeholder="—"></div>`}
+        <input type="number" inputmode="numeric" min="0" step="any" data-budget="${c.id}" value="${c.monthly_budget ?? ''}" placeholder="—"></div>`}
       ${childrenOf(c.id).map((k) => `
       <div class="lrow child"><span class="n">${esc(k.icon || '•')} ${esc(k.name)}</span>
         <span style="display:flex;gap:6px;align-items:center">
-          <input type="number" inputmode="numeric" min="0" step="50" data-budget="${k.id}" value="${k.monthly_budget ?? ''}" placeholder="—">
+          <input type="number" inputmode="numeric" min="0" step="any" data-budget="${k.id}" value="${k.monthly_budget ?? ''}" placeholder="—">
           <button class="icon-btn" data-delcat="${k.id}" aria-label="מחיקה">🗑</button></span></div>`).join('')}
       ${childrenOf(c.id).length ? `<div class="lrow child"><button class="btn ghost small" data-addsub="${c.id}">＋ תת־נושא ל${esc(c.name)}</button></div>` : ''}`).join('')}
     </div>
