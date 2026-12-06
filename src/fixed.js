@@ -467,11 +467,20 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
       lines.push({ kind: 'planned', icon: '🗓️', name: p.name, amount: -Number(p.amount), date: d, note: 'מתוכנן' });
     }
   }
-  // card payments with no charge date of their own join this month's first card charge
+  // a card's next charge this month (null: a debit card, unknown, or not before the month ends)
+  const ctx = await budgetContext(pool);
+  const chargeOf = (provider, account) => {
+    const day = ctx.billingDay.get(`${provider}|${account}`);
+    if (!day) return null;
+    const d = ilDate(alignChargeDate(ctx, provider, account, nextChargeDate(day, today)));
+    return d >= todayStr && d <= until ? d : null;
+  };
+  // card payments with no charge date of their own: their card's next charge, else this month's first
   if (cardNoDate.length) {
     const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
-    const l = inMonth[0] || cardLineFor(until);
     for (const it of cardNoDate) {
+      const d = it.via_card ? chargeOf(it.via_card.provider, it.via_card.account) : null;
+      const l = d ? cardLineFor(d) : (inMonth[0] || cardLineFor(until));
       l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date, card: it.via_card });
       l.amount -= it.expected;
     }
@@ -489,18 +498,11 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
       };
       // Which card each category is usually paid with (the last three months), and that card's
       // next charge this month: the budget left is split between the charges by those shares.
-      const ctx = await budgetContext(pool);
       const { rows: usage } = await pool.query(
         `SELECT COALESCE(c.parent_id, c.id) AS cat, t.provider, t.account_number AS account, SUM(t.budget_amount)::float AS amount
            FROM transactions t JOIN categories c ON c.id = t.category_id
           WHERE t.provider !~ '${BANK_SQL_RE}' AND NOT t.excluded AND t.budget_amount > 0 AND t.txn_date > now() - interval '92 days'
           GROUP BY 1, 2, 3`);
-      const chargeOf = (provider, account) => {
-        const day = ctx.billingDay.get(`${provider}|${account}`);
-        if (!day) return null; // a debit card, or unknown: with the first charge
-        const d = ilDate(alignChargeDate(ctx, provider, account, nextChargeDate(day, today)));
-        return d >= todayStr && d <= until ? d : null;
-      };
       const add = (l, c, amount) => {
         if (amount < 0.5) return;
         l.budget = r2((l.budget || 0) + amount);
