@@ -566,6 +566,12 @@ async function api(req, res, url, user) {
     } catch (e) { console.error('forecast log:', e.message); }
     return send(res, 200, fc);
   }
+  if (p === '/api/category-history' && m === 'GET') {
+    const mo = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : null;
+    if (!mo) return send(res, 400, { error: 'month' });
+    const { categoryHistory } = await import('../history.js');
+    return send(res, 200, await categoryHistory(pool, mo));
+  }
   if (p === '/api/forecast-log' && m === 'GET') {
     const { forecastLog } = await import('../forecastLog.js');
     const mo = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : null;

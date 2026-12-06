@@ -506,7 +506,10 @@ async function screenHome() {
   const [s, inc, waiting, sav, fx, fc] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/income?month=${month}`), countWaiting(),
     api(`/api/savings?month=${month}`).catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
     api(`/api/forecast?month=${month}`).catch(() => null)]);
-  const plan = fc?.future ? await api(`/api/planned?month=${month}`).catch(() => null) : null;
+  const [plan, hist] = await Promise.all([
+    fc?.future ? api(`/api/planned?month=${month}`).catch(() => null) : null,
+    api(`/api/category-history?month=${month}`).catch(() => null)]);
+  catHist = hist;
   fixedItems = fx.items;
   // the open month moves on by itself (charge day, new month) – an app left open keeps up
   if (sav?.open_month && sav.open_month !== openM) openM = sav.open_month;
@@ -605,8 +608,50 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
 }
 
 // Category cards -----------------------------------------------------------
+let catHist = null;
+/** "↓ ₪640 less than usual by this point of the month" – compared with the months before */
+function vsUsual(c, spent) {
+  const h = catHist?.cats?.[c.id];
+  if (!h || !catHist.months.length || h.avg < 1) return null;
+  const partial = catHist.frac < 0.98;
+  const base = partial ? h.avgToDate : h.avg;
+  const diff = spent - base;
+  const near = Math.abs(diff) < Math.max(40, base * 0.07);
+  const when = partial ? 'עד היום בחודש' : catHist.months.length > 1 ? `מהממוצע (${catHist.months.length} חודשים)` : 'מהחודש הקודם';
+  const text = near ? `≈ כמו הרגיל ${partial ? 'עד היום בחודש' : 'בחודשים קודמים'}`
+    : diff < 0 ? `<b class="pos">↓ ${ils(-diff)} פחות</b> ${partial ? 'מהרגיל ' : ''}${when}`
+      : `<b>↑ ${ils(diff)} יותר</b> ${partial ? 'מהרגיל ' : ''}${when}`;
+  return { base, text };
+}
+/** Six months of a category as small bars, the shown month's forecast dashed */
+function histChart(c, spent) {
+  const h = catHist?.cats?.[c.id];
+  if (!h || !catHist.months.length) return '';
+  const budget = c.budget;
+  const proj = catHist.frac > 0.05 && catHist.frac < 0.98 ? Math.max(spent, spent / catHist.frac) : spent;
+  const top = Math.max(budget || 0, proj, ...h.months.map((m) => m.spent), 1);
+  const H = 84;
+  const col = (v, label, cur = false) => {
+    const over = budget && v > budget;
+    const hgt = Math.max(2, Math.round((v / top) * H));
+    const inner = cur
+      ? `<div class="hb cur" style="height:${Math.max(2, Math.round((proj / top) * H))}px"><i style="height:${proj ? Math.round((spent / proj) * 100) : 0}%"></i></div>`
+      : `<div class="hb ${over ? 'over' : ''}" style="height:${hgt}px"></div>`;
+    return `<div class="hc">${inner}<span class="${cur ? 'cur' : ''}">${label}</span></div>`;
+  };
+  const short = (mo) => monthLabel(mo).split(' ')[0].replace(/^(\S{3})\S+$/, '$1׳');
+  return `<div class="hist">
+      <div class="hist-chart" style="height:${H + 18}px">
+        ${budget ? `<div class="hist-budget" style="bottom:${18 + Math.round((budget / top) * H)}px"><span>תקציב ${ils(budget)}</span></div>` : ''}
+        ${h.months.map((m) => col(m.spent, short(m.month))).join('')}${col(spent, short(month), true)}
+      </div>
+      <div class="hist-note">ממוצע <b class="num">${ils(h.avg)}</b> לחודש${catHist.frac < 0.98 ? ` · עד היום בחודש בדרך כלל <span class="num">${ils(h.avgToDate)}</span> · מקווקו = הצפי לסוף החודש` : ''}</div>
+    </div>`;
+}
+
 function catCard(c) {
   const spent = Number(c.spent);
+  const vs = vsUsual(c, spent);
   const hasBudget = c.budget !== null;
   const pct = hasBudget && c.budget ? (spent / c.budget) * 100 : 0;
   const left = hasBudget ? c.budget - spent : null;
@@ -640,8 +685,9 @@ function catCard(c) {
       </div>
       <span class="chev">‹</span>
     </div>
-    ${hasBudget ? `<div class="bar"><i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
-    <div class="acc-body" ${open ? '' : 'hidden'}>${body}</div>
+    ${hasBudget ? `<div class="bar">${vs && c.budget ? `<b class="usual" style="right:${Math.min(99.5, (vs.base / c.budget) * 100)}%"></b>` : ''}<i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
+    ${vs ? `<div class="vs-usual">${vs.text}</div>` : ''}
+    <div class="acc-body" ${open ? '' : 'hidden'}>${histChart(c, spent)}${body}</div>
   </div>`;
 }
 
@@ -1243,7 +1289,9 @@ function weeklyList(txs, amountOf) {
 const closedWeeks = new Set();
 
 async function screenCategory(id) {
-  const [s, list] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/transactions?month=${month}&category=${id}`)]);
+  const [s, list, hist] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/transactions?month=${month}&category=${id}`),
+    api(`/api/category-history?month=${month}`).catch(() => null)]);
+  catHist = hist;
   let c = s.categories.find((x) => String(x.id) === String(id));
   let parent = null;
   if (!c) for (const t of s.categories) { const ch = t.children.find((x) => String(x.id) === String(id)); if (ch) { c = ch; parent = t; } }
@@ -1258,7 +1306,9 @@ async function screenCategory(id) {
       <div class="amount num">${ils(c.spent)}</div>
       <div class="info">${hasBudget ? `${c.budget - c.spent >= 0 ? 'נשאר' : 'חריגה של'} <b class="num">${ils(c.budget - c.spent)}</b> מתוך <span class="num">${ils(c.budget)}</span>` : 'ללא תקציב'} · ${list.transactions.length} תנועות</div>
       ${hasBudget ? `<div class="bar"><i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
+      ${(() => { const v = vsUsual(c, Number(c.spent)); return v ? `<div class="vs-usual" style="text-align:center">${v.text}</div>` : ''; })()}
     </div>
+    ${(() => { const ch = histChart(c, Number(c.spent)); return ch ? `<div class="card" style="padding:14px 16px">${ch}</div>` : ''; })()}
     ${groupedList(list.transactions)}`;
   document.getElementById('back').onclick = () => history.back();
 }

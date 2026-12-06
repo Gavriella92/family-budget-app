@@ -824,3 +824,22 @@ test('planned one-time expense: counted until its charge comes, suggested by amo
   await P.unlinkPlanned(pool, id);
   assert.equal((await P.suggestions(pool)).length, 0);
 });
+
+test('category history: months before, their average, and by this point of the month', { skip: !url }, async () => {
+  const { categoryHistory } = await import('../src/history.js');
+  await pool.query(`INSERT INTO app_meta (key, value) VALUES ('month_mode', 'purchase') ON CONFLICT (key) DO UPDATE SET value='purchase'`);
+  const rows = [];
+  // Jan is the first month of data (left out); Feb and Mar: 300 by the 15th, 1000 in all; Apr (shown): 200 so far
+  for (const [d, a] of [['2030-01-10', 500], ['2030-02-05', 300], ['2030-02-25', 700], ['2030-03-10', 300], ['2030-03-20', 700], ['2030-04-03', 200]]) {
+    rows.push(`('hapoalim','h1','ch-${d}','completed','${d}T10:00:00+03:00','שופרסל',${-a},${-a})`);
+  }
+  await pool.query(`DELETE FROM transactions`);
+  await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, charged_amount) VALUES ${rows.join(',')}`);
+  await classify(pool, { sinceDays: 10000 });
+  const sup = (await pool.query(`SELECT id FROM categories WHERE name='סופר'`)).rows[0].id;
+  const h = await categoryHistory(pool, '2030-04', { now: new Date('2030-04-16T00:00:00+03:00') });
+  assert.deepEqual(h.months, ['2030-02', '2030-03']);
+  assert.equal(h.cats[sup].avg, 1000);
+  assert.equal(h.cats[sup].avgToDate, 300); // ~half the month: only what was spent by the 15th–16th
+  await pool.query(`UPDATE app_meta SET value='charge' WHERE key='month_mode'`);
+});
