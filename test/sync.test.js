@@ -843,3 +843,15 @@ test('category history: months before, their average, and by this point of the m
   assert.equal(h.cats[sup].avgToDate, 300); // ~half the month: only what was spent by the 15th–16th
   await pool.query(`UPDATE app_meta SET value='charge' WHERE key='month_mode'`);
 });
+
+test('forecast log: steps a few minutes apart are one change, and what cancels out is dropped', async () => {
+  const { mergeClose } = await import('../src/forecastLog.js');
+  const rows = [
+    { id: 1, at: '2026-12-05T18:40:00Z', before: 7321, after: 7267, items: [{ key: 'inc:other', name: 'הכנסות אחרות', delta: -54, why: 'x' }] },
+    { id: 2, at: '2026-12-05T18:41:00Z', before: 7267, after: 7266, items: [{ key: 'cat:5', name: 'בזבוזים', delta: -55, why: 'חריגה' }, { key: 'inc:other', name: 'הכנסות אחרות', delta: 54, why: 'מקס' }] },
+  ];
+  const m = mergeClose(rows);
+  assert.equal(m.length, 1);
+  assert.equal(m[0].delta, -55);
+  assert.deepEqual(m[0].items.map((i) => i.name), ['בזבוזים']);
+});

@@ -85,8 +85,11 @@ export function explainPart(key, a, b, { closed = false } = {}) {
 }
 
 /** Compare the month's forecast with its last snapshot; write the change (if any) and the new snapshot. */
-export async function recordForecast(pool, fc, when) {
+export async function recordForecast(pool, fc, when, { duringSync = false } = {}) {
   if (!fc?.future) return null;
+  // while a sync is storing lines and classifying them, the numbers are half-way (a credit not yet
+  // marked as income, say) – a look then would log a change and its undoing a minute later
+  if (!duringSync && (await syncRunning(pool))) return null;
   const snap = await forecastParts(pool, fc, when);
   const client = await pool.connect();
   try {
@@ -117,6 +120,13 @@ export async function recordForecast(pool, fc, when) {
   }
 }
 
+const SYNC_LOCK = 7314201; // runner.js holds it for the length of a sync
+async function syncRunning(pool) {
+  return (await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = $1 AND objsubid = 1) AS on`,
+    [SYNC_LOCK])).rows[0].on;
+}
+
 /** The open month(s) after a sync: so a change gets the sync's time even if nobody opens the app. */
 export async function recordAfterSync(pool) {
   const { budgetContext, openMonth } = await import('./classify.js');
@@ -125,11 +135,31 @@ export async function recordAfterSync(pool) {
   const cal = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
   for (const mo of [...new Set([cal, om])]) {
     const when = new Date(`${mo}-15T12:00:00+02:00`);
-    await recordForecast(pool, await monthForecast(pool, when, { currentMonth: om }), when);
+    await recordForecast(pool, await monthForecast(pool, when, { currentMonth: om }), when, { duringSync: true });
   }
 }
 
 export async function forecastLog(pool, month) {
-  return (await pool.query('SELECT id, at, before, after, items, restored FROM forecast_changes WHERE month=$1 ORDER BY at DESC, id DESC LIMIT 100', [month])).rows
-    .map((r) => ({ id: r.id, at: r.at, before: Number(r.before), after: Number(r.after), delta: r2(Number(r.after) - Number(r.before)), items: r.items, restored: r.restored }));
+  const rows = (await pool.query('SELECT id, at, before, after, items, restored FROM forecast_changes WHERE month=$1 ORDER BY at, id LIMIT 300', [month])).rows
+    .map((r) => ({ id: r.id, at: r.at, before: Number(r.before), after: Number(r.after), items: r.items, restored: r.restored }));
+  return mergeClose(rows).reverse().slice(0, 100);
+}
+
+/** Changes a few minutes apart are one event (a sync in steps): add them up, drop what cancelled out. */
+export function mergeClose(rows, gapMs = 10 * 60e3) {
+  const out = [];
+  for (const r of rows) {
+    const last = out.at(-1);
+    if (last && !last.restored && !r.restored && new Date(r.at) - new Date(last.at) <= gapMs) {
+      const byKey = new Map(last.items.map((i) => [i.key || i.name, { ...i }]));
+      for (const i of r.items) {
+        const k = i.key || i.name;
+        const x = byKey.get(k);
+        if (x) { x.delta = r2(x.delta + i.delta); x.why = i.why; } else byKey.set(k, { ...i });
+      }
+      last.items = [...byKey.values()].filter((i) => Math.abs(i.delta) >= 1).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      last.after = r.after; last.at = r.at; last.id = r.id;
+    } else out.push({ ...r, items: [...r.items] });
+  }
+  return out.map((r) => ({ ...r, delta: r2(r.after - r.before) })).filter((r) => Math.abs(r.delta) >= 1 || r.items.length);
 }
