@@ -636,3 +636,6 @@ details.more-names[open] > summary { display: none; }
 .dup-sides { display: grid; gap: 6px; margin-top: 8px; }
 .dup-side { display: flex; flex-direction: column; background: var(--bg2, #f4f6fc); border-radius: 12px; padding: 8px 12px; color: inherit; text-decoration: none; }
 .dup-side small { color: var(--muted); font-size: 12px; }
+.fc-it.link { color: inherit; text-decoration: none; border-radius: 10px; }
+.fc-it.link:active { background: var(--bg2, #f4f6fc); }
+.fc-it .chev { color: var(--muted); align-self: center; margin-inline-start: 2px; }

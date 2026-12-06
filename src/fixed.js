@@ -190,7 +190,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
     categories: others,
     planned: { items: plans, spent: plannedSpent, open: plannedOpen, total: r2(plannedSpent + plannedOpen), categoryId: plannedId },
     // each fixed payment's share (paid, or still expected) – for the "what changed" log
-    fixedParts: items.map((i) => ({ id: i.id, name: i.name, expected: i.expected, paid: i.status === 'paid' ? i.paid : null,
+    fixedParts: items.map((i) => ({ id: i.id, name: i.name, expected: i.expected, paid: i.status === 'paid' ? i.paid : null, tx: i.lines?.at(-1) || null,
       value: i.status === 'paid' ? i.paid : pendingItems.includes(i) ? i.expected : 0 })),
     expenses,
     left: r2(incomeTotal - expenses),

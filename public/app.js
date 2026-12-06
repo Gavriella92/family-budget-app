@@ -289,6 +289,15 @@ const whenShort = (iso) => {
   const d = dayLabel(iso);
   return d === 'היום' || d === 'אתמול' ? `${d} ${t}` : `ב־${dm(ilDate(iso))}`;
 };
+/** Where a change in the log leads: the line itself, the fixed payment, or the category */
+function fcItemLink(i) {
+  if (i.tx) return `#tx/${i.tx}`;
+  const [kind, id] = String(i.key || '').split(':');
+  if (!/^\d+$/.test(id || '')) return null;
+  if (kind === 'fix') return `#fixed/${id}`;
+  if (kind === 'cat') return `#cat/${id}`;
+  return null;
+}
 /** What moved "צפוי להישאר" this month, newest first */
 async function forecastLogSheet(mo) {
   const { changes } = await api(`/api/forecast-log?month=${mo}`);
@@ -298,8 +307,12 @@ async function forecastLogSheet(mo) {
     <div class="fc-log">${changes.map((c) => `<div class="fc-ch">
         <div class="fc-h"><span>${whenShort(c.at)}${c.restored ? ' <small class="muted" style="font-weight:500">· שוחזר</small>' : ''}</span><span class="muted">מ־<span class="num">${ils(c.before)}</span> ל־<span class="num">${ils(c.after)}</span></span>
           <b class="num ${c.delta > 0 ? 'pos' : 'neg'}">${sign(c.delta)}${ils(c.delta)}</b></div>
-        ${c.items.map((i) => `<div class="fc-it"><span class="e">${esc(i.icon || '')}</span><span class="t"><b>${esc(i.name)}</b><small>${esc(i.why)}</small></span>
-          <span class="num ${i.delta > 0 ? 'pos' : 'neg'}">${sign(i.delta)}${ils(i.delta)}</span></div>`).join('')}
+        ${c.items.map((i) => {
+          const link = fcItemLink(i);
+          const inner = `<span class="e">${esc(i.icon || '')}</span><span class="t"><b>${esc(i.name)}</b><small>${esc(i.why)}</small></span>
+          <span class="num ${i.delta > 0 ? 'pos' : 'neg'}">${sign(i.delta)}${ils(i.delta)}</span>${link ? '<span class="chev">‹</span>' : ''}`;
+          return link ? `<a class="fc-it link" href="${link}" data-close>${inner}</a>` : `<div class="fc-it">${inner}</div>`;
+        }).join('')}
       </div>`).join('') || '<div class="muted" style="padding:10px 0">עוד לא היו שינויים</div>'}</div>
     <button class="btn ghost block" type="button" data-close>סגירה</button>`);
 }
@@ -878,7 +891,12 @@ function openSheet(inner, { onClose } = {}) {
   });
   requestAnimationFrame(() => el.classList.add('on'));
   el.querySelector('.sheet-bg').onclick = close;
-  el.querySelectorAll('[data-close]').forEach((b) => { b.onclick = close; });
+  el.querySelectorAll('[data-close]').forEach((b) => {
+    // a link that also closes the sheet: close first (its history entry goes), then go
+    if (b.matches('a[href^="#"]')) {
+      b.onclick = async (e) => { e.preventDefault(); const to = b.getAttribute('href'); close(); await (sheetBack || Promise.resolve()); location.hash = to; };
+    } else b.onclick = close;
+  });
   return { el, form: el.querySelector('form'), close };
 }
 

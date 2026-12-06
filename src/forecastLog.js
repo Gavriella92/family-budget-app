@@ -17,7 +17,7 @@ export async function forecastParts(pool, fc, when) {
     lines: other.map((t) => ({ id: String(t.id), d: t.description, a: Number(t.charged_amount) })) };
   let itemsPaid = 0;
   for (const i of fc.fixedParts || []) {
-    parts[`fix:${i.id}`] = { kind: 'fix', icon: '🧾', name: i.name, value: r2(i.value), paid: i.paid, expected: i.expected };
+    parts[`fix:${i.id}`] = { kind: 'fix', icon: '🧾', name: i.name, value: r2(i.value), paid: i.paid, expected: i.expected, tx: i.tx || null };
     if (i.paid !== null) itemsPaid += Number(i.paid);
   }
   parts['fix:other'] = { kind: 'fix-other', icon: '🧾', name: 'חיובים נוספים בקבועים', value: r2(fc.fixed.actual - itemsPaid) };
@@ -41,6 +41,7 @@ export function explainPart(key, a, b, { closed = false } = {}) {
   const isInc = p.kind === 'inc' || p.kind === 'inc-other';
   const delta = isInc ? diff : -diff; // effect on "צפוי להישאר"
   let why;
+  let tx = null; // the line behind it, when there's exactly one
   if (p.kind === 'inc') {
     if (!a) why = 'מקור הכנסה חדש';
     else if (!b) why = 'מקור ההכנסה הוסר';
@@ -51,6 +52,7 @@ export function explainPart(key, a, b, { closed = false } = {}) {
   } else if (p.kind === 'inc-other') {
     const seen = new Set((a?.lines || []).map((l) => l.id));
     const fresh = (b?.lines || []).filter((l) => !seen.has(l.id));
+    if (fresh.length === 1) tx = fresh[0].id;
     why = fresh.length
       ? `${diff > 0 ? 'הכנסה לא צפויה' : 'שינוי בהכנסות'}: ${fresh.map((l) => `${l.d} ${n(l.a)}`).join(', ')}`
       : diff > 0 ? 'הכנסה נוספת שלא הייתה צפויה' : 'הכנסה הועברה למקור אחר או סומנה „לא הכנסה”';
@@ -81,7 +83,8 @@ export function explainPart(key, a, b, { closed = false } = {}) {
     else if (diff < 0) why = 'הוצאה הועברה לקטגוריה אחרת או זוכתה';
     else why = `ירד ${n(b.spent)}`;
   }
-  return { key, icon: p.icon, name: p.name, delta: r2(delta), why };
+  if (!tx && p.kind === 'fix' && b?.tx && (a?.paid ?? null) !== (b?.paid ?? null)) tx = b.tx;
+  return { key, icon: p.icon, name: p.name, delta: r2(delta), why, ...(tx ? { tx } : {}) };
 }
 
 /** Compare the month's forecast with its last snapshot; write the change (if any) and the new snapshot. */
