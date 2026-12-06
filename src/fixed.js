@@ -1,6 +1,6 @@
 // Fixed monthly payments: what's expected, what already left, what's still to come,
 // and a forecast of what will be left at the end of the month.
-import { norm, isP2P, alignChargeDate, topBillingDay } from './classify.js';
+import { norm, isP2P, alignChargeDate, topBillingDay, budgetContext, nextChargeDate } from './classify.js';
 import { monthSummary } from './budget.js';
 import { monthIncome } from './income.js';
 import { isBankId, BANK_SQL_RE } from './providers.js';
@@ -121,6 +121,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
       id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
       icon: it.category_icon, expected, expected_day: it.expected_day, ends_month: it.ends_month, status, paid, diff, changed, big,
       due_date: dueDate, bank_date: bankDate, via_bank: payVia ? !isCard : null, pay_via: it.pay_via || null, paid_state: paidState, elsewhere,
+      via_card: viaCard ? { provider: viaCard.provider, account: viaCard.account_number } : null,
       paid_date: hit.length ? new Date(Math.max(...hit.map((t) => new Date(t.txn_date).getTime()))) : null,
       lines: hit.map((t) => String(t.id)),
       // interest on this month's charges – or, before it's charged, on its last charge
@@ -399,20 +400,28 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   }
 
   // card charges that haven't left the bank, by charge date (only those until the end of the month)
-  const { rows: cards } = await pool.query(
+  const { rows: byCard } = await pool.query(
     `SELECT (COALESCE(CASE WHEN processed_date > now() THEN processed_date END, budget_date) AT TIME ZONE 'Asia/Jerusalem')::date::text AS d,
+            provider, account_number AS account,
             SUM(CASE WHEN excluded THEN -charged_amount ELSE budget_amount END)::numeric(12,2) AS amount, COUNT(*)::int AS n
        FROM transactions
       WHERE provider !~ '${BANK_SQL_RE}' AND ((NOT excluded AND budget_amount IS NOT NULL) OR exclude_reason = 'income')
         AND (status = 'pending' OR processed_date > now())
-      GROUP BY 1 ORDER BY 1`);
+      GROUP BY 1, 2, 3 ORDER BY 1`);
+  const cards = [];
+  for (const r of byCard) {
+    let c = cards.find((x) => x.d === r.d);
+    if (!c) cards.push(c = { d: r.d, amount: 0, n: 0, cards: [] });
+    c.amount += Number(r.amount); c.n += r.n;
+    c.cards.push({ provider: r.provider, account: r.account, amount: -r2(r.amount), n: r.n });
+  }
   const soon = cards.filter((c) => c.d < todayStr);
   const soonSum = soon.reduce((a, c) => a + Number(c.amount), 0);
   if (soonSum) lines.push({ kind: 'cards', icon: '💳', name: 'קניות בכרטיס שעוד לא ירדו', amount: -r2(soonSum), date: null, note: 'בימים הקרובים' });
   const cardLine = new Map();
   const cardLineFor = (d) => {
     if (!cardLine.has(d)) {
-      const l = { kind: 'cards', icon: '💳', name: 'חיוב כרטיסי אשראי', amount: 0, date: d, known: 0, n: 0, expected: [] };
+      const l = { kind: 'cards', icon: '💳', name: 'חיוב כרטיסי אשראי', amount: 0, date: d, known: 0, n: 0, expected: [], cards: [] };
       cardLine.set(d, l);
       lines.push(l);
     }
@@ -422,6 +431,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
     const l = cardLineFor(c.d);
     l.known = -Number(c.amount);
     l.n = c.n;
+    l.cards = c.cards;
     l.amount += l.known;
   }
   const later = cards.filter((x) => x.d > until).reduce((a, c) => a + Number(c.amount), 0);
@@ -441,7 +451,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
         if (!it.bank_date) { if (mo === cur) cardNoDate.push(it); continue; }
         if (it.bank_date < todayStr) continue; // that card bill has already gone out
         const l = cardLineFor(it.bank_date);
-        l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
+        l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date, card: it.via_card });
         l.amount -= it.expected;
         continue;
       }
@@ -462,7 +472,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
     const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
     const l = inMonth[0] || cardLineFor(until);
     for (const it of cardNoDate) {
-      l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date });
+      l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date, card: it.via_card });
       l.amount -= it.expected;
     }
   }
@@ -471,13 +481,56 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
   // is still open: it will be bought and charged with that bill.
   if (cardsMonth && cur >= cardsMonth) {
     const fc = await monthForecast(pool, mid(cur), { currentMonth: cardsMonth, today });
-    const left = r2(fc.categories.reduce((a, c) => a + Math.max(0, (c.value || 0) - (c.spent || 0)), 0));
-    if (left > 0) {
-      const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
-      const l = inMonth[0] || cardLineFor(`${cur}-${String(Math.min(28, Number(fc.chargeDay) || 2)).padStart(2, '0')}`);
-      l.budget = left;
-      l.budgetCats = fc.categories.filter((c) => (c.value || 0) - (c.spent || 0) > 0.5).map((c) => ({ name: c.name, icon: c.icon, left: r2(c.value - c.spent) }));
-      l.amount -= left;
+    const leftCats = fc.categories.filter((c) => (c.value || 0) - (c.spent || 0) > 0.5);
+    if (leftCats.length) {
+      const firstLine = () => {
+        const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
+        return inMonth[0] || cardLineFor(`${cur}-${String(Math.min(28, Number(fc.chargeDay) || 2)).padStart(2, '0')}`);
+      };
+      // Which card each category is usually paid with (the last three months), and that card's
+      // next charge this month: the budget left is split between the charges by those shares.
+      const ctx = await budgetContext(pool);
+      const { rows: usage } = await pool.query(
+        `SELECT COALESCE(c.parent_id, c.id) AS cat, t.provider, t.account_number AS account, SUM(t.budget_amount)::float AS amount
+           FROM transactions t JOIN categories c ON c.id = t.category_id
+          WHERE t.provider !~ '${BANK_SQL_RE}' AND NOT t.excluded AND t.budget_amount > 0 AND t.txn_date > now() - interval '92 days'
+          GROUP BY 1, 2, 3`);
+      const chargeOf = (provider, account) => {
+        const day = ctx.billingDay.get(`${provider}|${account}`);
+        if (!day) return null; // a debit card, or unknown: with the first charge
+        const d = ilDate(alignChargeDate(ctx, provider, account, nextChargeDate(day, today)));
+        return d >= todayStr && d <= until ? d : null;
+      };
+      const add = (l, c, amount) => {
+        if (amount < 0.5) return;
+        l.budget = r2((l.budget || 0) + amount);
+        (l.budgetCats ||= []).push({ name: c.name, icon: c.icon, left: r2(amount) });
+        l.amount -= amount;
+        return true;
+      };
+      for (const c of leftCats) {
+        const left = r2(c.value - c.spent);
+        const use = usage.filter((u) => String(u.cat) === String(c.id));
+        const total = use.reduce((a, u) => a + u.amount, 0);
+        if (!total) { add(firstLine(), c, left); continue; }
+        let placed = 0;
+        for (const u of use) {
+          const d = chargeOf(u.provider, u.account);
+          const share = r2((left * u.amount) / total);
+          const l = d ? cardLineFor(d) : firstLine();
+          if (d && !l.cards.some((x) => x.provider === u.provider && x.account === u.account)) l.cards.push({ provider: u.provider, account: u.account, amount: 0, n: 0 });
+          add(l, c, share);
+          placed += share;
+        }
+        if (Math.abs(left - placed) >= 0.5) add(firstLine(), c, r2(left - placed)); // rounding
+      }
+      // one entry per category in each charge
+      for (const l of cardLine.values()) {
+        if (!l.budgetCats) continue;
+        const m = new Map();
+        for (const b of l.budgetCats) { const x = m.get(b.name); if (x) x.left = r2(x.left + b.left); else m.set(b.name, { ...b }); }
+        l.budgetCats = [...m.values()].sort((a, b) => b.left - a.left);
+      }
     }
   }
 
