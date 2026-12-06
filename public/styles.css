@@ -620,3 +620,11 @@ details.more-names { display: inline; }
 details.more-names > summary { display: inline; list-style: none; color: var(--brand, #6c7cff); font-weight: 600; cursor: pointer; }
 details.more-names > summary::-webkit-details-marker { display: none; }
 details.more-names[open] > summary { display: none; }
+/* the order of the fixed sub-sections */
+.subs-tools { display: flex; justify-content: flex-start; margin: 2px 0 4px; }
+.link-btn { border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--brand, #6c7cff); padding: 4px 2px; cursor: pointer; }
+.ro-list { margin: 8px 0 12px; max-height: 55vh; overflow-y: auto; }
+.ro-row { display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--line, #eceef6); }
+.ro-row span { flex: 1; font-weight: 600; }
+.round-btn.sm { width: 36px; height: 36px; font-size: 16px; }
+.round-btn.sm:disabled { opacity: .3; }

@@ -543,6 +543,7 @@ async function screenHome() {
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
   $app.querySelector('[data-plan-new]')?.addEventListener('click', () => planSheet({ month, onDone: () => render() }));
   $app.querySelectorAll('[data-plan]').forEach((b) => { b.onclick = () => planItemSheet(b.dataset.plan, month, () => render()); });
+  $app.querySelectorAll('[data-reorder]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); reorderSheet(b.dataset.reorder, (b.dataset.shown || '').split(',').filter(Boolean), () => render()); }; });
 
   bindMonthPicker(isNow);
   document.getElementById('bannerPush')?.addEventListener('click', async () => { await enablePush(); render(); });
@@ -620,6 +621,52 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
 }
 
 // Category cards -----------------------------------------------------------
+/** Fixed sub-sections: a payment still to come first (by its date), then the rest, all-paid last */
+function autoOrder(subs, itemsOf) {
+  const rank = (x) => {
+    const its = itemsOf(x.id);
+    const waiting = its.filter((i) => ['pending', 'late'].includes(i.status));
+    if (waiting.length) return [0, waiting.map((i) => i.bank_date || i.due_date || '9999').sort()[0]];
+    if (its.length && its.every((i) => i.status === 'paid')) return [2, ''];
+    return [1, ''];
+  };
+  return subs.map((x, i) => ({ x, i, r: rank(x) }))
+    .sort((a, b) => a.r[0] - b.r[0] || (a.r[1] < b.r[1] ? -1 : a.r[1] > b.r[1] ? 1 : 0) || a.i - b.i).map((o) => o.x);
+}
+
+/** ↕️ the fixed sub-sections by hand: arrows, save – or back to automatic */
+function reorderSheet(parentId, shown, onDone) {
+  // start from the order on screen; sub-sections not shown this month keep their place after them
+  const all = childrenOf(Number(parentId));
+  const first = shown.map((id) => all.find((c) => String(c.id) === String(id))).filter(Boolean);
+  const list = [...first, ...all.filter((c) => !first.includes(c))];
+  const draw = () => list.map((c, i) => `<div class="ro-row"><span>${esc(c.icon || '•')} ${esc(c.name)}</span>
+      <button type="button" class="round-btn sm" data-up="${i}" ${i ? '' : 'disabled'} aria-label="למעלה">↑</button>
+      <button type="button" class="round-btn sm" data-down="${i}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="למטה">↓</button></div>`).join('');
+  const { el, close } = openSheet(`<h3>↕️ סדר התשלומים הקבועים</h3>
+    <div class="hint" style="margin-top:-4px">${fixedOrderManual ? 'הסדר שקבעתם' : 'עכשיו: אוטומטי – מה שקרוב למעלה, מה ששולם למטה'}</div>
+    <div class="ro-list">${draw()}</div>
+    <button class="btn brand block" type="button" data-save>שמירת הסדר</button>
+    ${fixedOrderManual ? '<button class="btn ghost block" type="button" data-auto>↺ חזרה לסדר אוטומטי</button>' : ''}
+    <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  const box = el.querySelector('.ro-list');
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const i = Number(b.dataset.up ?? b.dataset.down); const j = b.dataset.up !== undefined ? i - 1 : i + 1;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    box.innerHTML = draw();
+  });
+  el.querySelector('[data-save]').onclick = async () => {
+    await api('/api/categories/order', { method: 'PUT', body: { ids: list.map((c) => c.id) } });
+    close(); toast('↕️ הסדר נשמר'); await loadCategories(); onDone?.();
+  };
+  el.querySelector('[data-auto]')?.addEventListener('click', async () => {
+    await api('/api/categories/order', { method: 'PUT', body: { ids: null } });
+    close(); toast('↺ סדר אוטומטי'); await loadCategories(); onDone?.();
+  });
+}
+
 let catHist = null;
 /** "↓ ₪640 less than usual by this point of the month" – compared with the months before */
 function vsUsual(c, spent) {
@@ -676,9 +723,12 @@ function catCard(c) {
   const childIds = new Set(c.children.map((x) => x.id));
   const directItems = items.filter((i) => !childIds.has(i.category_id));
   const toPay = items.filter((i) => ['pending', 'late'].includes(i.status) && i.expected).reduce((a, i) => a + i.expected, 0);
-  const subsShown = c.children.filter((x) => x.lines || x.budget !== null || itemsOf(x.id).length);
+  let subsShown = c.children.filter((x) => x.lines || x.budget !== null || itemsOf(x.id).length);
+  // fixed: what's coming soonest on top, what's all paid at the bottom – unless the family set an order
+  if (items.length && !fixedOrderManual) subsShown = autoOrder(subsShown, itemsOf);
   const body = c.children.length
     ? `${items.length ? fixedSummary(items) : ''}
+      ${items.length ? `<div class="subs-tools"><button type="button" class="link-btn" data-reorder="${c.id}" data-shown="${subsShown.map((x) => x.id).join(',')}">↕️ סידור</button></div>` : ''}
       <div class="subs">
         ${subsShown.map((x) => subRow({ key: `cat-${x.id}`, icon: x.icon || '•', name: x.name, amount: x.spent, budget: x.budget, query: `category=${x.id}`, lines: x.lines, items: itemsOf(x.id) })).join('') || '<div class="muted" style="padding:6px">אין הוצאות החודש</div>'}
         ${c.direct_lines || directItems.length ? subRow({ key: `dir-${c.id}`, icon: '📎', name: 'בלי תת־נושא', amount: c.direct_spent, budget: null, query: `category=${c.id}&direct=1`, lines: c.direct_lines, items: directItems }) : ''}
@@ -2171,7 +2221,8 @@ async function enablePush() {
 }
 
 // ---------- routing ----------
-async function loadCategories() { categories = (await api('/api/categories')).categories; }
+let fixedOrderManual = false;
+async function loadCategories() { const r = await api('/api/categories'); categories = r.categories; fixedOrderManual = Boolean(r.fixed_order_manual); }
 async function loadSettings() {
   const c = await api('/api/settings');
   monthMode = c.month_mode; openM = c.open_month;

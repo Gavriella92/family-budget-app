@@ -283,7 +283,21 @@ async function api(req, res, url, user) {
 
   if (p === '/api/categories' && m === 'GET') {
     const { rows } = await pool.query('SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order FROM categories ORDER BY sort_order, id');
-    return send(res, 200, { categories: rows });
+    const manual = (await pool.query(`SELECT 1 FROM app_meta WHERE key='fixed_order_manual'`)).rowCount > 0;
+    return send(res, 200, { categories: rows, fixed_order_manual: manual });
+  }
+
+  // the order of the fixed sub-sections, set by hand – or back to automatic (ids: null)
+  if (p === '/api/categories/order' && m === 'PUT') {
+    const { ids } = await readJson(req);
+    if (ids === null) {
+      await pool.query(`DELETE FROM app_meta WHERE key='fixed_order_manual'`);
+      return send(res, 200, { ok: true });
+    }
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100) return send(res, 400, { error: 'ids' });
+    for (const [i, id] of ids.entries()) await pool.query('UPDATE categories SET sort_order=$2 WHERE id=$1 AND parent_id IS NOT NULL', [Number(id), i + 1]);
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('fixed_order_manual', '1') ON CONFLICT (key) DO NOTHING`);
+    return send(res, 200, { ok: true });
   }
 
   if (p === '/api/categories' && m === 'POST') {
