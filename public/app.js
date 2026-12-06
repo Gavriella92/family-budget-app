@@ -529,9 +529,10 @@ async function screenHome() {
   const [s, inc, waiting, sav, fx, fc] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/income?month=${month}`), countWaiting(),
     api(`/api/savings?month=${month}`).catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
     api(`/api/forecast?month=${month}`).catch(() => null)]);
-  const [plan, hist] = await Promise.all([
+  const [plan, hist, unlinked] = await Promise.all([
     fc?.future ? api(`/api/planned?month=${month}`).catch(() => null) : null,
-    api(`/api/category-history?month=${month}`).catch(() => null)]);
+    api(`/api/category-history?month=${month}`).catch(() => null),
+    api('/api/unlinked-cards').then((r) => r.cards).catch(() => [])]);
   catHist = hist;
   fixedItems = fx.items;
   // the open month moves on by itself (charge day, new month) – an app left open keeps up
@@ -546,6 +547,7 @@ async function screenHome() {
   $app.innerHTML = `
     ${push === 'off' ? `<div class="banner"><span class="em">🔔</span><span class="grow">לקבל התראה על כל הוצאה חדשה?</span><button class="act" id="bannerPush">הפעלה</button></div>` : ''}
     ${waiting ? `<a class="banner warm" href="#classify"><span class="em">📥</span><span class="grow">${waiting === 1 ? 'הוצאה אחת מחכה' : `${waiting} הוצאות מחכות`} לבחירת קטגוריה</span><span>‹</span></a>` : ''}
+    ${(unlinked || []).map((c) => `<a class="banner warm" href="#accounts"><span class="em">💳</span><span class="grow">בבנק יש חיוב של ${esc(c.label)} (<span class="num">${ils(c.amount)}</span> ב־${dm(ilDate(c.date))}), אבל הכרטיס לא מחובר – העסקאות שלו חסרות כאן. לחיבור</span><span>‹</span></a>`).join('')}
     ${!Object.keys(PROVIDERS).length ? '<a class="banner warm" href="#accounts"><span class="em">🏦</span><span class="grow">חברו את הבנק וכרטיסי האשראי כדי שההוצאות יופיעו כאן</span><span>‹</span></a>' : ''}
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}

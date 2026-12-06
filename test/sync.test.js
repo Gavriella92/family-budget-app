@@ -888,3 +888,10 @@ test('a pending line under another name of the same shop is settled; unclear pai
   assert.match((await pool.query(`SELECT note FROM transactions WHERE dedupe_key LIKE '%f2%' OR (description='פז יילו רעננה' AND note IS NOT NULL)`)).rows[0].note, /כפול/);
   assert.equal((await openChecks(pool)).length, 0);
 });
+
+test('a bank line "מסטרקרד" is the Isracard bill, not an expense', () => {
+  const rows = normalizeAccount('hapoalim', 'bank', { accountNumber: '12-1', txns: [
+    txn({ description: 'מסטרקרד', chargedAmount: -7561 }), txn({ description: 'מאסטרקארד', chargedAmount: -100 }),
+    txn({ description: 'מסטר קארד', chargedAmount: -100 }), txn({ description: 'מאסטר שף בע"מ', chargedAmount: -100 })] });
+  assert.deepEqual(rows.map((r) => r.excluded), [true, true, true, false]);
+});

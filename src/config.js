@@ -50,10 +50,21 @@ const DEFAULT_SETTLEMENT_PATTERNS = [
   'ויזה כאל',
   'כרטיסי אשראי',
   'ישראכרט',
+  'מא?סטר ?קא?רד', // the Isracard bill of a bank's Mastercard: "מסטרקרד" / "מאסטרקארד" / "מסטר קארד"
+  'mastercard',
   'אמריקן אקספרס',
   'דיינרס',
   'לאומי ויזה',
   'כרטיס אשראי',
+];
+
+/** Which card company a bank's card-bill line belongs to (for "the card isn't connected") */
+export const SETTLEMENT_COMPANY = [
+  [/ישראכרט|מא?סטר ?קא?רד|mastercard/i, 'isracard', 'ישראכרט'],
+  [/אמריקן אקספרס|amex/i, 'amex', 'אמריקן אקספרס'],
+  [/מקס איט|max it|לאומי קארד|לאומי ויזה/i, 'max', 'Max'],
+  [/כ\.א\.ל|(^|[\s-])כאל([\s-]|$)|ויזה כאל/i, 'visaCal', 'כאל'],
+  [/דיינרס/i, 'visaCal', 'דיינרס'],
 ];
 
 export function settlementRegex() {

@@ -8,7 +8,7 @@ import { monthSummary } from '../budget.js';
 import { classify, isP2P, meaningfulMemo, norm } from '../classify.js';
 import { monthIncome, savingsOverview } from '../income.js';
 import crypto from 'node:crypto';
-import { configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
+import { BANK_SQL_RE, configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
 import { encrypt } from '../credentials.js';
 import { syncAll } from '../runner.js';
 import { cleanupPendings } from '../sync.js';
@@ -886,6 +886,22 @@ async function api(req, res, url, user) {
   }
 
   // ---- bank / card logins from the app ----
+  // card bills in the bank of a card company that isn't connected: its purchases are missing
+  if (p === '/api/unlinked-cards' && m === 'GET') {
+    const { SETTLEMENT_COMPANY } = await import('../config.js');
+    const connected = new Set((await configuredProviders(pool)).map((a) => a.company));
+    const { rows } = await pool.query(
+      `SELECT description, -charged_amount AS amount, txn_date FROM transactions
+        WHERE provider ~ '${BANK_SQL_RE}' AND excluded AND exclude_reason = 'card_settlement'
+          AND txn_date > now() - interval '45 days' ORDER BY txn_date DESC`);
+    const out = new Map();
+    for (const r of rows) {
+      const hit = SETTLEMENT_COMPANY.find(([re]) => re.test(r.description));
+      if (!hit || connected.has(hit[1]) || out.has(hit[1])) continue;
+      out.set(hit[1], { company: hit[1], label: hit[2], amount: Number(r.amount), date: r.txn_date });
+    }
+    return send(res, 200, { cards: [...out.values()] });
+  }
   if (p === '/api/accounts' && m === 'GET') {
     const all = await configuredProviders(pool);
     const broken = (await appAccounts(pool)).filter((a) => a.broken).map((a) => ({ id: a.id, company: a.company, label: defaultLabel(a.id), kind: a.kind, source: 'app', broken: true }));
