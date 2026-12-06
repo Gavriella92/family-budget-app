@@ -628,3 +628,4 @@ details.more-names[open] > summary { display: none; }
 .ro-row span { flex: 1; font-weight: 600; }
 .round-btn.sm { width: 36px; height: 36px; font-size: 16px; }
 .round-btn.sm:disabled { opacity: .3; }
+.note-l.item { color: var(--muted); }

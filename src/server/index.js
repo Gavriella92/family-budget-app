@@ -189,7 +189,7 @@ async function withNames(rows) {
   if (!rows.length) return rows;
   await withShownDates(rows);
   const { itemByWord } = await import('../fixed.js');
-  const items = (await pool.query('SELECT id, name, pattern, category_id FROM fixed_items')).rows;
+  const items = (await pool.query('SELECT id, name, pattern, category_id, note FROM fixed_items')).rows;
   if (!items.length) return rows;
   const byId = new Map(items.map((i) => [String(i.id), i]));
   const byWord = items.filter((i) => i.pattern);
@@ -197,6 +197,7 @@ async function withNames(rows) {
   for (const t of rows) {
     const it = t.fixed_item_id ? byId.get(String(t.fixed_item_id)) : (!t.fixed_override && t.description ? itemByWord(byWord, t) : null);
     if (it?.name && !same(it.name, t.description) && !same(it.name, it.pattern)) t.display_name = it.name;
+    if (it?.note) t.item_note = it.note; // the fixed payment's own note
   }
   return rows;
 }
@@ -623,6 +624,7 @@ async function api(req, res, url, user) {
     const id = Number(mm[1]);
     const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
     if ('expected_amount' in b) await pool.query('UPDATE fixed_items SET expected_amount=$2 WHERE id=$1', [id, num(b.expected_amount)]);
+    if ('note' in b) await pool.query('UPDATE fixed_items SET note=$2 WHERE id=$1', [id, String(b.note || '').trim().slice(0, 200) || null]);
     if ('expected_day' in b) {
       const d = num(b.expected_day);
       if (d !== null && (d < 1 || d > 31)) return send(res, 400, { error: 'יום לא תקין' });

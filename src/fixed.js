@@ -118,7 +118,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
     const changed = Math.abs(diff) >= 1;
     const big = Math.abs(diff) > 5 && Math.abs(diff) > Math.abs(expected || 0) * 0.03;
     return {
-      id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name,
+      id: it.id, name: it.name, pattern: it.pattern, category_id: it.category_id, category_name: it.category_name, note: it.note || null,
       icon: it.category_icon, expected, expected_day: it.expected_day, ends_month: it.ends_month, status, paid, diff, changed, big,
       due_date: dueDate, bank_date: bankDate, via_bank: payVia ? !isCard : null, pay_via: it.pay_via || null, paid_state: paidState, elsewhere,
       via_card: viaCard ? { provider: viaCard.provider, account: viaCard.account_number } : null,

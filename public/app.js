@@ -801,7 +801,7 @@ function fixedItemRow(i) {
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
   const opens = !many && !i.lines[0];
   const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
-    <span class="nm">${esc(i.name)}${(i.installment || i.interest > 0) ? `<span class="tg">${i.installment ? `<span class="pill gray">${i.installment}</span>` : ''}${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span>` : ''}</span>` : ''}${(i.notes || []).map((n) => `<span class="note-l">📝 ${esc(n)}</span>`).join('')}<small>${when}</small></span>
+    <span class="nm">${esc(i.name)}${(i.installment || i.interest > 0) ? `<span class="tg">${i.installment ? `<span class="pill gray">${i.installment}</span>` : ''}${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span>` : ''}</span>` : ''}${i.note && !(i.notes || []).includes(i.note) ? `<span class="note-l">📝 ${esc(i.note)}</span>` : ''}${(i.notes || []).map((n) => `<span class="note-l">📝 ${esc(n)}</span>`).join('')}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many || opens ? '<span class="chev small">‹</span>' : ''}
   </${tag.split(' ')[0]}>`;
@@ -1257,7 +1257,24 @@ const txName = (t) => t.display_name || t.description;
 const origLine = (t) => (t.display_name ? `<div class="orig-l">${esc(t.description)}</div>` : '');
 
 /** The family's own note under a line's name */
-const noteLine = (t) => (t.note ? `<div class="note-l">📝 ${esc(t.note)}</div>` : '');
+const noteLine = (t) => (t.note ? `<div class="note-l">📝 ${esc(t.note)}</div>`
+  : t.item_note ? `<div class="note-l item">📝 ${esc(t.item_note)}</div>` : '');
+
+/** The note on a fixed payment itself */
+function fixedNoteSheet(it, onDone) {
+  formSheet({
+    title: '📝 הערה על התשלום',
+    intro: `${it.name} – מופיעה בתשלום ובכל החיובים שלו`,
+    fields: [{ name: 'note', label: 'הערה', value: it.note || '', placeholder: 'למשל: הפוליסה מתחדשת במרץ – לבדוק הצעה' }],
+    submit: 'שמירה',
+    onSubmit: async (v) => {
+      await api(`/api/fixed-items/${it.id}`, { method: 'PUT', body: { note: v.note } });
+      toast(v.note.trim() ? '📝 ההערה נשמרה' : 'ההערה נמחקה');
+      onDone?.();
+    },
+    extra: it.note ? { label: 'מחיקת ההערה', onClick: async () => { await api(`/api/fixed-items/${it.id}`, { method: 'PUT', body: { note: '' } }); toast('ההערה נמחקה'); onDone?.(); } } : null,
+  });
+}
 
 /** Write / change / remove the note on a line */
 function noteSheet(t, onDone) {
@@ -1766,6 +1783,7 @@ async function screenFixed(id) {
         <br>נספר בחודש <b>${monthLabel(month)}</b>
       </div>
     </div>
+    <button class="card linkrow" type="button" id="fxNote"><span class="ic">📝</span><span class="lr-t">${it.note ? `<b>${esc(it.note)}</b><small>הערה על התשלום – לחיצה לעריכה</small>` : '<b>להוסיף הערה</b><small>על התשלום עצמו – תופיע גם בכל החיובים שלו</small>'}</span><span class="chev">‹</span></button>
     <button class="card linkrow" type="button" id="fxSettings"><span class="ic">⚙️</span><span class="lr-t"><b>הגדרות התשלום</b><small>סכום צפוי, יום בחודש, איך מזהים את החיוב</small></span><span class="chev">‹</span></button>
     ${charges.length ? similarCard({ budget_amount: amount, description: it.name }, charges, { id: it.id, name: it.name }, { thisLabel: it.status === 'paid' ? 'הפעם' : 'הצפי' }) : '<div class="section-title">🕘 חיובים דומים בעבר</div><div class="card" style="padding:14px"><span class="muted">עוד לא נמצאו חיובים של התשלום הזה.</span></div>'}
     <div class="section-title">לאיזו קטגוריה?</div>
@@ -1779,6 +1797,7 @@ async function screenFixed(id) {
     </div>`;
   document.getElementById('back').onclick = () => history.back();
   document.getElementById('fxSettings').onclick = () => fixedItemSheet({ item: it, onDone: () => render() });
+  document.getElementById('fxNote').onclick = () => fixedNoteSheet(it, () => render());
   $app.querySelector('#moreSimilar')?.addEventListener('click', (e) => { $app.querySelectorAll('.sim-row[hidden]').forEach((r) => { r.hidden = false; }); e.target.remove(); });
   const setSub = async (catId) => {
     await api(`/api/fixed-items/${it.id}`, { method: 'PUT', body: { category_id: catId } });

@@ -226,3 +226,5 @@ CREATE TABLE IF NOT EXISTS planned_items (
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS planned_items_month ON planned_items (month);
+-- a note on the fixed payment itself ("the policy renews in March"), shown on its charges too
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS note TEXT;
