@@ -508,21 +508,14 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
         l.amount -= amount;
         return true;
       };
+      // each category whole, in the charge of the card most of it went on (not split between charges)
       for (const c of leftCats) {
         const left = r2(c.value - c.spent);
-        const use = usage.filter((u) => String(u.cat) === String(c.id));
-        const total = use.reduce((a, u) => a + u.amount, 0);
-        if (!total) { add(firstLine(), c, left); continue; }
-        let placed = 0;
-        for (const u of use) {
-          const d = chargeOf(u.provider, u.account);
-          const share = r2((left * u.amount) / total);
-          const l = d ? cardLineFor(d) : firstLine();
-          if (d && !l.cards.some((x) => x.provider === u.provider && x.account === u.account)) l.cards.push({ provider: u.provider, account: u.account, amount: 0, n: 0 });
-          add(l, c, share);
-          placed += share;
-        }
-        if (Math.abs(left - placed) >= 0.5) add(firstLine(), c, r2(left - placed)); // rounding
+        const main = usage.filter((u) => String(u.cat) === String(c.id)).sort((a, b) => b.amount - a.amount)[0];
+        const d = main ? chargeOf(main.provider, main.account) : null;
+        const l = d ? cardLineFor(d) : firstLine();
+        if (d && !l.cards.some((x) => x.provider === main.provider && x.account === main.account)) l.cards.push({ provider: main.provider, account: main.account, amount: 0, n: 0 });
+        add(l, c, left);
       }
       // one entry per category in each charge
       for (const l of cardLine.values()) {
