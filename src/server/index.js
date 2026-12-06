@@ -434,6 +434,20 @@ async function api(req, res, url, user) {
       similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
 
+  // ----- "the same purchase twice?"
+  if (p === '/api/dup-checks' && m === 'GET') {
+    const { openChecks } = await import('../dups.js');
+    return send(res, 200, { checks: await openChecks(pool) });
+  }
+  mm = p.match(/^\/api\/dup-checks\/(\d+)$/);
+  if (mm && m === 'POST') {
+    const { answerCheck } = await import('../dups.js');
+    const { answer } = await readJson(req);
+    if (!['same', 'different', 'double'].includes(answer)) return send(res, 400, { error: 'answer' });
+    await answerCheck(pool, Number(mm[1]), answer);
+    return send(res, 200, { ok: true });
+  }
+
   // ----- planned one-time expenses
   if (p.startsWith('/api/planned')) {
     const P = await import('../planned.js');

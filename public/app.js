@@ -1550,8 +1550,32 @@ async function waitingList() {
   return (await api('/api/transactions?category=other&recent=1')).transactions;
 }
 async function countWaiting() {
-  const [w, sg] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] }))]);
-  return w.length + sg.suggestions.length;
+  const [w, sg, dc] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] })),
+    api('/api/dup-checks').catch(() => ({ checks: [] }))]);
+  return w.length + sg.suggestions.length + dc.checks.length;
+}
+/** "The same purchase twice?" – a pending line next to a final one, or two final charges alike */
+const dupQ = (d) => {
+  const side = (x) => `<a href="#tx/${x.id}" class="dup-side"><b>${esc(x.description)}</b><small>${esc([dayLabel(x.txn_date), x.status === 'pending' ? 'ממתינה' : 'סופית', source(x)].join(' · '))}</small></a>`;
+  return `<div class="card qcard dup-q" data-dq="${d.id}">
+    <div class="top-row"><div class="t">${d.kind === 'double' ? '⚠️ ייתכן חיוב כפול' : '🔁 אותה קנייה פעמיים?'}</div><div class="amt num">${ils(d.a.amount)}</div></div>
+    <div class="dup-sides">${side(d.a)}${side(d.b)}</div>
+    <div class="hint" style="margin:6px 0 8px">${d.kind === 'double' ? 'שני חיובים סופיים, אותו כרטיס, אותו סכום ואותו בית עסק' : 'אישור שעוד ממתין, ולידו חיוב סופי באותו סכום – בשם אחר'}</div>
+    <div class="chips">${d.kind === 'double'
+      ? `<button class="chip" type="button" data-dans="different">✓ זה תקין</button><button class="chip" type="button" data-dans="double">⚠️ באמת כפול</button>`
+      : `<button class="chip on" type="button" data-dans="same">✓ אותה קנייה</button><button class="chip" type="button" data-dans="different">שתי קניות</button>`}</div>
+  </div>`;
+};
+function bindDupQ(root) {
+  root.querySelectorAll('.dup-q [data-dans]').forEach((b) => {
+    b.onclick = async () => {
+      const card = b.closest('.dup-q');
+      await api(`/api/dup-checks/${card.dataset.dq}`, { method: 'POST', body: { answer: b.dataset.dans } });
+      toast({ same: '🔁 אוחד – נספר פעם אחת', different: '✓ נשאר כמו שהוא', double: '⚠️ סומן לבדיקה מול חברת האשראי' }[b.dataset.dans]);
+      card.remove(); updateBadge();
+      if (!document.querySelector('.qcard')) render();
+    };
+  });
 }
 const planQ = (sg) => `<div class="card qcard plan-q" data-pq="${sg.planned.id}-${sg.tx.id}">
     <div class="top-row"><a href="#tx/${sg.tx.id}" style="min-width:0"><div class="t">${esc(sg.tx.description)}</div>
@@ -1579,12 +1603,13 @@ function bindPlanQ(root) {
 
 
 async function screenClassify() {
-  const [txs, { suggestions: plans }] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] }))]);
+  const [txs, { suggestions: plans }, { checks: dups }] = await Promise.all([waitingList(), api('/api/planned-suggestions').catch(() => ({ suggestions: [] })),
+    api('/api/dup-checks').catch(() => ({ checks: [] }))]);
   const p2pIds = new Set(txs.filter((t) => /paybox|פייבוקס|(^|[^a-z])bit([^a-z]|$)|(^|\s)ביט(\s|$)/i.test(t.description)).map((t) => String(t.id)));
   const fixedItems = p2pIds.size ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
-  if (!txs.length && plans.length) {
-    $app.innerHTML = `<div id="qlist">${plans.map(planQ).join('')}</div>`;
-    bindPlanQ($app);
+  if (!txs.length && (plans.length || dups.length)) {
+    $app.innerHTML = `<div id="qlist">${dups.map(dupQ).join('')}${plans.map(planQ).join('')}</div>`;
+    bindPlanQ($app); bindDupQ($app);
     return;
   }
   if (!txs.length) {
@@ -1594,7 +1619,7 @@ async function screenClassify() {
   $app.innerHTML = `
     <div class="card toggle"><div class="txt">לזכור לפעם הבאה<small>הוצאות הבאות מאותו בית עסק יסווגו לבד</small></div>
       <label class="switch"><input type="checkbox" id="rememberAll" ${rememberDefault ? 'checked' : ''}><span></span></label></div>
-    <div id="qlist">${plans.map(planQ).join('')}${txs.map((t) => `
+    <div id="qlist">${dups.map(dupQ).join('')}${plans.map(planQ).join('')}${txs.map((t) => `
       <div class="card qcard" id="q${t.id}">
         <div class="top-row">
           <a href="#tx/${t.id}" style="min-width:0"><div class="t">${esc(txName(t))}</div>${origLine(t)}
@@ -1614,7 +1639,7 @@ async function screenClassify() {
     onDone: removeCard,
   });
   bindFixChips($app, removeCard);
-  bindPlanQ($app);
+  bindPlanQ($app); bindDupQ($app);
   $app.querySelectorAll('[data-note]').forEach((b) => {
     b.onclick = () => {
       const t = txs.find((x) => String(x.id) === b.dataset.note);

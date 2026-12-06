@@ -202,3 +202,15 @@ export async function notifyCancelled(pool, lines, { send = sendToAll } = {}) {
     });
   }
 }
+
+/** Two final charges alike: maybe charged twice by mistake */
+export async function notifyDuplicates(pool, list, { send = sendToAll } = {}) {
+  for (const d of list) {
+    await send(pool, {
+      title: `⚠️ ייתכן חיוב כפול: ${d.b.description}`,
+      body: `${n(Math.abs(Number(d.a.charged_amount) || Number(d.a.original_amount)))} ₪ פעמיים באותו כרטיס – כדאי לבדוק ב„לסיווג”`,
+      url: '/#classify',
+      tag: `dup-${d.id}`,
+    });
+  }
+}

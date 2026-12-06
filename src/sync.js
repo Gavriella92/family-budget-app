@@ -225,6 +225,15 @@ export function sameMerchant(a, b) {
   return i >= 12;
 }
 
+// words that say nothing about which shop it is
+const GENERIC = new Set(['בעמ', 'בע"מ', 'סניף', 'ישראל', 'בישראל', 'תל', 'אביב', 'ירושלים', 'חיפה', 'קניון', 'מרכז', 'שירותי', 'חברת', 'ltd', 'com', 'www', 'the', 'israel', 'tel', 'aviv']);
+const words = (d) => normDesc(d).replace(/["'״׳()\[\].,\-_*/\\]/g, ' ').split(' ').filter((w) => w.length >= 4 && !GENERIC.has(w) && !/^\d+$/.test(w));
+/** Two names of the same shop written differently ("אבולעפיה האופים בעזריאלי" / "האופים בעזריאלי"): a shared real word */
+export function similarMerchant(a, b) {
+  const wa = new Set(words(a));
+  return words(b).some((w) => wa.has(w));
+}
+
 export async function dropSettledPendings(client, provider, batchKeys = new Set()) {
   const pend = (await client.query(
     `SELECT * FROM transactions WHERE provider=$1 AND status='pending' AND txn_date > now() - interval '60 days' ORDER BY txn_date`,
@@ -239,7 +248,10 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
     const pa = amountOf(p);
     const pt = new Date(p.txn_date).getTime();
     const stale = !batchKeys.has(p.dedupe_key);
-    const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number && sameMerchant(c.description, p.description));
+    // the same shop – or a shop name written differently, at exactly the same amount within 3 days
+    const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number
+      && (sameMerchant(c.description, p.description)
+        || (similarMerchant(c.description, p.description) && amountOf(c) === amountOf(p) && Math.abs(new Date(c.txn_date) - new Date(p.txn_date)) <= 3 * DAY)));
     const score = (c) => {
       const ca = amountOf(c);
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);

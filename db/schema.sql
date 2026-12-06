@@ -228,3 +228,15 @@ CREATE TABLE IF NOT EXISTS planned_items (
 CREATE INDEX IF NOT EXISTS planned_items_month ON planned_items (month);
 -- a note on the fixed payment itself ("the policy renews in March"), shown on its charges too
 ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS note TEXT;
+
+-- "the same purchase twice?" – a pending line next to a final one we couldn't match by name, or
+-- two final charges alike (a double charge?). Asked once in לסיווג; the answer stays.
+CREATE TABLE IF NOT EXISTS dup_checks (
+  id         SERIAL PRIMARY KEY,
+  kind       TEXT NOT NULL,                        -- 'pending' (a = the pending line) | 'double'
+  a_id       BIGINT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  b_id       BIGINT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  status     TEXT NOT NULL DEFAULT 'open',         -- open | same | different | double
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (a_id, b_id)
+);

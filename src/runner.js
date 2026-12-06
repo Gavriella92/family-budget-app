@@ -58,6 +58,12 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
       const d = await detectFixedItems(pool);
       if (d.added) log(`Fixed payments: ${d.added} new`);
     } catch (e) { log(`Fixed-payment detection failed: ${e.message}`); }
+    let doubles = [];
+    try {
+      const { detectDuplicates } = await import('./dups.js');
+      doubles = await detectDuplicates(pool);
+      if (doubles.length) log(`Possible double charges: ${doubles.length}`);
+    } catch (e) { log(`Duplicate check failed: ${e.message}`); }
     try {
       const { autoLink } = await import('./planned.js');
       await autoLink(pool);
@@ -71,6 +77,8 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
         await notifyCancelled(pool, results.flatMap((r) => r.cancelled || []));
         await notifyNew(pool, { log });
         await notifyFixedChanges(pool, { log });
+        const { notifyDuplicates } = await import('./notify.js');
+        await notifyDuplicates(pool, doubles);
         await notifyFailures(pool, results);
       } catch (e) {
         log(`Notifications failed: ${e.message}`);

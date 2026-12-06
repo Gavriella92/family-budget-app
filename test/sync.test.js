@@ -855,3 +855,36 @@ test('forecast log: steps a few minutes apart are one change, and what cancels o
   assert.equal(m[0].delta, -55);
   assert.deepEqual(m[0].items.map((i) => i.name), ['בזבוזים']);
 });
+
+test('a pending line under another name of the same shop is settled; unclear pairs and double charges are asked', { skip: !url }, async () => {
+  const { detectDuplicates, openChecks, answerCheck } = await import('../src/dups.js');
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const card = { id: 'max', company: 'max', kind: 'card' };
+  const now = new Date();
+  const d = (h) => new Date(now.getTime() - h * 3600e3).toISOString();
+  // 1. "אבולעפיה האופים בעזריאלי" pending, then "האופים בעזריאלי" final: one purchase
+  const pend = txn({ description: 'אבולעפיה האופים בעזריאלי', chargedAmount: -66, status: 'pending', date: d(30), identifier: undefined });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pend] }] });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pend, txn({ description: 'האופים בעזריאלי', chargedAmount: -66, date: d(29), identifier: 'ab1' })] }] });
+  const left = (await pool.query(`SELECT description, status FROM transactions WHERE account_number='1927'`)).rows;
+  assert.deepEqual(left.map((r) => r.status), ['completed']);
+
+  // 2. pending and final, same amount and day, names with nothing in common: asked
+  const p2 = txn({ description: 'PAYPAL *XYZSHOP', chargedAmount: -50, status: 'pending', date: d(20), identifier: undefined });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '0720', txns: [p2, txn({ description: 'אלי אקספרס', chargedAmount: -50, date: d(19), identifier: 'c2' })] }] });
+  // 3. two final charges alike the same day: a possible double charge, alerted
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '0720', txns: [
+    txn({ description: 'פז יילו רעננה', chargedAmount: -250, date: d(10), identifier: 'f1' }),
+    txn({ description: 'פז יילו רעננה', chargedAmount: -250, date: d(9), identifier: 'f2' })] }] });
+  const fresh = await detectDuplicates(pool);
+  assert.equal(fresh.length, 1);
+  const open = await openChecks(pool);
+  assert.deepEqual(open.map((c) => c.kind).sort(), ['double', 'pending']);
+  assert.equal((await detectDuplicates(pool)).length, 0); // asked once
+  // answers
+  await answerCheck(pool, open.find((c) => c.kind === 'pending').id, 'same');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM transactions WHERE description='PAYPAL *XYZSHOP'`)).rows[0].n, 0);
+  await answerCheck(pool, open.find((c) => c.kind === 'double').id, 'double');
+  assert.match((await pool.query(`SELECT note FROM transactions WHERE dedupe_key LIKE '%f2%' OR (description='פז יילו רעננה' AND note IS NOT NULL)`)).rows[0].note, /כפול/);
+  assert.equal((await openChecks(pool)).length, 0);
+});
