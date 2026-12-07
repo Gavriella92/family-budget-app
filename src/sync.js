@@ -18,7 +18,8 @@ export function normalizeAccount(provider, kind, account) {
   const ids = new Set();
   const txns = (account.txns || []).filter((t) => {
     if (t.identifier === undefined || t.identifier === null || `${t.identifier}` === '') return true;
-    const k = `${t.identifier}|${t.installments?.number ?? 0}`;
+    // everything the same – a different amount or billing date is another installment, kept
+    const k = `${t.identifier}|${t.installments?.number ?? 0}|${t.chargedAmount}|${t.originalAmount}|${t.processedDate}|${t.date}`;
     if (ids.has(k)) return false;
     ids.add(k);
     return true;

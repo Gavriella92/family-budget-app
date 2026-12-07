@@ -1019,7 +1019,9 @@ test('the same reference number twice in one result is one purchase (new engine 
   const t = (id, amount, inst) => ({ identifier: id, date: '2026-12-06T22:00:00.000Z', chargedAmount: amount, description: 'דלק צומת הערבה', installments: inst });
   const rows = normalizeAccount('isracard', 'card', { accountNumber: '7189', txns: [t('518:43', -182.21), t('518:43', -182.21), t('518:43', -182.21), t('516:39', -25), t('516:39', -25),
     t('900', -100, { number: 1, total: 3 }), t('900', -100, { number: 2, total: 3 }),
-    { date: '2026-12-06T22:00:00.000Z', chargedAmount: -12, description: 'קפה' }, { date: '2026-12-06T22:00:00.000Z', chargedAmount: -12, description: 'קפה' }] });
-  assert.equal(rows.length, 6); // 182.21 once, 25 once, two installments, two coffees (no reference number – kept)
+    { date: '2026-12-06T22:00:00.000Z', chargedAmount: -12, description: 'קפה' }, { date: '2026-12-06T22:00:00.000Z', chargedAmount: -12, description: 'קפה' },
+    // same reference number, no installment number, another amount = another installment – kept
+    { ...t('777', -468.20), processedDate: '2027-01-02' }, { ...t('777', -468.16), processedDate: '2027-02-02' }] });
+  assert.equal(rows.length, 8); // 182.21 once, 25 once, two installments, two coffees (no reference number – kept)
   assert.ok(!rows.some((r) => r.dedupe_key.includes('id:518:43') && r.dedupe_key.endsWith('#2')));
 });

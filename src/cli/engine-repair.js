@@ -27,7 +27,9 @@ try {
   const repeats = (await pool.query(
     `SELECT t.* FROM transactions t
       WHERE t.provider=$1 AND t.first_seen_at >= $2 AND t.dedupe_key ~ '[|]id:.*[|]#[0-9]+$'
-        AND EXISTS (SELECT 1 FROM transactions b WHERE b.dedupe_key = regexp_replace(t.dedupe_key, '[|]#[0-9]+$', ''))
+        AND EXISTS (SELECT 1 FROM transactions b WHERE b.dedupe_key = regexp_replace(t.dedupe_key, '[|]#[0-9]+$', '')
+                      AND b.charged_amount = t.charged_amount AND b.original_amount = t.original_amount
+                      AND b.processed_date IS NOT DISTINCT FROM t.processed_date AND b.txn_date = t.txn_date)
       ORDER BY t.txn_date`, [p.company, sw])).rows;
   const extra = new Set(repeats.map((r) => r.id));
   const pairs = pairForRekey(fresh.filter((r) => !extra.has(r.id)), stale);
