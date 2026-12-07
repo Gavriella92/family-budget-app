@@ -916,4 +916,19 @@ test('an income with no amount set is expected at the average of its last months
   assert.equal(set.estimated, undefined);
   await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'est_'`);
   await pool.query('DELETE FROM income_sources WHERE id=$1', [id]);
+  // money received over Bit, or many small lines a month, is not expected ahead
+  for (const [name, pattern, lines] of [['קיבלנו בביט (בדיקה)', 'bit', 1], ['עבודות קטנות', 'zzsmall', 4]]) {
+    const sid = (await pool.query(`INSERT INTO income_sources (name, patterns, sort_order) VALUES ($1, $2, 97) RETURNING id`, [name, pattern])).rows[0].id;
+    for (const [i, d] of ['2026-11-05', '2026-12-05'].entries()) {
+      for (let k = 0; k < lines; k++) {
+        await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, budget_date, description, original_amount, original_currency, charged_amount, excluded, exclude_reason, income_source_id)
+          VALUES ('hapoalim','8-8-888',$1,'completed',$2,$2,'zzirr',300,'ILS',300,true,'income',$3)`, [`irr${sid}-${i}-${k}`, `${d}T10:00:00Z`, sid]);
+      }
+    }
+    const got = (await monthIncome(pool, new Date('2027-01-15T10:00:00Z'))).sources.find((s) => s.id === sid);
+    assert.equal(got.estimated, undefined, name);
+    assert.equal(got.expected, null, name);
+    await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'irr%'`);
+    await pool.query('DELETE FROM income_sources WHERE id=$1', [sid]);
+  }
 });

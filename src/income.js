@@ -18,22 +18,30 @@ export async function learnedIncomeDays(pool) {
  */
 export async function incomeEstimates(pool, when = new Date(), n = 3) {
   const { rows } = await pool.query(
-    `SELECT income_source_id AS id, to_char(budget_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS month,
-            SUM(charged_amount)::numeric(12,2) AS amount
-       FROM transactions WHERE income_source_id IS NOT NULL AND excluded AND exclude_reason = 'income' AND budget_date < ${MONTH}
-      GROUP BY 1, 2 ORDER BY 2 DESC`, [when]);
+    `SELECT t.income_source_id AS id, s.name, s.patterns, to_char(t.budget_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS month,
+            SUM(t.charged_amount)::numeric(12,2) AS amount, COUNT(*)::int AS lines
+       FROM transactions t JOIN income_sources s ON s.id = t.income_source_id
+      WHERE t.excluded AND t.exclude_reason = 'income' AND t.budget_date < ${MONTH}
+      GROUP BY 1, 2, 3, 4 ORDER BY 4 DESC`, [when]);
   const out = new Map();
+  const irregular = new Set();
   for (const r of rows) {
+    // only a regular income (a salary, an allowance) is worth expecting: not money friends sent
+    // over Bit/PayBox, and not a source that comes in many small lines a month
+    if (P2P_RE.test(`${r.name} ${r.patterns || ''}`)) { irregular.add(r.id); continue; }
     const amount = Number(r.amount);
     if (amount <= 0) continue;
     const e = out.get(r.id) || { amount: 0, months: [] };
     if (e.months.length >= n) continue;
+    if (r.lines > 2) irregular.add(r.id);
     e.months.push({ month: r.month, amount });
     out.set(r.id, e);
   }
+  for (const id of irregular) out.delete(id);
   for (const e of out.values()) e.amount = Math.round(e.months.reduce((a, m) => a + m.amount, 0) / e.months.length);
   return out;
 }
+const P2P_RE = /bit|ביט|paybox|פייבוקס|פיי בוקס|pepper ?pay/i;
 
 export async function monthIncome(pool, when = new Date()) {
   const { rows: sources } = await pool.query(
