@@ -49,7 +49,21 @@ try {
   console.log(`＋ new (not in the database yet):    ${fresh.length}`);
   console.log(`− in the database, not from it:      ${stays.length} (${stays.filter((x) => x.status === 'pending').length} pending)`);
   console.log(`⚠️ possible duplicates:              ${dup.length}`);
-  const ok = dup.length <= Math.max(1, Math.round(rows.length * 0.02));
+  // completeness: per card, what each engine has over the whole 45 days
+  const full = (await pool.query(
+    `SELECT account_number, count(*)::int AS n, min(txn_date) AS a, max(txn_date) AS b FROM transactions
+      WHERE provider=$1 AND status <> 'cancelled' AND txn_date >= $2 GROUP BY 1`, [p.company, start])).rows;
+  const day = (d) => (d ? new Date(d).toISOString().slice(5, 10).split('-').reverse().join('.') : '—');
+  console.log('\nper card (last 45 days):        new engine          database');
+  let short = false;
+  for (const a of r.accounts) {
+    const ds = a.txns.map((t) => new Date(t.date)).sort((x, y) => x - y);
+    const f = full.find((x) => x.account_number === a.accountNumber);
+    if (f && a.txns.length < f.n * 0.8) short = true;
+    console.log(`  ${last4(a.accountNumber).padEnd(8)} ${String(a.txns.length).padStart(4)} (${day(ds[0])}–${day(ds.at(-1))})   ${String(f?.n ?? 0).padStart(4)} (${day(f?.a)}–${day(f?.b)})`);
+  }
+  if (short) console.log('  ⚠️ the new engine brings clearly fewer lines for a card');
+  const ok = !short && dup.length <= Math.max(1, Math.round(rows.length * 0.02));
   console.log(`\n${ok ? '✓ safe to switch' : '✗ not yet – send this to Claude'}`);
 } catch (e) {
   console.log(`✗ ${e.message}`);
