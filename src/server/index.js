@@ -302,7 +302,13 @@ async function api(req, res, url, user) {
 
   // the order of the fixed sub-sections, set by hand – or back to automatic (ids: null)
   if (p === '/api/categories/order' && m === 'PUT') {
-    const { ids } = await readJson(req);
+    const { ids, top } = await readJson(req);
+    if (top) {
+      // the categories themselves (home screen and pickers)
+      if (!Array.isArray(ids) || !ids.length || ids.length > 100) return send(res, 400, { error: 'ids' });
+      for (const [i, id] of ids.entries()) await pool.query('UPDATE categories SET sort_order=$2 WHERE id=$1 AND parent_id IS NULL', [Number(id), i + 1]);
+      return send(res, 200, { ok: true });
+    }
     if (ids === null) {
       await pool.query(`DELETE FROM app_meta WHERE key='fixed_order_manual'`);
       return send(res, 200, { ok: true });
@@ -323,12 +329,16 @@ async function api(req, res, url, user) {
       if (!parent) return send(res, 400, { error: 'קטגוריית אב לא תקינה' });
     }
     try {
+      // a new category goes last – before "בזבוזים משתנים" if that's last (the family may have moved it)
+      const fbLast = !parentId && (await pool.query(
+        `SELECT (SELECT max(sort_order) FROM categories WHERE parent_id IS NULL AND is_fallback)
+             >= COALESCE((SELECT max(sort_order) FROM categories WHERE parent_id IS NULL AND NOT is_fallback), 0) AS last`)).rows[0]?.last;
       const r = await pool.query(
         `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget)
-         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3 AND NOT is_fallback), 1), $4)
+         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3), 1), $4)
          RETURNING id`,
         [name, String(body.icon || '').slice(0, 8) || null, parentId, body.monthly_budget ? Number(body.monthly_budget) : null]);
-      if (!parentId) await pool.query('UPDATE categories SET sort_order = (SELECT max(sort_order) + 1 FROM categories) WHERE is_fallback');
+      if (fbLast) await pool.query('UPDATE categories SET sort_order = (SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NULL) WHERE is_fallback');
       return send(res, 200, { id: r.rows[0].id });
     } catch (e) {
       if (e.code === '23505') return send(res, 400, { error: 'כבר יש קטגוריה בשם הזה' });

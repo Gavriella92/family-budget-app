@@ -555,7 +555,7 @@ async function screenHome() {
     ${monthPicker(isNow)}
     ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft, plan })}
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
-    <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
+    <div class="section-title">קטגוריות <small>${monthLabel(month)} · <button type="button" class="quiet-link" data-reorder="top" data-shown="${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map((c) => c.id).join(',')}">שינוי סדר</button></small></div>
     <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>
     <button class="mc-add" type="button" id="homeAddCat" style="margin:4px 0 8px">＋ קטגוריה חדשה<small>למשל להפריד משהו מקטגוריה קיימת</small></button>`;
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
@@ -662,17 +662,20 @@ function autoOrder(subs, itemsOf) {
 /** ↕️ the fixed sub-sections by hand: arrows, save – or back to automatic */
 function reorderSheet(parentId, shown, onDone) {
   // start from the order on screen; sub-sections not shown this month keep their place after them
-  const all = childrenOf(Number(parentId));
+  const top = parentId === 'top'; // the categories themselves, as on the home screen
+  const all = top ? topLevel() : childrenOf(Number(parentId));
   const first = shown.map((id) => all.find((c) => String(c.id) === String(id))).filter(Boolean);
-  const list = [...first, ...all.filter((c) => !first.includes(c))];
+  // the empty catch-all ("אחר") isn't on the home screen – not in the list either, it stays last
+  const hidden = top ? all.filter((c) => c.is_fallback && !first.includes(c)) : [];
+  const list = [...first, ...all.filter((c) => !first.includes(c) && !hidden.includes(c))];
   const draw = () => list.map((c, i) => `<div class="ro-row"><span>${esc(c.icon || '•')} ${esc(c.name)}</span>
       <button type="button" class="round-btn sm" data-up="${i}" ${i ? '' : 'disabled'} aria-label="למעלה">↑</button>
       <button type="button" class="round-btn sm" data-down="${i}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="למטה">↓</button></div>`).join('');
-  const { el, close } = openSheet(`<h3>↕️ סדר התשלומים הקבועים</h3>
-    <div class="hint" style="margin-top:-4px">${fixedOrderManual ? 'הסדר שקבעתם' : 'עכשיו: אוטומטי – מה שקרוב למעלה, מה ששולם למטה'}</div>
+  const { el, close } = openSheet(`<h3>↕️ ${top ? 'סדר הקטגוריות' : 'סדר התשלומים הקבועים'}</h3>
+    <div class="hint" style="margin-top:-4px">${top ? 'כך הן יופיעו במסך הבית ובבחירת קטגוריה – לשניכם' : fixedOrderManual ? 'הסדר שקבעתם' : 'עכשיו: אוטומטי – מה שקרוב למעלה, מה ששולם למטה'}</div>
     <div class="ro-list">${draw()}</div>
     <button class="btn brand block" type="button" data-save>שמירת הסדר</button>
-    ${fixedOrderManual ? '<button class="btn ghost block" type="button" data-auto>↺ חזרה לסדר אוטומטי</button>' : ''}
+    ${fixedOrderManual && !top ? '<button class="btn ghost block" type="button" data-auto>↺ חזרה לסדר אוטומטי</button>' : ''}
     <button class="btn ghost block" type="button" data-close>ביטול</button>`);
   const box = el.querySelector('.ro-list');
   box.addEventListener('click', (e) => {
@@ -683,7 +686,7 @@ function reorderSheet(parentId, shown, onDone) {
     box.innerHTML = draw();
   });
   el.querySelector('[data-save]').onclick = async () => {
-    await api('/api/categories/order', { method: 'PUT', body: { ids: list.map((c) => c.id) } });
+    await api('/api/categories/order', { method: 'PUT', body: { ids: [...list, ...hidden].map((c) => c.id), top } });
     close(); toast('↕️ הסדר נשמר'); await loadCategories(); onDone?.();
   };
   el.querySelector('[data-auto]')?.addEventListener('click', async () => {
