@@ -17,6 +17,7 @@ import childProcess from 'node:child_process';
 import workerThreads from 'node:worker_threads';
 import nodeModule, { syncBuiltinESMExports } from 'node:module';
 import { hostAllowed } from './domains.js';
+import { remapMax } from './maxMap.js';
 
 const blocked = [];
 let company = null;
@@ -118,7 +119,12 @@ process.once('message', async (msg) => {
     success: Boolean(result?.success),
     errorType: result?.errorType,
     errorMessage: result?.errorMessage ? String(result.errorMessage).slice(0, 500) : undefined,
-    accounts: (result?.accounts || []).map((a) => ({ accountNumber: a.accountNumber, balance: a.balance, txns: a.txns || [] })),
+    accounts: (result?.accounts || []).map((a) => ({
+      accountNumber: a.accountNumber,
+      balance: a.balance,
+      // Max: read its own rows the old engine's way (charge date, installments); others: drop the raw rows
+      txns: msg.company === 'max' ? remapMax(a.txns || [], msg.startDate) : (a.txns || []).map(({ rawTransaction, ...t }) => t),
+    })),
     blocked: [...new Set(blocked)],
   };
   send(out, () => process.exit(0));

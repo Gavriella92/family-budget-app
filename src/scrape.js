@@ -19,8 +19,11 @@ export async function runScraper(providerCfg, startDate, { engine = 'old' } = {}
       // It tried to reach a server that isn't the bank's – don't trust anything it returned.
       return { success: false, engine: 'new', errorType: 'SECURITY', errorMessage: `המנוע החדש ניסה להתחבר לשרת שאינו של הבנק ונחסם: ${r.blocked.join(', ')}` };
     }
-    if (r.success) return { ...r, engine: 'new' };
-    if (LOGIN_PROBLEM.test(`${r.errorType} ${r.errorMessage}`)) return { ...r, engine: 'new' };
+    // Max: its lines are read differently since the first version (src/engine/maxMap.js) – a
+    // different label makes the first sync after that move existing lines to the right keys
+    const label = providerCfg.company === 'max' ? 'new:max2' : 'new';
+    if (r.success) return { ...r, engine: label };
+    if (LOGIN_PROBLEM.test(`${r.errorType} ${r.errorMessage}`)) return { ...r, engine: label };
     const old = await runScraperOld(providerCfg, startDate);
     return { ...old, engine: 'old', newEngineError: `${r.errorType} ${r.errorMessage || ''}`.trim() };
   }

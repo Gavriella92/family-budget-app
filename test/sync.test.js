@@ -1025,3 +1025,28 @@ test('the same reference number twice in one result is one purchase (new engine 
   assert.equal(rows.length, 8); // 182.21 once, 25 once, two installments, two coffees (no reference number – kept)
   assert.ok(!rows.some((r) => r.dedupe_key.includes('id:518:43') && r.dedupe_key.endsWith('#2')));
 });
+
+test('Max on the new engine: its own rows read like the old engine (charge date, installments, reference)', async () => {
+  process.env.TZ = 'Asia/Jerusalem';
+  const { remapMax } = await import('../src/engine/maxMap.js');
+  const row = (o) => ({ rawTransaction: { planName: 'רגילה', planTypeId: 5, merchantName: ' סופר ', originalCurrency: 'ILS', paymentCurrency: 376, dealData: { arn: 'A1' }, ...o } });
+  const out = remapMax([
+    row({ purchaseDate: '2026-11-25T00:00:00', paymentDate: '2026-12-02T00:00:00', originalAmount: 100, actualPaymentAmount: 100 }),
+    row({ planName: 'תשלומים', planTypeId: 2, comments: 'תשלום 2 מתוך 6', merchantName: 'בית הספר', purchaseDate: '2026-11-04T00:00:00', paymentDate: '2027-01-03T00:00:00',
+      originalAmount: 2809, actualPaymentAmount: 468.16, dealData: { arn: '7458', interestAmount: '' } }),
+    row({ purchaseDate: '2026-12-06T00:00:00', paymentDate: null, originalAmount: 40, actualPaymentAmount: 0, dealData: { arn: 'P1' } }),
+    { rawTransaction: { merchantName: 'סיכום', purchaseDate: '2026-11-01T00:00:00' } }, // a summary row (no plan)
+    row({ purchaseDate: '2026-09-01T00:00:00', paymentDate: '2026-10-02T00:00:00', originalAmount: 5, actualPaymentAmount: 5 }), // before the window
+  ], new Date('2026-10-20T00:00:00'));
+  assert.equal(out.length, 3);
+  const [n, inst, p] = [out.find((t) => t.identifier === 'A1'), out.find((t) => t.identifier === '7458_2'), out.find((t) => t.identifier === 'P1')];
+  assert.equal(n.chargedAmount, -100);
+  assert.equal(n.processedDate, new Date('2026-12-02T00:00:00').toISOString());
+  assert.equal(n.description, 'סופר');
+  assert.equal(inst.type, 'installments');
+  assert.deepEqual(inst.installments, { number: 2, total: 6 });
+  assert.equal(inst.date, new Date('2026-12-04T00:00:00').toISOString()); // installment 2 → a month after the purchase
+  assert.equal(inst.processedDate, new Date('2027-01-03T00:00:00').toISOString());
+  assert.equal(inst.rawTransaction.dealData.interestAmount, undefined); // empty values dropped, like the old engine
+  assert.equal(p.status, 'pending');
+});

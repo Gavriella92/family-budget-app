@@ -14013,7 +14013,9 @@ function rowKey(txn, keyFields) {
   return keyFields.map((f) => fieldText(txn, f)).join(KEY_SEP);
 }
 function rowContent(txn) {
-  return JSON.stringify(txn);
+  // [family-budget patch, with 1/2] compare the mapped line only, as before rawTransaction was kept
+  const { rawTransaction, ...mapped } = txn;
+  return JSON.stringify(mapped);
 }
 function isRedundant(seen, key, content) {
   const contents = seen.get(key) ?? /* @__PURE__ */ new Set();
@@ -14680,7 +14682,9 @@ function buildMappedTxn(input) {
   const base = buildTxnBase(input);
   const restored = restoreProviderFields(input.raw, base.type);
   const suffix = resolveTxnSuffix(input.fields);
-  return { ...base, ...suffix, ...resolveTxnEnrichment(input.fields), ...restored };
+  // [family-budget patch 1/2] keep the bank's own row, so fields the generic mapper misses
+  // (Max: charge date, installments) can be read by src/engine/maxMap.js
+  return { ...base, ...suffix, ...resolveTxnEnrichment(input.fields), ...restored, rawTransaction: input.raw };
 }
 function rejectMappedTxn() {
   LOG24.debug({ message: "autoMapTransaction: rejected invalid date or amount" });
@@ -15865,6 +15869,9 @@ function refineTxns(a, raws) {
   const mapped = mapAndReport(a, raws, label);
   const keyFields = a.shape.transactions.dedupKeyFields ?? [];
   const unique = TxnDedup_default({ txns: mapped, keyFields, label });
+  // [family-budget patch 2/2] Max: an installment's row carries the purchase date, which can be
+  // before the window; src/engine/maxMap.js dates installments and filters the window itself
+  if (a.ctx.companyId === "max") return unique.kept;
   return StartWindow_default({ txns: unique.kept, startDate: a.ctx.options.startDate, label }).kept;
 }
 function accountTxnsOf(a, got) {
