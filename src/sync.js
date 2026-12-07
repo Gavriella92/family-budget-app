@@ -65,8 +65,8 @@ const UPSERT_COLUMNS = [
 
 /**
  * When a login moves between engines (old browser engine ↔ new one), the same purchase can come
- * with a different reference number / date / wording, so its key changes. Pair each line whose key
- * isn't known with the existing line it is: same account, same amount, same installment, within
+ * with a different reference number / date / wording / installment numbering, so its key changes.
+ * Pair each line whose key isn't known with the existing line it is: same account, same amount, within
  * 3 days – preferring the same day and similar wording. One-to-one.
  * newRows: normalized rows not in the DB; oldRows: DB rows in the same dates not in this batch.
  * → [{ row, old }]
@@ -78,7 +78,8 @@ export function pairForRekey(newRows, oldRows) {
   for (const n of newRows) {
     for (const o of oldRows) {
       if (o.account_number !== n.account_number) continue;
-      if ((o.installment_number ?? null) !== (n.installment_number ?? null)) continue;
+      // (installment numbers aren't compared: engines number them differently, and two
+      // installments of one deal are a month apart anyway)
       if (amt(o) !== amt(n)) continue;
       const days = Math.abs(new Date(o.txn_date) - new Date(n.txn_date)) / dayMs;
       if (days > 3) continue;
@@ -125,11 +126,12 @@ export async function storeScrapeResult(pool, providerCfg, result) {
         const known = new Set((await client.query('SELECT dedupe_key FROM transactions WHERE dedupe_key = ANY($1::text[])', [[...batchKeys]])).rows.map((x) => x.dedupe_key));
         const from = new Date(Math.min(...rows.map((r) => new Date(r.txn_date).getTime())));
         const old = (await client.query(
-          `SELECT id, dedupe_key, account_number, txn_date, charged_amount, original_amount, description, installment_number FROM transactions
+          `SELECT id, dedupe_key, account_number, txn_date, charged_amount, original_amount, description FROM transactions
             WHERE provider=$1 AND status <> 'cancelled' AND txn_date >= $2 AND NOT (dedupe_key = ANY($3::text[]))`,
           [providerCfg.company, from, [...batchKeys]])).rows;
         for (const { row, old: o } of pairForRekey(rows.filter((r) => !known.has(r.dedupe_key)), old)) {
-          await client.query('UPDATE transactions SET dedupe_key=$2, identifier=$3, updated_at=now() WHERE id=$1', [o.id, row.dedupe_key, row.identifier]);
+          await client.query('UPDATE transactions SET dedupe_key=$2, identifier=$3, installment_number=$4, installment_total=$5, updated_at=now() WHERE id=$1',
+            [o.id, row.dedupe_key, row.identifier, row.installment_number, row.installment_total]);
           rekeyed++;
         }
       }

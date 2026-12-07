@@ -995,14 +995,14 @@ test('switching engines: existing lines move to the new keys instead of coming i
   const acc = (txns) => ({ accountNumber: '4321', txns });
   const t = (id, day, amount, desc) => ({ identifier: id, date: `2026-11-${day}T22:00:00.000Z`, chargedAmount: amount, originalAmount: amount, description: desc, status: 'completed' });
   // the old engine's lines
-  await storeScrapeResult(pool, cfg, { engine: 'old', accounts: [acc([t('A1', 10, -50, 'קפה ג׳ו'), t('A2', 10, -50, 'קפה ג׳ו'), t('A3', 12, -120, 'סופר יוחננוף'), t('A4', 14, -30, 'פז דלק')])] });
+  await storeScrapeResult(pool, cfg, { engine: 'old', accounts: [acc([t('A1', 10, -50, 'קפה ג׳ו'), t('A2', 10, -50, 'קפה ג׳ו'), t('A3', 12, -120, 'סופר יוחננוף'), t('A4', 14, -30, 'פז דלק'), { ...t('A5', '03', -468, 'בית ספר'), installments: { number: 2, total: 6 } }])] });
   await pool.query(`INSERT INTO sync_runs (provider, success, engine) VALUES ('zzmax', true, 'old')`);
   const before = (await pool.query(`SELECT count(*)::int AS n FROM transactions WHERE provider='zzmax'`)).rows[0].n;
   // the new engine: other reference numbers, one date a day off, slightly different wording, plus one real new purchase
   const r = await storeScrapeResult(pool, cfg, { engine: 'new', accounts: [acc([
-    t('9001', 10, -50, 'קפה ג׳ו'), t('9002', 10, -50, 'קפה ג׳ו'), t('9003', 11, -120, 'יוחננוף סניף 4'), t('9004', 14, -30, 'פז דלק'), t('9005', 15, -80, 'מסעדה חדשה')])] });
+    t('9001', 10, -50, 'קפה ג׳ו'), t('9002', 10, -50, 'קפה ג׳ו'), t('9003', 11, -120, 'יוחננוף סניף 4'), t('9004', 14, -30, 'פז דלק'), t('9005', 15, -80, 'מסעדה חדשה'), { ...t('9006', '03', -468, 'בית ספר'), installments: { number: 1, total: 5 } }])] });
   const after = (await pool.query(`SELECT count(*)::int AS n FROM transactions WHERE provider='zzmax'`)).rows[0].n;
-  assert.equal(r.rekeyed, 4);
+  assert.equal(r.rekeyed, 5); // incl. the installment numbered differently
   assert.equal(r.inserted.length, 1);
   assert.equal(after, before + 1);
   // next sync on the same engine: plain updates, nothing new
