@@ -52,6 +52,7 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
         [run, stored.accounts, stored.txnCount, stored.inserted.length],
       );
       log(`✅ ${p.id}: ${stored.txnCount} lines, ${stored.inserted.length} new, ${stored.promoted} pending→completed (${secs}s, ${result.engine} engine${result.retried ? ', retried' : ''})`);
+      if (stored.rekeyed) log(`   ${stored.rekeyed} existing line(s) moved to the ${result.engine} engine's keys`);
       if (stored.cancelled?.length) log(`   ${stored.cancelled.length} pending line(s) no longer listed → cancelled`);
       results.push({ provider: p, success: true, newIds: stored.inserted.map((r) => r.id), cancelled: stored.cancelled || [] });
     }
