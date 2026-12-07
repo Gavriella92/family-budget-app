@@ -869,7 +869,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 // A line in "לקבועים" that isn't an expected monthly payment (e.g. removed from the list):
 // shown in the same list, marked as one-off, with a button to make it monthly.
 // ---------- sheets (instead of the browser's prompt/confirm boxes) ----------
-const EMOJIS = ['📁', '🛒', '🍽️', '⛽', '🚗', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
+const EMOJIS = ['📁', '🛒', '🍽️', '⛽', '🚗', '🚌', '🚆', '🅿️', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
 let sheetBack = null;
 function openSheet(inner, { onClose } = {}) {
   document.getElementById('sheet')?.remove();
