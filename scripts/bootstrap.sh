@@ -77,7 +77,7 @@ docker compose up -d
 
 # 7. Automatic updates (optional)
 if [ "${AUTO_UPDATE:-0}" = "1" ]; then
-  line="*/10 * * * * $DIR/scripts/auto-update.sh >> $APP_HOME/family-budget-update.log 2>&1"
+  line="* * * * * $DIR/scripts/auto-update.sh >> $APP_HOME/family-budget-update.log 2>&1"
   # (no crontab yet → "crontab -l" and grep fail; that must not stop the install)
   { crontab -u "$APP_USER" -l 2>/dev/null | grep -v auto-update.sh || true; echo "$line"; } | crontab -u "$APP_USER" -
 fi

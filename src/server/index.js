@@ -22,6 +22,12 @@ const HOST = process.env.HOST || '0.0.0.0';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, '..', '..', 'public');
 
+// this version of the app's files – the page compares it with the server's to offer a refresh
+const BUILD = crypto.createHash('sha1');
+for (const f of ['index.html', 'app.js', 'styles.css', 'sw.js']) BUILD.update(await fs.readFile(path.join(PUBLIC, f)).catch(() => ''));
+const BUILD_ID = BUILD.digest('hex').slice(0, 10);
+const STARTED = new Date().toISOString();
+
 const pool = createPool();
 await migrate(pool);
 cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
@@ -216,6 +222,12 @@ async function api(req, res, url, user) {
   const p = url.pathname;
   const m = req.method;
 
+  if (p === '/api/version' && m === 'GET') {
+    // written by scripts/auto-update.sh on the server
+    let v = {};
+    try { v = JSON.parse(await fs.readFile(path.join(here, '..', '..', 'data', 'version.json'), 'utf8')); } catch { /* no update ran yet */ }
+    return send(res, 200, { build: BUILD_ID, commit: v.commit || null, updated_at: v.at || STARTED });
+  }
   if (p === '/api/me' && m === 'GET') {
     // the family's logins, plus ids that only appear in old lines (a login removed from .env)
     const providers = (await configuredProviders(pool)).map((c) => ({ id: c.id, label: c.label, kind: c.kind }));

@@ -2047,7 +2047,8 @@ async function screenSettings(arg) {
       </div>
     </div>
 
-    <div class="actions"><button class="btn ghost block" id="logout">יציאה (${esc(me.name)})</button></div>`;
+    <div class="actions"><button class="btn ghost block" id="logout">יציאה (${esc(me.name)})</button>
+      ${serverVersion ? `<div class="ver muted">גרסה ${esc(serverVersion.commit || serverVersion.build.slice(0, 7))} · עודכנה ${new Date(serverVersion.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>` : ''}</div>`;
 
   // Settings = a menu (grouped like a phone's settings screen); each item opens its own page
   const secValue = (k) => ($app.querySelector(`.set-sec[data-sec="${k}"] .set-head small`)?.textContent || '').replace(/ בחודש$/, '').replace(/^צפוי /, '').replace('לפי תאריך הרכישה', 'לפי רכישה').replace('לפי מועד החיוב', 'לפי חיוב');
@@ -2388,6 +2389,7 @@ function restoreScroll(y) {
 
 function setProviders(list) { PROVIDERS = Object.fromEntries((list || []).map((p) => [p.id, p])); }
 async function boot() {
+  await checkVersion(); // the version this page was loaded with
   if (!Object.keys(PROVIDERS).length) { try { setProviders((await api('/api/me')).providers); } catch { /* ignore */ } }
   $tabs.hidden = false;
   $avatar.hidden = false;
@@ -2417,9 +2419,27 @@ async function pendingNav() {
   } catch { return false; }
 }
 
+// ---- new version on the server → offer a refresh ----
+let loadedBuild = null;
+let serverVersion = null;
+async function checkVersion() {
+  try {
+    const v = await fetch('/api/version', { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null));
+    if (!v?.build) return;
+    serverVersion = v;
+    if (!loadedBuild) { loadedBuild = v.build; return; }
+    if (v.build !== loadedBuild && !document.getElementById('newVer')) {
+      document.body.insertAdjacentHTML('beforeend', `<button id="newVer" class="new-ver" type="button">✨ יש גרסה חדשה של האפליקציה · <b>רענון</b></button>`);
+      document.getElementById('newVer').onclick = () => location.reload();
+    }
+  } catch { /* the server may be restarting */ }
+}
+setInterval(() => { if (!document.hidden && me) checkVersion(); }, 3 * 60 * 1000);
+
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !me) return;
+  checkVersion();
   if (await pendingNav()) return; // hashchange renders
   render(); updateSyncChip();
 });
