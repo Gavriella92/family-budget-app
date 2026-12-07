@@ -556,12 +556,20 @@ async function screenHome() {
     ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft, plan })}
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)}</small></div>
-    <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>`;
+    <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>
+    <button class="mc-add" type="button" id="homeAddCat" style="margin:4px 0 8px">＋ קטגוריה חדשה<small>למשל להפריד משהו מקטגוריה קיימת</small></button>`;
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
   $app.querySelector('[data-plan-new]')?.addEventListener('click', () => planSheet({ month, onDone: () => render() }));
   $app.querySelectorAll('[data-plan]').forEach((b) => { b.onclick = () => planItemSheet(b.dataset.plan, month, () => render()); });
   $app.querySelectorAll('[data-reorder]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); reorderSheet(b.dataset.reorder, (b.dataset.shown || '').split(',').filter(Boolean), () => render()); }; });
 
+  document.getElementById('homeAddCat')?.addEventListener('click', () => newCategorySheet({ onCreated: async (id, v) => {
+    setTimeout(async () => {
+      await (sheetBack || Promise.resolve());
+      toast(`${v.icon} ${v.name} נוצרה · כדי להעביר אליה חיוב: לחיצה עליו ← בחירת הקטגוריה ← „לזכור”`);
+      render();
+    }, 0);
+  } }));
   bindMonthPicker(isNow);
   document.getElementById('bannerPush')?.addEventListener('click', async () => { await enablePush(); render(); });
   bindAccordions($app);
@@ -1501,6 +1509,23 @@ async function screenSearch() {
   if (searchQ) run();
 }
 
+/** "＋ קטגוריה חדשה" – from home, settings, or while choosing a category for a charge. onCreated(id, values) */
+function newCategorySheet({ intro = '', submit = 'הוספה', onCreated }) {
+  formSheet({ title: '＋ קטגוריה חדשה', intro, fields: [
+      { name: 'name', label: 'שם', placeholder: 'למשל: תחבורה ציבורית, חיות מחמד', required: true },
+      { name: 'budget', label: 'תקציב חודשי', type: 'number', placeholder: '₪ – לא חובה' },
+      { name: 'icon', label: 'אייקון', type: 'emoji', value: '📁' }],
+    submit,
+    onSubmit: async (v) => {
+      const name = v.name.trim();
+      if (categories.some((c) => c.name === name)) throw new Error('כבר יש קטגוריה בשם הזה');
+      const r = await api('/api/categories', { method: 'POST', body: { name, icon: v.icon, monthly_budget: v.budget || null } });
+      await loadCategories();
+      const id = r.id ?? categories.find((c) => c.name === name && !c.parent_id)?.id;
+      await onCreated(id, { ...v, name });
+    } });
+}
+
 // ---------- classify ----------
 function chipsFor(txId, selectedId) {
   const sel = selectedId ? categories.find((c) => c.id === selectedId) : null;
@@ -1509,6 +1534,7 @@ function chipsFor(txId, selectedId) {
   const tops = topLevel().filter((c) => !c.is_fallback && (c.name !== 'הוצאות מתוכננות' || c.id === selTop));
   let html = `<div class="chips">${tops.map((c) =>
     `<button class="chip ${c.id === selTop ? 'on' : ''}" data-tx="${txId}" data-cat="${c.id}"><span class="e">${esc(c.icon || '📁')}</span>${esc(c.name)}</button>`).join('')}
+    <button class="chip ghost" data-newcat="1" data-txid="${txId}">＋ קטגוריה חדשה</button>
     <button class="chip ghost" data-tx="${txId}" data-exclude="1">🚫 לא לספור</button></div>`;
   const kids = selTop ? childrenOf(selTop) : [];
   if (kids.length) {
@@ -1526,6 +1552,20 @@ async function assign(txId, catId, { remember, exclude } = {}) {
 }
 
 function bindChips(root, { onDone, rememberFn }) {
+  root.querySelectorAll('[data-newcat]').forEach((b) => {
+    b.onclick = () => {
+      const txId = b.dataset.txid;
+      const remember = rememberFn(txId);
+      newCategorySheet({ intro: 'ההוצאה תסווג אליה מיד.', submit: 'הוספה וסיווג', onCreated: async (id, v) => {
+        const a = await assign(txId, id, { remember });
+        setTimeout(async () => {
+          await (sheetBack || Promise.resolve());
+          toast(`${v.icon} ${v.name}${a.remembered ? ' · נזכור לפעם הבאה' : ''}`);
+          onDone(txId);
+        }, 0);
+      } });
+    };
+  });
   root.querySelectorAll('[data-newsub]').forEach((b) => {
     b.onclick = () => {
       const parentId = Number(b.dataset.newsub);
@@ -2212,14 +2252,7 @@ async function screenSettings(arg) {
     await api('/api/settings', { method: 'PUT', body: { income_shift_day: Number(e.target.value) } });
     toast('✅ נשמר');
   };
-  document.getElementById('addCat').onclick = async () => {
-    formSheet({ title: '＋ קטגוריה חדשה', fields: [
-        { name: 'name', label: 'שם', placeholder: 'למשל: חיות מחמד, חופשות', required: true },
-        { name: 'budget', label: 'תקציב חודשי', type: 'number', placeholder: '₪ – לא חובה' },
-        { name: 'icon', label: 'אייקון', type: 'emoji', value: '📁' }],
-      submit: 'הוספה',
-      onSubmit: async (v) => { await api('/api/categories', { method: 'POST', body: { name: v.name, icon: v.icon, monthly_budget: v.budget || null } }); await loadCategories(); render(); } });
-  };
+  document.getElementById('addCat').onclick = () => newCategorySheet({ onCreated: () => setTimeout(render, 0) });
   $app.querySelectorAll('[data-delcat]').forEach((b) => {
     b.onclick = async () => {
       const c = categories.find((x) => String(x.id) === b.dataset.delcat);
