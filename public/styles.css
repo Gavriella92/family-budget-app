@@ -654,3 +654,23 @@ details.more-names[open] > summary { display: none; }
 .st-list { display: grid; gap: 8px; margin: 10px 0; }
 .st-row { display: flex; gap: 8px; align-items: center; }
 .st-row input { flex: 1; font: inherit; font-size: 18px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft, #f3f4fb); }
+/* business account screen */
+.biz { padding: 16px; margin-bottom: 14px; }
+.biz-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; font-size: 16px; margin-bottom: 6px; }
+.biz-bal { font-size: 24px; font-weight: 800; }
+.biz-bal.neg, .biz .neg { color: var(--bad, #d64545); }
+.biz .good { color: var(--good, #2e9e62); }
+.biz-month { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.biz-month > div { background: var(--soft, #f3f4fb); border-radius: 14px; padding: 10px; text-align: center; }
+.biz-month small { display: block; color: var(--muted); font-size: 12px; }
+.biz-month b { font-size: 16px; }
+.biz-bars { display: flex; gap: 8px; align-items: flex-end; height: 90px; margin: 6px 0 2px; }
+.biz-bars .bb { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
+.biz-bars .pair { flex: 1; width: 100%; display: flex; gap: 3px; align-items: flex-end; justify-content: center; }
+.biz-bars i { display: block; width: 40%; border-radius: 5px 5px 2px 2px; min-height: 2px; }
+.biz-bars i.in { background: #7fd1a3; }
+.biz-bars i.out { background: #c9cddc; }
+.biz-bars .cur i.in { background: #2e9e62; }
+.biz-bars .cur i.out { background: #8a90a8; }
+.biz-bars small { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.acct-chips { margin: 0 0 10px; }

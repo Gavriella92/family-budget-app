@@ -196,12 +196,14 @@ export async function storeScrapeResult(pool, providerCfg, result) {
       if (ins.rowCount) inserted.push({ id: ins.rows[0].id, ...r });
     }
     const jumps = [];
+    const { businessAccounts } = await import('./business.js');
+    const business = await businessAccounts(client);
     for (const a of result.accounts || []) {
       if (a.balance === undefined || a.balance === null || Number.isNaN(Number(a.balance))) continue;
       // Money the bank already counts in the balance but doesn't list yet (a salary that is
       // "ממתין לביצוע" can be missing from the list for a few hours): balance change that the
       // new lines don't explain.
-      if (providerCfg.kind === 'bank') {
+      if (providerCfg.kind === 'bank' && !business.has(`${providerCfg.company}|${a.accountNumber}`)) {
         const prev = (await client.query('SELECT balance FROM account_balances WHERE provider=$1 AND account_number=$2',
           [providerCfg.company, a.accountNumber])).rows[0];
         if (prev) {

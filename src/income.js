@@ -152,8 +152,12 @@ export async function savingsOverview(pool, { months = 6, now = new Date(), open
   const lastClosed = closed.at(-1) || null;
   const sum = (xs) => Math.round(xs.reduce((s, x) => s + x.saved, 0) * 100) / 100;
 
+  // the household's bank accounts (a business account has its own screen)
+  const { businessAccounts, acctKey } = await import('./business.js');
+  const business = await businessAccounts(pool);
   const bank = (await pool.query(
     `SELECT provider, account_number, balance, updated_at FROM account_balances WHERE provider ~ '${BANK_SQL_RE}' ORDER BY provider, account_number`)).rows
+    .filter((r) => !business.has(acctKey(r)))
     .map((r) => ({ ...r, balance: Number(r.balance) }));
   // Card purchases that haven't been charged to the bank yet (pending, or charge date still ahead)
   const upcoming = (await pool.query(

@@ -298,6 +298,15 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   // (unless the family moved that very charge elsewhere).
   const { itemByWord } = await import('./fixed.js');
   const fixedTop = (await pool.query(`SELECT id FROM categories WHERE name='לקבועים' AND parent_id IS NULL`)).rows[0]?.id ?? null;
+  // business accounts (out of the budget) and transfers between the family's own accounts
+  const { businessAccounts, transferPairs, acctKey, DRAW_SOURCE } = await import('./business.js');
+  const business = await businessAccounts(pool);
+  const bankRows = (await pool.query(
+    `SELECT id, provider, account_number, txn_date, charged_amount, description, memo FROM transactions
+      WHERE provider ~ '${BANK_SQL_RE}' AND status <> 'cancelled' AND txn_date >= now() - ($1::int * interval '1 day') - interval '5 days'`,
+    [ids ? 3650 : sinceDays])).rows;
+  const pairs = transferPairs(bankRows, business);
+  const drawSource = sources.find((x) => x.name === DRAW_SOURCE)?.id ?? null;
   const fixedItems = fixedTop ? (await pool.query('SELECT id, pattern, category_id FROM fixed_items WHERE pattern IS NOT NULL')).rows : [];
   const itemOf = (row) => (row.fixed_override || row.fixed_item_id || !fixedItems.length ? null : itemByWord(fixedItems, row));
   // once: charges set by hand before this rule existed move to their fixed payment too
@@ -342,7 +351,21 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
     const next = { excluded: row.excluded, exclude_reason: row.exclude_reason, category_id: null, category_source: null, rule_id: null, income_source_id: null };
     const isBank = isBankId(row.provider);
     const charged = Number(row.charged_amount);
-    if (isBank && charged > 0) {
+    const pair = isBank ? pairs.get(row.id) : null;
+    if (isBank && business.has(acctKey(row))) {
+      // a business account: out of the household budget altogether
+      next.excluded = true;
+      next.exclude_reason = 'business';
+    } else if (pair?.kind === 'internal' || pair?.kind === 'to_business') {
+      // our own money moving between our accounts
+      next.excluded = true;
+      next.exclude_reason = 'internal_transfer';
+    } else if (pair?.kind === 'draw') {
+      // money from the business into the house: income
+      next.excluded = true;
+      next.exclude_reason = 'income';
+      next.income_source_id = drawSource;
+    } else if (isBank && charged > 0) {
       // Money into the bank: income (salary, allowances, Bit received) unless it's our own money moving.
       next.excluded = true;
       const own = matchRule(rules.filter((r) => r.exclude_reason), row);

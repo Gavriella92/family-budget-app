@@ -433,12 +433,65 @@ async function api(req, res, url, user) {
       else if (src && /^\d+$/.test(src)) { params.push(Number(src)); extra += ' AND t.income_source_id = $2'; }
     }
     else extra = ' AND NOT t.excluded';
+    const acct = url.searchParams.get('account');
+    if (acct && acct.includes('|')) {
+      params.push(acct);
+      extra += ` AND (t.provider || '|' || t.account_number) = $${params.length}`;
+    } else extra += ` AND t.exclude_reason IS DISTINCT FROM 'business'`;
     const { rows } = await pool.query(
       `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
         WHERE date_trunc('month', COALESCE(t.budget_date, t.txn_date) AT TIME ZONE 'Asia/Jerusalem')
             = date_trunc('month', $1::timestamptz AT TIME ZONE 'Asia/Jerusalem')${extra}
         ORDER BY COALESCE(t.budget_date, t.txn_date) DESC, t.id DESC LIMIT 1000`, params);
     return send(res, 200, { transactions: await withNames(rows) });
+  }
+
+  // the family's bank accounts: which is a business account (out of the budget)
+  if (p === '/api/bank-accounts' && m === 'GET') {
+    const { businessAccounts } = await import('../business.js');
+    const business = await businessAccounts(pool);
+    const { rows } = await pool.query(
+      `SELECT a.provider, a.account_number, b.balance::float AS balance, b.updated_at, a.lines
+         FROM (SELECT provider, account_number, count(*)::int AS lines FROM transactions WHERE provider ~ '${BANK_SQL_RE}' GROUP BY 1, 2) a
+         LEFT JOIN account_balances b ON b.provider = a.provider AND b.account_number = a.account_number
+        ORDER BY a.provider, a.account_number`);
+    const label = (c) => COMPANIES.find((x) => x.company === c)?.label || c;
+    return send(res, 200, { accounts: rows.map((r) => ({ ...r, key: `${r.provider}|${r.account_number}`, label: label(r.provider), business: business.has(`${r.provider}|${r.account_number}`) })) });
+  }
+  if (p === '/api/bank-accounts/business' && m === 'PUT') {
+    const { account, business } = await readJson(req);
+    if (typeof account !== 'string' || !account.includes('|')) return send(res, 400, { error: 'account' });
+    const { setBusiness } = await import('../business.js');
+    await setBusiness(pool, account, Boolean(business));
+    await classify(pool, { sinceDays: 3650 });
+    return send(res, 200, { ok: true });
+  }
+  // the business account(s): balance, money in/out by month, this month's lines
+  if (p === '/api/business' && m === 'GET') {
+    const { businessAccounts } = await import('../business.js');
+    const keys = [...(await businessAccounts(pool))];
+    const when = monthParam(url);
+    const label = (c) => COMPANIES.find((x) => x.company === c)?.label || c;
+    const accounts = [];
+    for (const key of keys) {
+      const [provider, account_number] = key.split('|');
+      const bal = (await pool.query('SELECT balance::float AS balance, updated_at FROM account_balances WHERE provider=$1 AND account_number=$2', [provider, account_number])).rows[0];
+      const months = (await pool.query(
+        `SELECT to_char(date_trunc('month', txn_date AT TIME ZONE 'Asia/Jerusalem'), 'YYYY-MM') AS month,
+                COALESCE(sum(charged_amount) FILTER (WHERE charged_amount > 0), 0)::float AS "in",
+                COALESCE(-sum(charged_amount) FILTER (WHERE charged_amount < 0), 0)::float AS "out"
+           FROM transactions WHERE provider=$1 AND account_number=$2 AND status <> 'cancelled'
+            AND txn_date >= date_trunc('month', $3::timestamptz AT TIME ZONE 'Asia/Jerusalem') - interval '5 months'
+            AND txn_date < date_trunc('month', $3::timestamptz AT TIME ZONE 'Asia/Jerusalem') + interval '1 month'
+          GROUP BY 1 ORDER BY 1`, [provider, account_number, when])).rows;
+      const lines = (await pool.query(
+        `SELECT ${TX_FIELDS} FROM transactions t ${TX_JOINS}
+          WHERE t.provider=$1 AND t.account_number=$2 AND t.status <> 'cancelled'
+            AND date_trunc('month', t.txn_date AT TIME ZONE 'Asia/Jerusalem') = date_trunc('month', $3::timestamptz AT TIME ZONE 'Asia/Jerusalem')
+          ORDER BY t.txn_date DESC, t.id DESC`, [provider, account_number, when])).rows;
+      accounts.push({ key, provider, account_number, label: label(provider), balance: bal?.balance ?? null, updated_at: bal?.updated_at ?? null, months, transactions: await withNames(lines) });
+    }
+    return send(res, 200, { accounts });
   }
 
   mm = p.match(/^\/api\/transactions\/(\d+)$/);

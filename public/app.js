@@ -369,7 +369,7 @@ function showSetup(code) {
 let accountsTimer = null;
 async function screenAccounts(arg) {
   clearTimeout(accountsTimer);
-  const [acc, st] = await Promise.all([api('/api/accounts'), api('/api/status')]);
+  const [acc, st, bk] = await Promise.all([api('/api/accounts'), api('/api/status'), api('/api/bank-accounts').catch(() => ({ accounts: [] }))]);
   const runs = Object.fromEntries(st.providers.map((p) => [p.provider, p]));
   const busy = acc.syncing || st.running;
   const statusOf = (a) => {
@@ -397,6 +397,13 @@ async function screenAccounts(arg) {
         </span><small class="accst">${statusOf(a)}</small></div>
       <div class="pairbox" id="pair-${a.id}" hidden></div>`).join('') || '<div class="empty" style="padding:22px">עוד לא חיברתם חשבון</div>'}
     </div>
+    ${bk.accounts.length ? `<div class="section-title">חשבונות בנק</div>
+    <div class="card list">${bk.accounts.map((b) => `
+      <div class="lrow acc"><span class="n">${b.business ? '💼' : '🏦'} ${esc(b.label)} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small></span>
+        <button class="btn small ${b.business ? 'brand' : 'ghost'}" data-biz="${esc(b.key)}" data-on="${b.business ? 1 : 0}">${b.business ? '💼 עסקי' : 'של הבית'}</button>
+        <small class="accst muted">${b.business ? 'מחוץ לתקציב הבית – <a href="#business">למסך העסק ‹</a>' : 'בתקציב הבית'}${b.balance != null ? ` · יתרה <span class="num">${ils(b.balance)}</span>` : ''}</small></div>`).join('')}
+    </div>
+    <div class="hint" style="margin:-4px 6px 12px">חשבון עסקי לא נכנס לתקציב, לקטגוריות ולתחזית. כסף שעובר ממנו לחשבון הבית נספר כהכנסה – „משיכה מהעסק”. העברות בין חשבונות הבית לא נספרות כהוצאה או כהכנסה.</div>` : ''}
     <div id="addbox"></div>
     <div class="actions">
       <button class="btn brand block" id="addAcc">＋ הוספת בנק או כרטיס אשראי</button>
@@ -407,6 +414,17 @@ async function screenAccounts(arg) {
   if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
     await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
   };
+  $app.querySelectorAll('[data-biz]').forEach((b) => {
+    b.onclick = async () => {
+      const on = b.dataset.on !== '1';
+      if (!(await confirmSheet({ title: on ? '💼 חשבון עסקי?' : '🏦 חשבון של הבית?',
+        text: on ? 'התנועות שלו ייצאו מהתקציב, מהקטגוריות ומהתחזית, ויופיעו במסך „העסק”. כסף שעובר ממנו לחשבון הבית ייספר כהכנסה.'
+          : 'התנועות שלו ייכנסו לתקציב הבית כמו כל חשבון.', ok: on ? 'כן, עסקי' : 'כן, של הבית' }))) return;
+      b.disabled = true;
+      await api('/api/bank-accounts/business', { method: 'PUT', body: { account: b.dataset.biz, business: on } });
+      toast(on ? '💼 סומן כעסקי' : '🏦 חזר לתקציב הבית'); render();
+    };
+  });
   $app.querySelectorAll('[data-syncone]').forEach((b) => {
     b.onclick = async () => {
       await api(`/api/accounts/${b.dataset.syncone}/sync`, { method: 'POST' });
@@ -659,7 +677,7 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
     </div>
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${v.bank.length ? `<div class="bank">
-        ${v.bank.map((b) => `<div class="brow"><span>🏦 יתרה בעו"ש <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
+        ${v.bank.map((b) => `<div class="brow"><span>🏦 ${v.bank.length > 1 ? `${esc(providerLabel(b.provider))} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small>` : 'יתרה בעו"ש'} <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
         ${f ? `
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
         ${f.lines.map((l) => {
@@ -1524,6 +1542,7 @@ async function screenCategory(id) {
 }
 
 let txFilter = 'spend';
+let txAcct = '';
 let txQuery = '';
 let txGroup = 'week';
 async function screenTransactions() {
@@ -1538,6 +1557,14 @@ async function screenTransactions() {
       <button data-f="excluded" class="${txFilter === 'excluded' ? 'on' : ''}">לא נספרו</button>
       <button data-f="all" class="${txFilter === 'all' ? 'on' : ''}">הכל</button>
     </div>
+    ${(() => {
+      const banks = [...new Map(list.transactions.filter((t) => isBank(t.provider)).map((t) => [`${t.provider}|${t.account_number}`, t])).values()];
+      if (banks.length < 2) { txAcct = ''; return ''; }
+      return `<div class="chips acct-chips"><button class="chip ${!txAcct ? 'on' : ''}" data-acct="">כל החשבונות</button>${banks.map((t) => {
+        const k = `${t.provider}|${t.account_number}`;
+        return `<button class="chip ${txAcct === k ? 'on' : ''}" data-acct="${esc(k)}">🏦 ${esc(providerLabel(t.provider))} …${esc(String(t.account_number).slice(-4))}</button>`;
+      }).join('')}<button class="chip ${txAcct === 'cards' ? 'on' : ''}" data-acct="cards">💳 כרטיסים</button></div>`;
+    })()}
     <div class="seg small">
       <button data-g="week" class="${txGroup === 'week' ? 'on' : ''}">📅 לפי שבוע</button>
       <button data-g="day" class="${txGroup === 'day' ? 'on' : ''}">🗓️ לפי יום</button>
@@ -1548,7 +1575,8 @@ async function screenTransactions() {
     const rows = list.transactions.filter((t) =>
       (txFilter === 'all' || (txFilter === 'income' ? t.exclude_reason === 'income'
         : txFilter === 'excluded' ? (t.excluded && t.exclude_reason !== 'income') : !t.excluded)) &&
-      (!q || `${t.description} ${t.memo ?? ''}`.toLowerCase().includes(q)));
+      (!q || `${t.description} ${t.memo ?? ''}`.toLowerCase().includes(q)) &&
+      (!txAcct || (txAcct === 'cards' ? !isBank(t.provider) : `${t.provider}|${t.account_number}` === txAcct)));
     const amountOf = (t) => (t.exclude_reason === 'income' ? Number(t.charged_amount || 0)
       : t.excluded ? 0 : Number(t.budget_amount || 0));
     const total = rows.reduce((s, t) => s + amountOf(t), 0);
@@ -1568,10 +1596,51 @@ async function screenTransactions() {
   draw();
   document.getElementById('q').oninput = (e) => { txQuery = e.target.value; draw(); };
   $app.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { txFilter = b.dataset.f; $app.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
+  $app.querySelectorAll('[data-acct]').forEach((b) => { b.onclick = () => { txAcct = b.dataset.acct; $app.querySelectorAll('[data-acct]').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
   $app.querySelectorAll('[data-g]').forEach((b) => { b.onclick = () => { txGroup = b.dataset.g; $app.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
   bindMonthPicker(isNow);
 }
 
+
+// ---------- the business account (out of the household budget) ----------
+async function screenBusiness() {
+  const r = await api(`/api/business?month=${month}`);
+  const isNow = month >= openM;
+  const sign = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}${ils(Math.abs(n))}`;
+  const card = (a) => {
+    const m = a.months.find((x) => x.month === month) || { in: 0, out: 0 };
+    const max = Math.max(1, ...a.months.map((x) => Math.max(x.in, x.out)));
+    const net = m.in - m.out;
+    const rows = a.transactions.map((t) => {
+      const amt = Number(t.charged_amount);
+      return `<a class="tx" href="#tx/${t.id}"><div class="tile" style="background:${amt > 0 ? '#e6f6ee' : '#f3f4fb'}">${amt > 0 ? '⬇️' : '⬆️'}</div>
+        <div class="d"><div class="t"><span class="nm">${esc(t.description)}</span></div><div class="s">${esc(dayLabel(t.txn_date))}${t.memo ? ` · ${esc(t.memo.slice(0, 40))}` : ''}</div></div>
+        <div class="a num ${amt > 0 ? 'good' : ''}">${sign(amt)}</div></a>`;
+    }).join('');
+    return `<div class="card biz">
+      <div class="biz-head"><span>💼 ${esc(a.label)} <small class="muted num">…${esc(String(a.account_number).slice(-4))}</small></span>
+        ${a.balance != null ? `<span class="biz-bal num ${a.balance < 0 ? 'neg' : ''}">${a.balance < 0 ? '−' : ''}${ils(Math.abs(a.balance))}</span>` : ''}</div>
+      ${a.updated_at ? `<div class="hint" style="margin-top:-6px">יתרה · עודכן ${new Date(a.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>` : ''}
+      <div class="biz-month">
+        <div><small>נכנס</small><b class="num good">${ils(m.in)}</b></div>
+        <div><small>יצא</small><b class="num">${ils(m.out)}</b></div>
+        <div><small>נשאר</small><b class="num ${net < 0 ? 'neg' : 'good'}">${sign(net)}</b></div>
+      </div>
+      <div class="biz-bars">${a.months.map((x) => `<div class="bb ${x.month === month ? 'cur' : ''}">
+          <div class="pair"><i class="in" style="height:${Math.round((x.in / max) * 100)}%"></i><i class="out" style="height:${Math.round((x.out / max) * 100)}%"></i></div>
+          <small>${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}</small></div>`).join('')}</div>
+      <div class="hint">ירוק – נכנס · אפור – יצא</div>
+      <div class="txs">${rows || '<div class="empty" style="padding:16px">אין תנועות בחודש הזה</div>'}</div>
+    </div>`;
+  };
+  $app.innerHTML = `
+    <div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>💼 העסק</h2><span style="width:40px"></span></div>
+    ${monthPicker(isNow)}
+    <div class="hint" style="margin:0 6px 10px">מחוץ לתקציב הבית. כסף שעובר מכאן לחשבון הבית נספר שם כהכנסה – „משיכה מהעסק”.</div>
+    ${r.accounts.length ? r.accounts.map(card).join('') : '<div class="empty"><span class="big">💼</span>עוד לא סומן חשבון עסקי.<br><a href="#accounts">סימון בהגדרות ← בנק, אשראי וסנכרון ‹</a></div>'}`;
+  document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
+  bindMonthPicker(isNow);
+}
 
 // ---------- search (all months) ----------
 let searchQ = '';
@@ -2037,8 +2106,9 @@ async function incomeChooser(t) {
 // ---------- settings ----------
 const openSec = new Set(); // settings sections are closed by default
 async function screenSettings(arg) {
-  const [st, rules, inc, cfg, fx, us, wd] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users'),
-    api('/api/widget-tokens').catch(() => ({ count: 0, apk: false }))]);
+  const [st, rules, inc, cfg, fx, us, wd, bk] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users'),
+    api('/api/widget-tokens').catch(() => ({ count: 0, apk: false })), api('/api/bank-accounts').catch(() => ({ accounts: [] }))]);
+  const biz = bk.accounts.filter((b) => b.business);
   const pushOn = await pushState();
   const tops = topLevel().filter((c) => !c.is_fallback);
   $app.innerHTML = `
@@ -2204,6 +2274,7 @@ async function screenSettings(arg) {
       ${row('#settings/income', '💼', '#eaf0ff', 'הכנסות', 'משכורות וקצבאות', secValue('income'))}
       ${row('#settings/rules', '🧠', '#fde8f1', 'בתי עסק שלימדתם', 'איזה בית עסק נספר באיזו קטגוריה', secValue('rules'))}
       ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
+      ${biz.length ? row('#business', '💼', '#e9f1ff', 'העסק', 'החשבון העסקי – מחוץ לתקציב', biz.some((b) => b.balance != null) ? ils(biz.reduce((a, b) => a + (b.balance || 0), 0)) : '') : ''}
     </div>
     <div class="sgroup-t">⚙️ האפליקציה</div>
     <div class="sgroup card">
@@ -2492,6 +2563,7 @@ async function render() {
     else if (name === 'fixed') await screenFixed(arg);
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
+    else if (name === 'business') await screenBusiness();
     else await screenHome();
     if (target !== undefined) restoreScroll(target);
     else { document.body.style.minHeight = ''; if (!['home', 'month', ''].includes(name) || !returning) window.scrollTo(0, 0); }

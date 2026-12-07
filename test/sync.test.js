@@ -1050,3 +1050,45 @@ test('Max on the new engine: its own rows read like the old engine (charge date,
   assert.equal(inst.rawTransaction.dealData.interestAmount, undefined); // empty values dropped, like the old engine
   assert.equal(p.status, 'pending');
 });
+
+test('own accounts: transfers between household banks are neither spending nor income; a business account stays out, its draws are income', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const { setBusiness, transferPairs } = await import('../src/business.js');
+  // pure pairing
+  const r = (id, provider, acct, day, amount, description) => ({ id, provider, account_number: acct, txn_date: `2026-12-0${day}T10:00:00Z`, charged_amount: amount, description });
+  const pairs = transferPairs([
+    r(1, 'hapoalim', 'H', 1, -2000, 'העברה לחשבון לאומי'), r(2, 'leumi', 'L', 2, 2000, 'זיכוי מהעברה'),
+    r(3, 'hapoalim', 'H', 3, -100, 'חשמל'), r(4, 'leumi', 'L', 3, 100, 'החזר ביטוח'), // same amount, not a transfer
+    r(5, 'hapoalim', 'H', 4, -50, 'העברה בביט'), r(6, 'leumi', 'L', 4, 50, 'ביט'), // Bit – not ours
+  ], new Set());
+  assert.equal(pairs.get(1)?.kind, 'internal');
+  assert.equal(pairs.get(2)?.kind, 'internal');
+  assert.equal(pairs.has(3) || pairs.has(4) || pairs.has(5) || pairs.has(6), false);
+
+  // in the database
+  const add = (k, provider, acct, day, amount, description) => pool.query(
+    `INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, description, original_amount, original_currency, charged_amount)
+     VALUES ($1,$2,$3,'completed',$4,$5,$6,'ILS',$6) RETURNING id`, [provider, acct, k, new Date(Date.now() - (10 - day) * 864e5), description, amount]).then((x) => x.rows[0].id);
+  const hOut = await add('own1', 'hapoalim', '12-1', 1, -3000, 'העברה לחשבון אחר');
+  const lIn = await add('own2', 'leumi', '10-2', 2, 3000, 'זיכוי העברה');
+  const bizSpend = await add('own3', 'discount', '99-9', 3, -800, 'ספק חומרים');
+  const bizOut = await add('own4', 'discount', '99-9', 4, -5000, 'העברה לחשבון פרטי');
+  const draw = await add('own5', 'hapoalim', '12-1', 4, 5000, 'זיכוי מהעברה');
+  await setBusiness(pool, 'discount|99-9', true);
+  await classify(pool, { sinceDays: 30 });
+  const get = async (id) => (await pool.query('SELECT t.excluded, t.exclude_reason, s.name AS src FROM transactions t LEFT JOIN income_sources s ON s.id=t.income_source_id WHERE t.id=$1', [id])).rows[0];
+  assert.equal((await get(hOut)).exclude_reason, 'internal_transfer');
+  assert.equal((await get(lIn)).exclude_reason, 'internal_transfer');
+  assert.equal((await get(bizSpend)).exclude_reason, 'business');
+  assert.equal((await get(bizOut)).exclude_reason, 'business');
+  const d = await get(draw);
+  assert.equal(d.exclude_reason, 'income');
+  assert.equal(d.src, 'משיכה מהעסק');
+  // back to a household account: counted again
+  await setBusiness(pool, 'discount|99-9', false);
+  await classify(pool, { sinceDays: 30 });
+  assert.equal((await get(bizSpend)).excluded, false);
+  assert.equal((await get(draw)).exclude_reason, 'internal_transfer');
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'own_'`);
+  await pool.query(`DELETE FROM app_meta WHERE key='business_accounts'`);
+});
