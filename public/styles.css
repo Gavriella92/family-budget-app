@@ -647,3 +647,4 @@ details.more-names[open] > summary { display: none; }
   padding: 12px 16px; background: var(--brand, #5b5bd6); color: #fff; font: inherit; font-size: 15px; box-shadow: 0 8px 24px rgba(40, 40, 120, .25); cursor: pointer; }
 .actions .ver { text-align: center; font-size: 12px; margin-top: 10px; }
 .quiet-link { border: 0; background: none; font: inherit; color: var(--muted); padding: 4px 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.cat-edit { display: block; width: 100%; margin-top: 12px; padding: 10px; border: 1.5px dashed var(--line); border-radius: 14px; background: none; font: inherit; font-size: 13.5px; font-weight: 700; color: var(--muted); cursor: pointer; }

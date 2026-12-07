@@ -561,6 +561,7 @@ async function screenHome() {
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
   $app.querySelector('[data-plan-new]')?.addEventListener('click', () => planSheet({ month, onDone: () => render() }));
   $app.querySelectorAll('[data-plan]').forEach((b) => { b.onclick = () => planItemSheet(b.dataset.plan, month, () => render()); });
+  $app.querySelectorAll('[data-editcat]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); editCategorySheet(b.dataset.editcat, () => render()); }; });
   $app.querySelectorAll('[data-reorder]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); reorderSheet(b.dataset.reorder, (b.dataset.shown || '').split(',').filter(Boolean), () => render()); }; });
 
   document.getElementById('homeAddCat')?.addEventListener('click', () => newCategorySheet({ onCreated: async (id, v) => {
@@ -777,8 +778,27 @@ function catCard(c) {
     </div>
     ${hasBudget ? `<div class="bar">${vs && c.budget ? `<b class="usual" style="right:${Math.min(99.5, (vs.base / c.budget) * 100)}%"></b>` : ''}<i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
     ${vs ? `<div class="vs-usual">${vs.text}</div>` : ''}
-    <div class="acc-body" ${open ? '' : 'hidden'}>${histChart(c, spent)}${body}</div>
+    <div class="acc-body" ${open ? '' : 'hidden'}>${histChart(c, spent)}${body}
+      ${c.name === 'לקבועים' ? '' : `<button type="button" class="cat-edit" data-editcat="${c.id}">✏️ עריכה · שם${c.is_fallback ? '' : ', תקציב'} ואייקון</button>`}</div>
   </div>`;
+}
+
+/** Rename a category, change its budget or icon – straight from its card */
+function editCategorySheet(id, onDone) {
+  const c = categories.find((x) => x.id === Number(id));
+  if (!c) return;
+  formSheet({ title: `${c.icon || '📁'} ${c.name}`, fields: [
+      { name: 'name', label: 'שם', value: c.name, required: true },
+      ...(c.is_fallback ? [] : [{ name: 'budget', label: 'תקציב חודשי', type: 'number', value: c.monthly_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]),
+      { name: 'icon', label: 'אייקון', type: 'emoji', value: c.icon || '📁' }],
+    onSubmit: async (v) => {
+      const body = { name: v.name.trim(), icon: v.icon };
+      if (!c.is_fallback) body.monthly_budget = v.budget === '' ? null : Number(v.budget);
+      await api(`/api/categories/${c.id}`, { method: 'PUT', body });
+      await loadCategories();
+      toast('✅ נשמר');
+      setTimeout(onDone, 0);
+    } });
 }
 
 const FI_ICON = { paid: '✅', pending: '⏳', late: '⚠️', missed: '—', elsewhere: 'ℹ️' };
