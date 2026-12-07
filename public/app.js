@@ -783,6 +783,34 @@ function catCard(c) {
   </div>`;
 }
 
+/** Delete a category: first choose where its charges (all months) and taught shops go */
+async function deleteCategorySheet(id, onDone) {
+  const c = categories.find((x) => x.id === Number(id));
+  if (!c) return;
+  const u = await api(`/api/categories/${c.id}?usage=1`);
+  const gone = new Set([c.id, ...childrenOf(c.id).map((k) => k.id)]);
+  const opts = [];
+  for (const t of topLevel()) {
+    if (gone.has(t.id) || t.name === 'הוצאות מתוכננות') continue;
+    opts.push({ value: t.id, label: `${t.icon || '📁'} ${t.name}` });
+    for (const k of childrenOf(t.id)) if (!gone.has(k.id)) opts.push({ value: k.id, label: `   ↳ ${k.icon || '•'} ${k.name}` });
+  }
+  const def = c.parent_id ?? categories.find((x) => x.name === 'בזבוזים משתנים' && !x.parent_id)?.id ?? opts[0]?.value;
+  const what = [u.lines ? (u.lines === 1 ? 'הוצאה אחת' : `${u.lines} הוצאות (מכל החודשים)`) : '',
+    u.rules ? (u.rules === 1 ? 'בית עסק אחד שלימדתם' : `${u.rules} בתי עסק שלימדתם`) : ''].filter(Boolean).join(u.rules === 1 ? ' ו' : ' ו־');
+  formSheet({ title: `🗑 למחוק את „${c.name}”?`,
+    intro: what ? `${what} יעברו לקטגוריה שתבחרו, וחיובים חדשים מאותם בתי עסק ימשיכו להיכנס אליה.` : 'אין בה הוצאות – אפשר למחוק בלי להעביר כלום.',
+    fields: what ? [{ name: 'to', label: 'לאן להעביר?', type: 'select', value: def, options: opts }] : [],
+    submit: 'מחיקה',
+    onSubmit: async (v) => {
+      await api(`/api/categories/${c.id}${v.to ? `?to=${v.to}` : ''}`, { method: 'DELETE' });
+      await loadCategories();
+      const to = categories.find((x) => String(x.id) === String(v.to));
+      toast(`🗑 נמחקה${to ? ` · ההוצאות עברו ל${to.name}` : ''}`);
+      setTimeout(onDone, 0);
+    } });
+}
+
 /** Rename a category, change its budget or icon – straight from its card */
 function editCategorySheet(id, onDone) {
   const c = categories.find((x) => x.id === Number(id));
@@ -791,6 +819,7 @@ function editCategorySheet(id, onDone) {
       { name: 'name', label: 'שם', value: c.name, required: true },
       ...(c.is_fallback ? [] : [{ name: 'budget', label: 'תקציב חודשי', type: 'number', value: c.monthly_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]),
       { name: 'icon', label: 'אייקון', type: 'emoji', value: c.icon || '📁' }],
+    extra: c.is_fallback ? null : { label: '🗑 מחיקת הקטגוריה', onClick: () => deleteCategorySheet(c.id, onDone) },
     onSubmit: async (v) => {
       const body = { name: v.name.trim(), icon: v.icon };
       if (!c.is_fallback) body.monthly_budget = v.budget === '' ? null : Number(v.budget);
@@ -2278,9 +2307,7 @@ async function screenSettings(arg) {
   document.getElementById('addCat').onclick = () => newCategorySheet({ onCreated: () => setTimeout(render, 0) });
   $app.querySelectorAll('[data-delcat]').forEach((b) => {
     b.onclick = async () => {
-      const c = categories.find((x) => String(x.id) === b.dataset.delcat);
-      if (!(await confirmSheet({ title: `למחוק את „${c?.name}”?`, text: 'ההוצאות שלה יעברו לקטגוריה הראשית.', ok: 'מחיקה', danger: true }))) return;
-      await api(`/api/categories/${b.dataset.delcat}`, { method: 'DELETE' }); await loadCategories(); render();
+      deleteCategorySheet(b.dataset.delcat, () => render());
     };
   });
   document.getElementById('addUser').onclick = async () => {

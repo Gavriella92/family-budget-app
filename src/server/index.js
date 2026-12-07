@@ -367,16 +367,33 @@ async function api(req, res, url, user) {
     return send(res, 200, { ok: true });
   }
 
+  if (mm && m === 'GET' && url.searchParams.has('usage')) {
+    // what deleting it would move: its charges (all months) and the shops taught to go there
+    const ids = (await pool.query('SELECT id FROM categories WHERE id=$1 OR parent_id=$1', [Number(mm[1])])).rows.map((r) => r.id);
+    const lines = (await pool.query('SELECT count(*)::int AS n FROM transactions WHERE category_id = ANY($1::int[]) AND NOT excluded', [ids])).rows[0].n;
+    const rules = (await pool.query(`SELECT count(*)::int AS n FROM rules WHERE category_id = ANY($1::int[]) AND created_by IS DISTINCT FROM 'seed'`, [ids])).rows[0].n;
+    return send(res, 200, { lines, rules });
+  }
   if (mm && m === 'DELETE') {
     const id = Number(mm[1]);
     const cat = (await pool.query('SELECT * FROM categories WHERE id=$1', [id])).rows[0];
     if (!cat || cat.is_fallback) return send(res, 400, { error: 'אי אפשר למחוק' });
-    // Lines and rules move to the parent (for a sub-section) or to "אחר".
-    const target = cat.parent_id ?? (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
     const ids = (await pool.query('SELECT id FROM categories WHERE id=$1 OR parent_id=$1', [id])).rows.map((r) => r.id);
-    await pool.query(`UPDATE transactions SET category_id=$2, category_source = CASE WHEN category_source='user' THEN 'user' ELSE 'fallback' END WHERE category_id = ANY($1::int[])`, [ids, target]);
-    await pool.query('DELETE FROM rules WHERE category_id = ANY($1::int[]) AND created_by = \'seed\'', [ids]);
+    // Lines and rules move where the family chose – by default to the parent (a sub-section)
+    // or to "בזבוזים משתנים" (else "אחר")
+    const to = Number(url.searchParams.get('to')) || null;
+    let target = null;
+    if (to) {
+      if (ids.includes(to) || !(await pool.query('SELECT 1 FROM categories WHERE id=$1', [to])).rowCount) return send(res, 400, { error: 'קטגוריה לא תקינה' });
+      target = to;
+    }
+    target ??= cat.parent_id
+      ?? (await pool.query(`SELECT id FROM categories WHERE name='בזבוזים משתנים' AND parent_id IS NULL`)).rows[0]?.id
+      ?? (await pool.query('SELECT id FROM categories WHERE is_fallback')).rows[0].id;
+    // the charges keep their new place (history stays as it was, under the new category)
+    await pool.query('UPDATE transactions SET category_id=$2 WHERE category_id = ANY($1::int[])', [ids, target]);
     await pool.query('UPDATE rules SET category_id=$2 WHERE category_id = ANY($1::int[])', [ids, target]);
+    await pool.query('UPDATE fixed_items SET category_id=$2 WHERE category_id = ANY($1::int[])', [ids, target]);
     await pool.query('DELETE FROM categories WHERE id=$1', [id]);
     await classify(pool, { sinceDays: 400 });
     return send(res, 200, { ok: true });
