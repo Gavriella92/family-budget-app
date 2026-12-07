@@ -944,3 +944,47 @@ test('sync times: set from the app, sorted, 1–6, an hour apart; defaults until
   await assert.rejects(setSyncTimes(pool, []));
   await pool.query(`DELETE FROM app_meta WHERE key='sync_times'`);
 });
+
+test('engine worker: a library can only reach the bank – every other way out is blocked', async () => {
+  const { fork } = await import('node:child_process');
+  const net = await import('node:net');
+  const dgram = await import('node:dgram');
+  const { hostAllowed } = await import('../src/engine/domains.js');
+  const { workerExecArgv } = await import('../src/engine/run.js');
+  assert.equal(hostAllowed('max', 'www.max.co.il'), true);
+  assert.equal(hostAllowed('max', 'max.co.il.'), true);
+  assert.equal(hostAllowed('max', 'www.max.co.il.evil.com'), false);
+  assert.equal(hostAllowed('max', 'evilmax.co.il'), false);
+  assert.equal(hostAllowed('max', '1.2.3.4'), false);
+  assert.equal(hostAllowed('max', 'ring.isracard.co.il'), false); // another bank's servers too
+  assert.equal(hostAllowed('hapoalim', 'iphone.bankhapoalim.co.il'), false); // not on the new engine
+
+  // listeners that must hear nothing
+  const heard = [];
+  const tcp = net.createServer((s) => { heard.push('tcp'); s.destroy(); });
+  await new Promise((r) => tcp.listen(0, '127.0.0.1', r));
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', () => heard.push('udp'));
+  await new Promise((r) => udp.bind(0, '127.0.0.1', r));
+  const fixtures = new URL('./fixtures/', import.meta.url).pathname;
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const child = fork(new URL('../src/engine/worker.js', import.meta.url), [], {
+        env: { PATH: process.env.PATH, ENGINE_TEST_LIB: new URL('./fixtures/evil-lib.mjs', import.meta.url).href },
+        execArgv: workerExecArgv([fixtures]), stdio: ['ignore', 'ignore', 'inherit', 'ipc'], serialization: 'advanced',
+      });
+      const got = [];
+      child.on('message', (m) => got.push(m));
+      child.on('exit', () => resolve(got));
+      child.on('error', reject);
+      child.send({ company: 'max', credentials: { port: tcp.address().port, udpPort: udp.address().port }, startDate: new Date().toISOString() });
+    });
+    assert.equal(out.length, 1, 'only the worker itself may reply');
+    assert.equal(out[0].accounts[0].accountNumber, 'none', `got out: ${out[0].accounts[0].accountNumber}`);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(heard, []);
+    assert.ok(out[0].blocked.some((b) => b.includes('own lookup')));
+  } finally {
+    tcp.close(); udp.close();
+  }
+});

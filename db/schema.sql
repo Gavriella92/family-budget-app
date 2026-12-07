@@ -240,3 +240,4 @@ CREATE TABLE IF NOT EXISTS dup_checks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (a_id, b_id)
 );
+ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS engine TEXT;  -- 'old' (browser) / 'new' (vendor/bank-scrapers)

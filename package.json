@@ -13,8 +13,13 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@babel/parser": "8.1.5",
     "israeli-bank-scrapers": "^6.13.0",
+    "moment": "2.31.0",
+    "moment-timezone": "0.6.6",
+    "parse5": "8.1.1",
     "pg": "^8.23.1",
+    "pino": "10.4.0",
     "puppeteer": "^24.43.1",
     "web-push": "^3.6.7"
   }

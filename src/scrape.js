@@ -1,10 +1,33 @@
 import { CompanyTypes, createScraper } from 'israeli-bank-scrapers';
 import { scraperBrowserOptions } from './config.js';
 import { launchBrowser } from './browser.js';
+import { runNewEngine } from './engine/run.js';
+
+// A wrong password etc. – trying again with the other engine would only risk locking the account
+const LOGIN_PROBLEM = /invalid.?password|change.?password|account.?blocked|invalid.?otp|two.?factor/i;
 
 
-/** Run one provider's scraper. Never throws: failures come back as { success:false }. */
-export async function runScraper(providerCfg, startDate) {
+/**
+ * Run one provider's scraper. Never throws: failures come back as { success:false }.
+ * engine 'new': the vendored library in an isolated worker (src/engine); if it fails for a
+ * reason other than the login itself, the old (browser) engine gets one go.
+ */
+export async function runScraper(providerCfg, startDate, { engine = 'old' } = {}) {
+  if (engine === 'new') {
+    const r = await runNewEngine(providerCfg, startDate);
+    if (r.blocked?.length) {
+      // It tried to reach a server that isn't the bank's – don't trust anything it returned.
+      return { success: false, engine: 'new', errorType: 'SECURITY', errorMessage: `המנוע החדש ניסה להתחבר לשרת שאינו של הבנק ונחסם: ${r.blocked.join(', ')}` };
+    }
+    if (r.success) return { ...r, engine: 'new' };
+    if (LOGIN_PROBLEM.test(`${r.errorType} ${r.errorMessage}`)) return { ...r, engine: 'new' };
+    const old = await runScraperOld(providerCfg, startDate);
+    return { ...old, engine: 'old', newEngineError: `${r.errorType} ${r.errorMessage || ''}`.trim() };
+  }
+  return { ...(await runScraperOld(providerCfg, startDate)), engine: 'old' };
+}
+
+async function runScraperOld(providerCfg, startDate) {
   const first = await runOnce(providerCfg, startDate);
   // Sites are sometimes just slow (Cal timed out once, then worked). Retry once,
   // except for the Hapoalim SMS case, where a retry would only send another SMS.

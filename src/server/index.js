@@ -1011,7 +1011,7 @@ async function api(req, res, url, user) {
 
   if (p === '/api/status' && m === 'GET') {
     const { rows } = await pool.query(
-      `SELECT DISTINCT ON (provider) provider, started_at, finished_at, success, error_type, error_message, new_count,
+      `SELECT DISTINCT ON (provider) provider, started_at, finished_at, success, error_type, error_message, new_count, engine,
               (SELECT max(started_at) FROM sync_runs s2 WHERE s2.provider = r.provider AND s2.success) AS last_ok_at
          FROM sync_runs r
         WHERE success IS NOT NULL AND error_type IS DISTINCT FROM 'INTERRUPTED'  -- runs cut off by a restart/deploy are ignored

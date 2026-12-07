@@ -80,7 +80,7 @@ export async function storeScrapeResult(pool, providerCfg, result) {
     for (const r of rows) {
       // 1) Already known → refresh mutable fields, keep category untouched.
       const upd = await client.query(
-        `UPDATE transactions SET status=$2, processed_date=$3, memo=$4, charged_amount=$5,
+        `UPDATE transactions SET status=$2, processed_date=$3, memo=COALESCE($4, memo), charged_amount=$5,
            original_amount=$6, scraper_category=COALESCE($7, scraper_category), raw=COALESCE($8, raw),
            excluded = CASE WHEN category_source = 'user' THEN excluded ELSE $9 END,
            exclude_reason = CASE WHEN category_source = 'user' THEN exclude_reason ELSE $10 END,

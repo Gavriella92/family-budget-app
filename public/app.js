@@ -377,7 +377,7 @@ async function screenAccounts(arg) {
     if (a.broken) return '<span class="bad">✗ צריך להגדיר מחדש</span>';
     if (!r) return busy ? '<span class="muted">🔄 מתחבר…</span>' : (a.company === 'hapoalim' ? '<span class="muted">📱 צריך קוד SMS</span>' : '<span class="muted">עוד לא סונכרן</span>');
     const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
-    return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>`
+    return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>${r.engine === 'new' ? ' <span class="muted">· מנוע חדש</span>' : ''}`
       : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}
         ${busy ? '' : `<br><button class="btn small retry-one" data-syncone="${esc(a.id)}" data-name="${esc(a.label)}">🔄 לנסות שוב רק את ${esc(a.label)}</button>`}`;
   };

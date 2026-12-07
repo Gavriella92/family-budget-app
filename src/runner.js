@@ -1,5 +1,6 @@
 import { configuredProviders } from './providers.js';
 import { runScraper } from './scrape.js';
+import { engineSettings, engineFor } from './engine/choose.js';
 import { storeScrapeResult } from './sync.js';
 import { classify } from './classify.js';
 import { notifyNew, notifyFailures, notifyFixedChanges, notifyCancelled } from './notify.js';
@@ -21,6 +22,7 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
     let providers = await configuredProviders(pool);
     if (only) providers = providers.filter((p) => p.id === only || p.company === only);
     const startDate = new Date(Date.now() - days * 24 * 3600 * 1000);
+    const engines = await engineSettings(pool);
     const results = [];
     for (const p of providers) {
       const t0 = Date.now();
@@ -28,7 +30,9 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
       const firstTime = !(await pool.query('SELECT 1 FROM sync_runs WHERE provider=$1 AND success LIMIT 1', [p.id])).rowCount;
       const run = (await pool.query('INSERT INTO sync_runs (provider) VALUES ($1) RETURNING id', [p.id])).rows[0].id;
       // (an INTERRUPTED run is not a real failure; it's ignored in the app)
-      const result = await runScraper(p, startDate);
+      const result = await runScraper(p, startDate, { engine: engineFor(engines, p) });
+      await pool.query('UPDATE sync_runs SET engine=$2 WHERE id=$1', [run, result.engine || 'old']);
+      if (result.newEngineError) log(`↩️ ${p.id}: new engine failed (${result.newEngineError}) – used the old one`);
       const secs = Math.round((Date.now() - t0) / 1000);
       if (!result.success) {
         await pool.query(
@@ -47,7 +51,7 @@ export async function syncAll(pool, { only = null, days = 45, log = console.log,
         'UPDATE sync_runs SET finished_at=now(), success=true, accounts=$2, txn_count=$3, new_count=$4 WHERE id=$1',
         [run, stored.accounts, stored.txnCount, stored.inserted.length],
       );
-      log(`✅ ${p.id}: ${stored.txnCount} lines, ${stored.inserted.length} new, ${stored.promoted} pending→completed (${secs}s${result.retried ? ', retried' : ''})`);
+      log(`✅ ${p.id}: ${stored.txnCount} lines, ${stored.inserted.length} new, ${stored.promoted} pending→completed (${secs}s, ${result.engine} engine${result.retried ? ', retried' : ''})`);
       if (stored.cancelled?.length) log(`   ${stored.cancelled.length} pending line(s) no longer listed → cancelled`);
       results.push({ provider: p, success: true, newIds: stored.inserted.map((r) => r.id), cancelled: stored.cancelled || [] });
     }
