@@ -155,10 +155,12 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft, plan = null }) {
     </div>`;
   };
 
+  const estNote = (x) => x.estimated && !x.lines && future
+    ? `≈ משוער (${x.estimate.months.length > 1 ? `ממוצע ${x.estimate.months.length} חודשים` : 'כמו החודש הקודם'})` : '';
   const incBody = `<div class="subs">
       ${inc.sources.map((x) => subRow({ key: `inc-${x.id}`, icon: x.icon || '💰', name: x.name, amount: x.actual, budget: x.expected, query: `category=income&source=${x.id}`, lines: x.lines, income: true,
-        note: x.seen_in_balance && isNow ? `נכנס לפי היתרה בבנק (${ils(x.seen_in_balance.amount)}) – השורה עוד לא הופיעה בתנועות`
-          : !x.lines && x.expected_date && isNow ? `צפוי ב־${dm(x.expected_date)}` : '' })).join('')}
+        note: [x.seen_in_balance && isNow ? `נכנס לפי היתרה בבנק (${ils(x.seen_in_balance.amount)}) – השורה עוד לא הופיעה בתנועות`
+          : !x.lines && x.expected_date && isNow ? `צפוי ב־${dm(x.expected_date)}` : '', estNote(x)].filter(Boolean).join(' · ') })).join('')}
       ${inc.other.lines ? subRow({ key: 'inc-other', icon: '➕', name: 'הכנסות אחרות', amount: inc.other.actual, budget: null, query: 'category=income&source=other', lines: inc.other.lines, income: true }) : ''}
       <div class="muted" style="font-size:12px;padding:6px 4px">לחיצה על הכנסה מאפשרת לשייך אותה או לסמן „לא הכנסה”.</div>
     </div>`;
@@ -183,7 +185,7 @@ function monthCard({ f, t, inc, toCome, isNow, daysLeft, plan = null }) {
     ${future && f?.last_change ? `<button type="button" class="fc-last" id="fcLog">${f.last_change.delta > 0 ? '📈' : '📉'} <b dir="ltr" class="num ${f.last_change.delta > 0 ? 'pos' : 'neg'}">${sign(f.last_change.delta)}${ils(f.last_change.delta)}</b> ${whenShort(f.last_change.at)} · מה השתנה ‹</button>` : ''}
     ${budgetTile || incomeTile ? `<div class="mtiles">${budgetTile}${incomeTile}</div>` : ''}
     <div class="mc-secs">
-      ${section('mc-inc', '💼', 'הכנסות', ils(income), incSoon > 0.5 ? `נכנס <span class="num">${ils(incIn)}</span> · צפוי <span class="num">${ils(incSoon)}</span>` : '', incBody)}
+      ${section('mc-inc', '💼', 'הכנסות', ils(income), incSoon > 0.5 ? `נכנס <span class="num">${ils(incIn)}</span> · צפוי <span class="num">${incLines.some((x) => x.estimated && !x.arrived) ? '≈ ' : ''}${ils(incSoon)}</span>${incLines.some((x) => x.estimated && !x.arrived) ? ' משוער' : ''}` : '', incBody)}
       ${f ? section('mc-fixed', '🧾', 'קבועים', `−${ils(fixedDone + fixedSoon)}`, fixedSoon ? `ירד <span class="num">${ils(fixedDone)}</span> · צפוי <span class="num">${ils(fixedSoon)}</span>` : '', fixedBody) : ''}
       ${f?.planned && (f.planned.items.length || f.planned.spent || plan?.overdue?.length) ? section('mc-plan', '🗓️', 'מתוכננות', `−${ils(f.planned.total)}`,
         f.planned.open ? `${f.planned.spent ? `ירד <span class="num">${ils(f.planned.spent)}</span> · ` : ''}צפוי <span class="num">${ils(f.planned.open)}</span>` : '', planBody(f, plan)) : ''}
@@ -920,7 +922,8 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
     const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : f.type === 'date' ? 'date' : 'text';
     return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0" step="any"' : ''} ${f.required ? 'required' : ''}
       ${f.type === 'password' ? 'autocomplete="new-password" minlength="8"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(f.value ?? '')}"></label>
-      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
+      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}
+      ${f.action ? `<button type="button" class="chip-btn" data-fill="${f.name}" data-val="${esc(f.action.value)}">${esc(f.action.label)}</button>` : ''}`;
   };
   const { el, form, close } = openSheet(`
     <h3>${esc(title)}</h3>${intro ? `<div class="hint" style="margin-top:-4px">${esc(intro)}</div>` : ''}
@@ -931,6 +934,9 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
     <button class="btn ghost block" type="button" data-close>ביטול</button>`);
   const ex = el.querySelector('[data-extra]');
   if (ex) ex.onclick = async () => { ex.disabled = true; close(); await (sheetBack || Promise.resolve()); await extra.onClick(); };
+  el.querySelectorAll('[data-fill]').forEach((b) => {
+    b.onclick = () => { const i = form.querySelector(`[name="${b.dataset.fill}"]`); i.value = b.dataset.val; b.remove(); i.focus(); };
+  });
   el.querySelectorAll('[data-emo]').forEach((b) => {
     b.onclick = () => {
       el.querySelectorAll('[data-emo]').forEach((x) => x.classList.toggle('on', x === b));
@@ -1993,7 +1999,7 @@ async function screenSettings(arg) {
       </div>
     </div>
     <div class="card set-sec ${openSec.has('income') ? 'open' : ''}" data-sec="income">
-      <button class="set-head" type="button"><span class="t">💼 הכנסות</span><small>צפוי ${ils(inc.sources.reduce((a, x) => a + Number(x.expected_amount || 0), 0))}</small><span class="chev">‹</span></button>
+      <button class="set-head" type="button"><span class="t">💼 הכנסות</span><small>צפוי ${inc.sources.some((x) => !x.expected_amount && x.estimate) ? '≈ ' : ''}${ils(inc.sources.reduce((a, x) => a + Number(x.expected_amount || x.estimate?.amount || 0), 0))}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('income') ? '' : 'hidden'}>
     <div class="muted" style="font-size:13px;line-height:1.5;padding:16px 16px 6px">כל הכנסה קבועה בשורה. לחיצה – עריכה: סכום, באיזה יום היא נכנסת ואיך מזהים אותה בבנק.</div>
     <div class="card list inc-list">${inc.sources.map((x) => {
@@ -2002,7 +2008,7 @@ async function screenSettings(arg) {
         <span class="tile">${esc(x.icon || '💰')}</span>
         <span class="n"><b>${esc(x.name)}</b>
           <small>${day ? `📅 נכנסת ב־${day} לחודש${x.expected_day ? '' : ' <span class="muted">(זוהה לבד)</span>'}` : '📅 יום כניסה לא ידוע'}${x.patterns ? ` · 🔎 ${esc(x.patterns.split('|').slice(0, 2).join(', '))}` : ' · <span style="color:var(--warn,#e08a12)">אין מילת זיהוי</span>'}</small></span>
-        <span class="amt num">${x.expected_amount ? ils(x.expected_amount) : '—'}</span><span class="chev">‹</span>
+        <span class="amt num">${x.expected_amount ? ils(x.expected_amount) : x.estimate ? `<span class="muted">≈ ${ils(x.estimate.amount)}</span><small class="muted" style="display:block;font-size:11px;font-weight:600">משוער</small>` : '—'}</span><span class="chev">‹</span>
       </button>`;
     }).join('')}
       <button class="inc-row add" type="button" id="addSrc"><span class="tile">＋</span><span class="n"><b>מקור הכנסה חדש</b></span></button>
@@ -2173,7 +2179,10 @@ async function screenSettings(arg) {
     formSheet({ title: src ? `${src.icon || '💰'} ${src.name}` : '💼 מקור הכנסה חדש',
       fields: [
         { name: 'name', label: 'שם', value: src?.name || '', placeholder: 'למשל: משכורת דנה, עבודה צדדית', required: true },
-        { name: 'expected', label: 'כמה נכנס בחודש (בערך)', type: 'number', value: src?.expected_amount ?? '', placeholder: '₪' },
+        { name: 'expected', label: 'כמה נכנס בחודש (בערך)', type: 'number', value: src?.expected_amount ?? '',
+          placeholder: src?.estimate ? `≈ ${ils(src.estimate.amount)} – משוער` : '₪',
+          hint: src?.estimate ? `ריק = הערכה לבד לפי ${src.estimate.months.length > 1 ? `ממוצע ${src.estimate.months.length} החודשים האחרונים` : 'החודש האחרון'} (${src.estimate.months.map((m) => ils(m.amount)).join(', ')}).` : 'אם לא יודעים – אפשר להשאיר ריק, וכשיהיו חודשים קודמים המערכת תעריך לבד.',
+          action: src?.estimate && !src.expected_amount ? { label: `להשתמש ב־${ils(src.estimate.amount)}`, value: src.estimate.amount } : null },
         { name: 'day', label: 'באיזה יום בחודש היא נכנסת?', type: 'select', value: src?.expected_day ?? '',
           options: [{ value: '', label: learned ? `לזהות לבד (עכשיו: ב־${learned})` : 'לזהות לבד מהחודשים הקודמים' },
             ...Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: `ב־${i + 1} לחודש` }))],

@@ -9,7 +9,7 @@ const n = (x) => `₪${Math.round(Math.abs(Number(x))).toLocaleString('he-IL')}`
 /** The month's forecast as named parts (+ income, − expenses), plus what is needed to explain a change. */
 export async function forecastParts(pool, fc, when) {
   const parts = {};
-  for (const l of fc.income.lines) parts[`inc:${l.name}`] = { kind: 'inc', icon: l.icon || '💰', name: l.name, value: r2(l.value), arrived: l.arrived, expected: l.expected, actual: l.actual };
+  for (const l of fc.income.lines) parts[`inc:${l.name}`] = { kind: 'inc', icon: l.icon || '💰', name: l.name, value: r2(l.value), arrived: l.arrived, expected: l.expected, actual: l.actual, estimated: l.estimated || undefined };
   const other = (await pool.query(
     `SELECT id, description, charged_amount FROM transactions WHERE excluded AND exclude_reason = 'income' AND income_source_id IS NULL
         AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when])).rows;
@@ -48,6 +48,8 @@ export function explainPart(key, a, b, { closed = false } = {}) {
     else if (!a.arrived && b.arrived) why = b.expected ? `נכנס ${n(now)} במקום ${n(b.expected)} שציפינו` : `נכנס ${n(now)}`;
     else if (a.arrived && b.arrived) why = `הסכום שנכנס השתנה מ־${n(was)} ל־${n(now)}`;
     else if (a.arrived && !b.arrived) why = 'ההכנסה שויכה למקום אחר';
+    else if (b.estimated && a.estimated) why = `ההערכה עודכנה לפי ההכנסות האחרונות: ${n(was)} → ${n(now)}`;
+    else if (b.estimated) why = `הערכה לפי החודשים האחרונים: ${n(now)}`;
     else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
   } else if (p.kind === 'inc-other') {
     const seen = new Set((a?.lines || []).map((l) => l.id));
@@ -62,6 +64,8 @@ export function explainPart(key, a, b, { closed = false } = {}) {
     else if (a.paid === null && b.paid !== null) why = was < 1 ? `ירד ${n(b.paid)} – לא היה צפוי החודש` : `ירד ${n(b.paid)} במקום ${n(was)} שציפינו`;
     else if (a.paid !== null && b.paid !== null) why = `החיוב השתנה מ־${n(a.paid)} ל־${n(b.paid)}`;
     else if (now === 0) why = closed ? 'נספר בחודש אחר / כבר לא צפוי החודש' : 'כבר לא צפוי החודש';
+    else if (b.estimated && a.estimated) why = `ההערכה עודכנה לפי ההכנסות האחרונות: ${n(was)} → ${n(now)}`;
+    else if (b.estimated) why = `הערכה לפי החודשים האחרונים: ${n(now)}`;
     else why = `הסכום הצפוי שונה מ־${n(was)} ל־${n(now)}`;
   } else if (p.kind === 'plan') {
     if (!a) why = `הוצאה מתוכננת חדשה · ${n(b.amount)}`;

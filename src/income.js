@@ -12,6 +12,29 @@ export async function learnedIncomeDays(pool) {
   return new Map(rows.map((r) => [r.id, r.day]));
 }
 
+/**
+ * For an income with no amount set: what it usually brings – the average of its last `n` months
+ * (before the month of `when`) in which it came in. → Map id → { amount, months: [{ month, amount }] }
+ */
+export async function incomeEstimates(pool, when = new Date(), n = 3) {
+  const { rows } = await pool.query(
+    `SELECT income_source_id AS id, to_char(budget_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS month,
+            SUM(charged_amount)::numeric(12,2) AS amount
+       FROM transactions WHERE income_source_id IS NOT NULL AND excluded AND exclude_reason = 'income' AND budget_date < ${MONTH}
+      GROUP BY 1, 2 ORDER BY 2 DESC`, [when]);
+  const out = new Map();
+  for (const r of rows) {
+    const amount = Number(r.amount);
+    if (amount <= 0) continue;
+    const e = out.get(r.id) || { amount: 0, months: [] };
+    if (e.months.length >= n) continue;
+    e.months.push({ month: r.month, amount });
+    out.set(r.id, e);
+  }
+  for (const e of out.values()) e.amount = Math.round(e.months.reduce((a, m) => a + m.amount, 0) / e.months.length);
+  return out;
+}
+
 export async function monthIncome(pool, when = new Date()) {
   const { rows: sources } = await pool.query(
     `SELECT s.id, s.name, s.icon, s.expected_amount AS expected, s.expected_day, s.patterns, s.sort_order,
@@ -38,7 +61,10 @@ export async function monthIncome(pool, when = new Date()) {
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
     return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
   };
+  const est = await incomeEstimates(pool, when);
   for (const src of sources) {
+    // no amount set → expect what it usually brings (marked as an estimate)
+    if (src.expected === null && est.has(src.id)) { src.estimate = est.get(src.id); src.expected = String(src.estimate.amount); src.estimated = true; }
     src.learned_day = usual.get(src.id) ?? null;
     src.usual_day = src.expected_day ?? src.learned_day;
     src.expected_date = expectedDate(src.usual_day);

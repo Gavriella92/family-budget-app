@@ -157,7 +157,7 @@ export async function monthForecast(pool, when = new Date(), opts = {}) {
     const expected = s.expected === null ? null : Number(s.expected);
     const seen = s.lines === 0 && future ? s.seen_in_balance : null; // in the balance, not listed yet
     const value = s.lines > 0 || !future ? actual : seen ? seen.amount : (expected ?? 0);
-    return { name: s.name, icon: s.icon, actual, expected, value, arrived: s.lines > 0 || Boolean(seen), byBalance: Boolean(seen) };
+    return { name: s.name, icon: s.icon, actual, expected, value, arrived: s.lines > 0 || Boolean(seen), byBalance: Boolean(seen), estimated: Boolean(s.estimated) };
   });
   const otherIncome = Number(income.other.actual);
   const incomeTotal = r2(incomeLines.reduce((s, x) => s + x.value, 0) + otherIncome);
@@ -395,7 +395,7 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
     for (const s of inc.sources) {
       if (s.lines || !Number(s.expected) || s.seen_in_balance) continue; // already in the balance
       if (mo !== cur && (!s.expected_date || s.expected_date < todayStr)) continue;
-      lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date });
+      lines.push({ kind: 'income', icon: s.icon || '💰', name: s.name, amount: Number(s.expected), date: s.expected_date, note: s.estimated ? '≈ משוער' : undefined });
     }
   }
 

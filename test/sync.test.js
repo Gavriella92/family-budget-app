@@ -895,3 +895,25 @@ test('a bank line "מסטרקרד" is the Isracard bill, not an expense', () => 
     txn({ description: 'מסטר קארד', chargedAmount: -100 }), txn({ description: 'מאסטר שף בע"מ', chargedAmount: -100 })] });
   assert.deepEqual(rows.map((r) => r.excluded), [true, true, true, false]);
 });
+
+test('an income with no amount set is expected at the average of its last months (marked as an estimate)', { skip: !url }, async () => {
+  const { monthIncome } = await import('../src/income.js');
+  const id = (await pool.query(`INSERT INTO income_sources (name, patterns, sort_order) VALUES ('הערכה', 'zzest', 98) RETURNING id`)).rows[0].id;
+  const add = (k, d, a) => pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, budget_date, description, original_amount, original_currency, charged_amount, excluded, exclude_reason, income_source_id)
+    VALUES ('hapoalim','8-8-888',$1,'completed',$2,$2,'zzest',$3,'ILS',$3,true,'income',$4)`, [k, d, a, id]);
+  await add('est1', '2026-08-01T10:00:00Z', 9000);
+  await add('est2', '2026-10-01T10:00:00Z', 12000);
+  await add('est3', '2026-11-01T10:00:00Z', 11971);
+  await add('est4', '2026-12-01T10:00:00Z', 19119);
+  const jan = (await monthIncome(pool, new Date('2027-01-15T10:00:00Z'))).sources.find((s) => s.id === id);
+  assert.equal(jan.estimated, true);
+  assert.equal(Number(jan.expected), Math.round((12000 + 11971 + 19119) / 3)); // last 3 months it came in
+  assert.deepEqual(jan.estimate.months.map((m) => m.month), ['2026-12', '2026-11', '2026-10']);
+  // a set amount wins
+  await pool.query('UPDATE income_sources SET expected_amount=15000 WHERE id=$1', [id]);
+  const set = (await monthIncome(pool, new Date('2027-01-15T10:00:00Z'))).sources.find((s) => s.id === id);
+  assert.equal(Number(set.expected), 15000);
+  assert.equal(set.estimated, undefined);
+  await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'est_'`);
+  await pool.query('DELETE FROM income_sources WHERE id=$1', [id]);
+});

@@ -741,7 +741,10 @@ async function api(req, res, url, user) {
     const { rows } = await pool.query('SELECT * FROM income_sources ORDER BY sort_order, id');
     const { learnedIncomeDays } = await import('../income.js');
     const learned = await learnedIncomeDays(pool);
-    for (const r of rows) r.learned_day = learned.get(r.id) ?? null;
+    // what an income with no amount is expected to bring next – its last months, this one included
+    const now = new Date();
+    const est = await (await import('../income.js')).incomeEstimates(pool, new Date(now.getFullYear(), now.getMonth() + 1, 15));
+    for (const r of rows) { r.learned_day = learned.get(r.id) ?? null; r.estimate = est.get(r.id) || null; }
     return send(res, 200, { sources: rows });
   }
 
