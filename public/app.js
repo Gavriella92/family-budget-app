@@ -378,17 +378,21 @@ async function screenAccounts(arg) {
     if (!r) return busy ? '<span class="muted">🔄 מתחבר…</span>' : (a.company === 'hapoalim' ? '<span class="muted">📱 צריך קוד SMS</span>' : '<span class="muted">עוד לא סונכרן</span>');
     const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
     return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>`
-      : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}`;
+      : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}
+        ${busy ? '' : `<br><button class="btn small retry-one" data-syncone="${esc(a.id)}" data-name="${esc(a.label)}">🔄 לנסות שוב רק את ${esc(a.label)}</button>`}`;
   };
+  const times = (st.syncTimes || '').split(',').filter(Boolean);
   const fresh = !st.providers.some((p) => p.success);
   $app.innerHTML = `
     <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>🏦 בנק, אשראי וסנכרון</h2><span style="width:40px"></span></div>
-    <div class="muted" style="margin:0 6px 12px;font-size:13px;line-height:1.6">מחברים כל חשבון פעם אחת. הסיסמאות נשמרות מוצפנות רק בשרת שלכם, והאפליקציה מושכת את ההוצאות לבד 3 פעמים ביום.</div>
+    <div class="muted" style="margin:0 6px 12px;font-size:13px;line-height:1.6">מחברים כל חשבון פעם אחת. הסיסמאות נשמרות מוצפנות רק בשרת שלכם, והאפליקציה מושכת את ההוצאות לבד.</div>
+    <button class="card sync-times" type="button" id="syncTimes"><span>🕐 סנכרון אוטומטי כל יום ב־<b class="num">${times.join(' · ')}</b></span><span class="quiet-link">שינוי</span></button>
     ${acc.accounts.length ? `<button class="btn ghost block" id="syncNow" style="margin-bottom:12px" ${busy ? 'disabled' : ''}>${busy ? '🔄 מסנכרן…' : '🔄 לסנכרן עכשיו'}</button>` : ''}
     <div class="card list">${acc.accounts.map((a) => `
       <div class="lrow acc"><span class="n">${a.kind === 'bank' ? '🏦' : '💳'} ${esc(a.label)} <button class="icon-btn" data-rename="${esc(a.id)}" data-cur="${esc(a.label)}" aria-label="שינוי שם" style="font-size:14px">✏️</button></span>
         <span style="display:flex;gap:6px">
-          ${a.company === 'hapoalim' && !(runs[a.id]?.success) ? `<button class="btn small" data-pair="${a.id}">📱 חיבור</button>` : ''}
+          ${a.company === 'hapoalim' && !(runs[a.id]?.success) ? `<button class="btn small" data-pair="${a.id}">📱 חיבור</button>`
+            : !busy && runs[a.id]?.success ? `<button class="icon-btn" data-syncone="${esc(a.id)}" data-name="${esc(a.label)}" aria-label="לסנכרן רק את ${esc(a.label)}">🔄</button>` : ''}
           ${a.source === 'app' ? `<button class="icon-btn" data-delacc="${a.id}" data-name="${esc(a.label)}" aria-label="מחיקה">🗑</button>` : ''}
         </span><small class="accst">${statusOf(a)}</small></div>
       <div class="pairbox" id="pair-${a.id}" hidden></div>`).join('') || '<div class="empty" style="padding:22px">עוד לא חיברתם חשבון</div>'}
@@ -403,6 +407,13 @@ async function screenAccounts(arg) {
   if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
     await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
   };
+  $app.querySelectorAll('[data-syncone]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/accounts/${b.dataset.syncone}/sync`, { method: 'POST' });
+      toast(`🔄 מסנכרן את ${b.dataset.name}… זה לוקח דקה-שתיים`); render();
+    };
+  });
+  document.getElementById('syncTimes').onclick = () => syncTimesSheet(times, () => render());
   $app.querySelectorAll('[data-rename]').forEach((b) => {
     b.onclick = async () => {
       formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'label', label: 'איך לקרוא לו באפליקציה', value: b.dataset.cur, placeholder: 'למשל: כאל של דנה' }],
@@ -427,6 +438,40 @@ async function screenAccounts(arg) {
   if (busy || acc.accounts.some((a) => !runs[a.id] && a.company !== 'hapoalim')) {
     accountsTimer = setTimeout(() => { if (location.hash.startsWith('#accounts') && !document.querySelector('#addbox form, .pairbox:not([hidden])')) render(); }, 6000);
   }
+}
+
+/** The daily sync times: change, add (up to 6), remove (at least 1) */
+function syncTimesSheet(cur, onDone) {
+  let list = [...cur];
+  const draw = () => list.map((t, i) => `<div class="st-row"><input type="time" value="${esc(t)}" data-i="${i}">
+      ${list.length > 1 ? `<button type="button" class="icon-btn" data-rm="${i}" aria-label="הסרה">✕</button>` : ''}</div>`).join('');
+  const { el, close } = openSheet(`<h3>🕐 מתי לסנכרן?</h3>
+    <div class="hint" style="margin-top:-4px">כל יום, לפי שעון ישראל. עדיף שעה אחרי שהבנק מעדכן – למשל בוקר, צהריים וערב.</div>
+    <div class="st-list">${draw()}</div>
+    ${list.length < 6 ? '<button type="button" class="btn ghost small" data-add>＋ עוד שעה</button>' : ''}
+    <div class="error" data-err></div>
+    <button class="btn brand block" type="button" data-save>שמירה</button>
+    <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  const read = () => { list = [...el.querySelectorAll('.st-list input')].map((i) => i.value).filter(Boolean); };
+  const bind = () => {
+    el.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { read(); list.splice(Number(b.dataset.rm), 1); redraw(); }; });
+  };
+  const redraw = () => {
+    el.querySelector('.st-list').innerHTML = draw();
+    const add = el.querySelector('[data-add]');
+    if (add) add.hidden = list.length >= 6;
+    bind();
+  };
+  bind();
+  el.querySelector('[data-add]')?.addEventListener('click', () => { read(); list.push('18:00'); redraw(); });
+  el.querySelector('[data-close]').onclick = () => close();
+  el.querySelector('[data-save]').onclick = async () => {
+    read();
+    try {
+      const r = await api('/api/sync-times', { method: 'PUT', body: { times: list } });
+      close(); toast(`✅ יסונכרן ב־${r.times.join(' · ')}`); setTimeout(onDone, 0);
+    } catch (e) { el.querySelector('[data-err]').textContent = e.message; }
+  };
 }
 
 function accountPicker(companies) {

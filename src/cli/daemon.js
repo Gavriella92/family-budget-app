@@ -1,9 +1,11 @@
 // Long-running scheduler: syncs at fixed times (Israel time).
-// SYNC_TIMES="07:40,13:40,20:40" (default). Started by `docker compose up -d`.
+// The times are set in the app (settings → בנק, אשראי וסנכרון); until then SYNC_TIMES in .env or
+// "07:40,13:40,20:40". Started by `docker compose up -d`.
 import { createPool, migrate } from '../db.js';
 import { syncAll } from '../runner.js';
+import { getSyncTimes } from '../syncTimes.js';
 
-const times = (process.env.SYNC_TIMES || '07:40,13:40,20:40').split(',').map((t) => t.trim()).filter(Boolean);
+let times = [];
 const days = Number(process.env.SYNC_DAYS || 45);
 const log = (...a) => console.log(new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jerusalem' }), ...a);
 
@@ -26,12 +28,16 @@ try {
   const r = await classify(pool, { sinceDays: 3650 });
   log(`Re-classified history: ${r.changed} of ${r.checked} lines updated`);
 } catch (e) { log(`Re-classify failed: ${e.message}`); }
+times = await getSyncTimes(pool);
 log(`Scheduler started. Sync times (Israel): ${times.join(', ')}`);
 
 const done = new Set();
 let running = false;
 
 async function tick() {
+  // the family may have changed the times in the app
+  const next = await getSyncTimes(pool).catch(() => times);
+  if (next.join() !== times.join()) { times = next; log(`Sync times changed: ${times.join(', ')}`); }
   const { date, hm } = nowIL();
   const slot = `${date} ${hm}`;
   if (!times.includes(hm) || done.has(slot) || running) return;

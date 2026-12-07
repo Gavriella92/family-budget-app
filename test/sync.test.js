@@ -932,3 +932,15 @@ test('an income with no amount set is expected at the average of its last months
     await pool.query('DELETE FROM income_sources WHERE id=$1', [sid]);
   }
 });
+
+test('sync times: set from the app, sorted, 1–6, an hour apart; defaults until set', { skip: !url }, async () => {
+  const { getSyncTimes, setSyncTimes } = await import('../src/syncTimes.js');
+  await pool.query(`DELETE FROM app_meta WHERE key='sync_times'`);
+  assert.deepEqual(await getSyncTimes(pool), ['07:40', '13:40', '20:40']);
+  assert.deepEqual(await setSyncTimes(pool, ['21:00', '08:15']), ['08:15', '21:00']);
+  assert.deepEqual(await getSyncTimes(pool), ['08:15', '21:00']);
+  await assert.rejects(setSyncTimes(pool, ['08:00', '08:30']), /שעה/);
+  await assert.rejects(setSyncTimes(pool, ['25:00']));
+  await assert.rejects(setSyncTimes(pool, []));
+  await pool.query(`DELETE FROM app_meta WHERE key='sync_times'`);
+});

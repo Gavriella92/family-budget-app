@@ -8,6 +8,7 @@ import { monthSummary } from '../budget.js';
 import { classify, isP2P, meaningfulMemo, norm } from '../classify.js';
 import { monthIncome, savingsOverview } from '../income.js';
 import crypto from 'node:crypto';
+import { getSyncTimes, setSyncTimes } from '../syncTimes.js';
 import { BANK_SQL_RE, configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
 import { encrypt } from '../credentials.js';
 import { syncAll } from '../runner.js';
@@ -1020,7 +1021,11 @@ async function api(req, res, url, user) {
     const devices = (await pool.query('SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id=$1', [user.id])).rows[0].n;
     const labels = Object.fromEntries((await configuredProviders(pool)).map((c) => [c.id, c.label]));
     for (const r of rows) r.label = labels[r.provider] || null;
-    return send(res, 200, { providers: rows, running, myDevices: devices, syncTimes: (process.env.SYNC_TIMES || '07:40,13:40,20:40') });
+    return send(res, 200, { providers: rows, running, myDevices: devices, syncTimes: (await getSyncTimes(pool)).join(',') });
+  }
+
+  if (p === '/api/sync-times' && m === 'PUT') {
+    try { return send(res, 200, { times: await setSyncTimes(pool, (await readJson(req)).times) }); } catch (e) { return send(res, 400, { error: e.message }); }
   }
 
   if (p === '/api/push/key' && m === 'GET') return send(res, 200, { key: await vapidPublicKey(pool) });
