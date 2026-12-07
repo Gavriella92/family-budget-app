@@ -13,7 +13,17 @@ const clean = (s) => (s ?? '').toString().replace(/\s+/g, ' ').trim();
 export function normalizeAccount(provider, kind, account) {
   const settlement = settlementRegex();
   const seen = new Map();
-  return (account.txns || []).map((t) => {
+  // The same line twice in one result (same reference number and installment) is one purchase –
+  // the new engine lists a not-yet-billed purchase once per month it asks about.
+  const ids = new Set();
+  const txns = (account.txns || []).filter((t) => {
+    if (t.identifier === undefined || t.identifier === null || `${t.identifier}` === '') return true;
+    const k = `${t.identifier}|${t.installments?.number ?? 0}`;
+    if (ids.has(k)) return false;
+    ids.add(k);
+    return true;
+  });
+  return txns.map((t) => {
     const description = clean(t.description);
     const memo = clean(t.memo) || null;
     const inst = t.installments?.number ?? 0;
