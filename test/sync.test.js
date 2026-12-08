@@ -776,6 +776,36 @@ test('a credit from the card company itself is "other income", a shop refund sta
   assert.deepEqual(r, { 'cc-credit': 'true:income', 'cc-shop': 'false:null' });
 });
 
+test('forecast log names the line that moved and where it went', { skip: !url }, async () => {
+  const { recordForecast, forecastLog } = await import('../src/forecastLog.js');
+  const cat = async (name) => (await pool.query(`INSERT INTO categories (name) VALUES ($1) RETURNING id`, [name])).rows[0].id;
+  const a = await cat('זמני-בזבוזים'); const b = await cat('זמני-דמי כיס');
+  const t = (await pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, budget_date, description, original_amount, original_currency, charged_amount, budget_amount, category_id)
+    VALUES ('max','1','mv-1','completed','2032-03-05','2032-03-05','רמי לוי',-90,'ILS',-90,90,$1) RETURNING id`, [a])).rows[0].id;
+  const fc = (spentA, spentB) => ({ month: '2032-03', future: true, cardsOpen: true, left: 1000 - spentA - Math.max(500, spentB),
+    income: { lines: [], other: 0 }, fixedParts: [], fixed: { actual: 0 },
+    categories: [{ id: a, name: 'זמני-בזבוזים', icon: '🛍️', spent: spentA, budget: null, value: spentA },
+      { id: b, name: 'זמני-דמי כיס', icon: '👦', spent: spentB, budget: 500, value: 500 }] });
+  const when = new Date('2032-03-15T12:00:00+02:00');
+  await recordForecast(pool, fc(90, 0), when);
+  await pool.query(`UPDATE transactions SET category_id=$2 WHERE id=$1`, [t, b]);
+  await recordForecast(pool, fc(0, 90), when);
+  const [c] = await forecastLog(pool, '2032-03');
+  assert.equal(c.items.length, 1);
+  assert.match(c.items[0].why, /רמי לוי ₪90 · הועבר ל„זמני-דמי כיס”/);
+  assert.equal(c.items[0].tx, String(t));
+  // marked "not counted"
+  await pool.query(`UPDATE transactions SET category_id=$2 WHERE id=$1`, [t, a]);
+  await recordForecast(pool, fc(90, 90), when); // back (budget of b still covers it)
+  await pool.query(`UPDATE transactions SET excluded=true, exclude_reason='user' WHERE id=$1`, [t]);
+  await recordForecast(pool, fc(0, 0), when);
+  const [d] = await forecastLog(pool, '2032-03');
+  assert.match(d.items[0].why, /רמי לוי ₪90 · סומן „לא נספר”/);
+  await pool.query(`DELETE FROM forecast_changes WHERE month='2032-03'; DELETE FROM forecast_snaps WHERE month='2032-03'`);
+  await pool.query(`DELETE FROM transactions WHERE id=$1`, [t]);
+  await pool.query(`DELETE FROM categories WHERE id = ANY($1)`, [[a, b]]);
+});
+
 test('forecast log: a change to "צפוי להישאר" is written with its reasons', { skip: !url }, async () => {
   const { recordForecast, forecastLog, explainPart } = await import('../src/forecastLog.js');
   const fc = (o = {}) => ({

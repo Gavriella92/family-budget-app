@@ -27,12 +27,20 @@ export async function forecastParts(pool, fc, when) {
     linkedHere += pl.counted;
   }
   if (fc.planned) parts['plan:other'] = { kind: 'plan-other', icon: '🗓️', name: 'הוצאות מתוכננות', value: r2(fc.planned.spent - linkedHere) };
-  for (const c of fc.categories) parts[`cat:${c.id}`] = { kind: 'cat', icon: c.icon || '🛒', name: c.name, value: r2(c.value), spent: r2(c.spent), budget: c.budget };
+  // each budget category's own lines, so a change can name the line that moved (and where to)
+  const catLines = new Map();
+  for (const t of (await pool.query(
+    `SELECT t.id, t.description, t.budget_amount, COALESCE(c.parent_id, c.id) AS top FROM transactions t JOIN categories c ON c.id = t.category_id
+      WHERE NOT t.excluded AND t.budget_date >= ${MONTH} AND t.budget_date < ${MONTH} + interval '1 month' ORDER BY t.id`, [when])).rows) {
+    if (!catLines.has(String(t.top))) catLines.set(String(t.top), []);
+    catLines.get(String(t.top)).push({ id: String(t.id), d: t.description, a: r2(t.budget_amount) });
+  }
+  for (const c of fc.categories) parts[`cat:${c.id}`] = { kind: 'cat', icon: c.icon || '🛒', name: c.name, value: r2(c.value), spent: r2(c.spent), budget: c.budget, lines: catLines.get(String(c.id)) || [] };
   return { left: r2(fc.left), cardsOpen: fc.cardsOpen, parts };
 }
 
 /** Why one part moved (exported for tests). Returns null when it didn't. */
-export function explainPart(key, a, b, { closed = false } = {}) {
+export function explainPart(key, a, b, { closed = false, whereTo = {}, cameFrom = {} } = {}) {
   const was = a ? a.value : 0;
   const now = b ? b.value : 0;
   const diff = r2(now - was);
@@ -83,13 +91,75 @@ export function explainPart(key, a, b, { closed = false } = {}) {
     else if (!b) why = 'הקטגוריה הוסרה';
     else if (a.budget !== b.budget) why = b.budget === null ? 'התקציב בוטל' : a.budget === null ? `נקבע תקציב ${n(b.budget)}` : `התקציב שונה מ־${n(a.budget)} ל־${n(b.budget)}`;
     else if (closed) why = 'חיוב הכרטיס של החודש נסגר – מה שנשאר בתקציב כבר לא יוצא';
-    else if (b.budget !== null && b.spent > b.budget && diff > 0) why = `חריגה מהתקציב · ירד ${n(b.spent)} מתוך ${n(b.budget)}`;
-    else if (diff < 0) why = 'הוצאה הועברה לקטגוריה אחרת או זוכתה';
-    else why = `ירד ${n(b.spent)}`;
+    else {
+      const d = lineChanges(a, b, whereTo, cameFrom);
+      if (d && d.ids.length === 1) tx = d.ids[0];
+      if (b.budget !== null && b.spent > b.budget && diff > 0) why = `חריגה מהתקציב · ירד ${n(b.spent)} מתוך ${n(b.budget)}${d ? ` · ${d.text}` : ''}`;
+      else if (d) why = d.text;
+      else if (diff < 0) why = 'הוצאה הועברה לקטגוריה אחרת או זוכתה';
+      else why = `ירד ${n(b.spent)}`;
+    }
   }
   if (!tx && p.kind === 'fix' && b?.tx && (a?.paid ?? null) !== (b?.paid ?? null)) tx = b.tx;
-  return { key, icon: p.icon, name: p.name, delta: r2(delta), why, ...(tx ? { tx } : {}) };
+  const named = p.kind === 'cat' && a?.lines && b?.lines ? { lines: true } : {};
+  return { key, icon: p.icon, name: p.name, delta: r2(delta), why, ...(tx ? { tx } : {}), ...named };
 }
+
+/** The lines that left, joined or changed in a category between two snapshots, in words. null when unknown (an old snapshot). */
+export function lineChanges(a, b, whereTo = {}, cameFrom = {}) {
+  if (!a?.lines || !b?.lines) return null;
+  const was = new Map(a.lines.map((l) => [l.id, l]));
+  const now = new Map(b.lines.map((l) => [l.id, l]));
+  const out = [];
+  const ids = [];
+  const amt = (x) => (x < 0 ? `זיכוי ${n(x)}` : n(x));
+  for (const l of b.lines) {
+    const p = was.get(l.id);
+    if (!p) { out.push(`${l.d} ${amt(l.a)}${cameFrom[l.id] ? ` · הגיע מ„${cameFrom[l.id]}”` : ''}`); ids.push(l.id); }
+    else if (Math.abs(p.a - l.a) >= 1) { out.push(`${l.d}: ${n(p.a)} → ${n(l.a)}`); ids.push(l.id); }
+  }
+  for (const l of a.lines) if (!now.has(l.id)) { out.push(`${l.d} ${amt(l.a)} · ${whereTo[l.id] || 'הוסר'}`); ids.push(l.id); }
+  if (!out.length) return null;
+  const shown = out.slice(0, 4).join(' · ');
+  return { text: out.length > 4 ? `${shown} · ועוד ${out.length - 4}` : shown, ids };
+}
+
+/** Where lines that left a category went: another category, the fixed payments, "not counted"… */
+async function whereLinesWent(client, ids, snap, month) {
+  const res = {};
+  const inPart = new Map();
+  for (const p of Object.values(snap.parts)) for (const l of p.lines || []) inPart.set(l.id, p);
+  const ask = [];
+  for (const id of ids) {
+    const p = inPart.get(id);
+    if (p && p.kind === 'cat') res[id] = `הועבר ל„${p.name}”`;
+    else if (p && p.kind === 'inc-other') res[id] = 'סומן כהכנסה';
+    else ask.push(id);
+  }
+  if (!ask.length) return res;
+  const rows = (await client.query(
+    `SELECT t.id, t.excluded, t.exclude_reason, to_char(t.budget_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS mo,
+            c.name AS cat, pc.name AS top, f.name AS fixed, CASE WHEN t.category_source = 'user' THEN u.name END AS who
+       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
+       LEFT JOIN fixed_items f ON f.id = t.fixed_item_id LEFT JOIN users u ON u.id = t.categorized_by
+      WHERE t.id = ANY($1::bigint[])`, [ask])).rows;
+  const why = { income: 'סומן כהכנסה', internal_transfer: 'סומן העברה בין החשבונות', business: 'חשבון עסקי', cancelled: 'בוטל בחברת האשראי',
+    card_settlement: 'חיוב כרטיס – לא נספר', user: 'סומן „לא נספר”' };
+  for (const r of rows) {
+    const top = r.top || r.cat;
+    let w;
+    if (r.excluded) w = why[r.exclude_reason] || 'לא נספר';
+    else if (r.mo && r.mo !== month) w = `עבר ל${monthName(r.mo)}`;
+    else if (top === 'לקבועים') w = r.fixed ? `שויך לקבוע „${r.fixed}”` : 'הועבר לקבועים';
+    else if (top) w = `הועבר ל„${top}”`;
+    else w = 'הוסר';
+    res[String(r.id)] = r.who ? `${w} (${r.who})` : w;
+  }
+  for (const id of ask) if (!res[id]) res[id] = 'נמחק';
+  return res;
+}
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const monthName = (mo) => `${MONTHS[Number(mo.slice(5, 7)) - 1]} ${mo.slice(0, 4)}`;
 
 /** Compare the month's forecast with its last snapshot; write the change (if any) and the new snapshot. */
 export async function recordForecast(pool, fc, when, { duringSync = false } = {}) {
@@ -107,7 +177,19 @@ export async function recordForecast(pool, fc, when, { duringSync = false } = {}
     if (prev && Math.abs(Number(prev.left) - snap.left) >= 1) {
       const closed = prev.parts.cardsOpen === true && snap.cardsOpen === false;
       const keys = new Set([...Object.keys(prev.parts.parts || {}), ...Object.keys(snap.parts)]);
-      const items = [...keys].map((k) => explainPart(k, prev.parts.parts?.[k], snap.parts[k], { closed })).filter(Boolean)
+      const gone = []; const cameFrom = {};
+      const before = new Map();
+      for (const p of Object.values(prev.parts.parts || {})) for (const l of p.lines || []) before.set(l.id, p);
+      for (const k of keys) {
+        const a = prev.parts.parts?.[k]; const b = snap.parts[k];
+        if (a?.kind !== 'cat' || !a.lines || !b?.lines) continue;
+        const now = new Set(b.lines.map((l) => l.id));
+        for (const l of a.lines) if (!now.has(l.id)) gone.push(l.id);
+        const had = new Set(a.lines.map((l) => l.id));
+        for (const l of b.lines) if (!had.has(l.id) && before.get(l.id)?.kind === 'cat') cameFrom[l.id] = before.get(l.id).name;
+      }
+      const whereTo = gone.length ? await whereLinesWent(client, gone, snap, fc.month) : {};
+      const items = [...keys].map((k) => explainPart(k, prev.parts.parts?.[k], snap.parts[k], { closed, whereTo, cameFrom })).filter(Boolean)
         .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
       change = (await client.query('INSERT INTO forecast_changes (month, before, after, items) VALUES ($1, $2, $3, $4) RETURNING id, at',
         [fc.month, prev.left, snap.left, JSON.stringify(items)])).rows[0];
@@ -162,7 +244,12 @@ export function mergeClose(rows, gapMs = 10 * 60e3) {
       for (const i of r.items) {
         const k = i.key || i.name;
         const x = byKey.get(k);
-        if (x) { x.delta = r2(x.delta + i.delta); x.why = i.why; } else byKey.set(k, { ...i });
+        if (x) {
+          x.delta = r2(x.delta + i.delta);
+          x.why = x.lines && i.lines && x.why !== i.why ? `${x.why} · ${i.why}` : i.why;
+          if (x.tx !== i.tx) delete x.tx;
+          x.lines = Boolean(x.lines && i.lines);
+        } else byKey.set(k, { ...i });
       }
       last.items = [...byKey.values()].filter((i) => Math.abs(i.delta) >= 1).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
       last.after = r.after; last.at = r.at; last.id = r.id;
