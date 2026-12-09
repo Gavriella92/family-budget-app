@@ -791,10 +791,11 @@ function vsUsual(c, spent) {
   const diff = spent - base;
   const near = Math.abs(diff) < Math.max(40, base * 0.07);
   const when = partial ? 'עד היום בחודש' : catHist.months.length > 1 ? `מהממוצע (${catHist.months.length} חודשים)` : 'מהחודש הקודם';
-  const text = near ? `≈ כמו הרגיל ${partial ? 'עד היום בחודש' : 'בחודשים קודמים'}`
-    : diff < 0 ? `<b class="pos">↓ ${ils(-diff)} פחות</b> ${partial ? 'מהרגיל ' : ''}${when}`
-      : `<b>↑ ${ils(diff)} יותר</b> ${partial ? 'מהרגיל ' : ''}${when}`;
-  return { base, text };
+  const text = near ? `≈ כמו הרגיל ${partial ? 'לתאריך הזה' : 'בחודשים קודמים'}`
+    : diff < 0 ? `<b class="pos">↓ ${ils(-diff)} פחות</b> ${partial ? 'מהרגיל לתאריך הזה' : when}`
+      : `<b>↑ ${ils(diff)} מעל</b> ${partial ? 'הרגיל לתאריך הזה' : when.replace(/^מה/, 'ה')}`;
+  // spending faster than usual (for the date): the bar turns amber before the budget runs out
+  return { base, text, up: !near && diff > 0 };
 }
 /** Six months of a category as small bars, the shown month's forecast dashed */
 function histChart(c, spent) {
@@ -853,17 +854,14 @@ function catCard(c) {
     <div class="head">
       <div class="tile" style="background:${tileColor(c.id)}">${esc(c.icon || '📁')}</div>
       <div class="title">
-        <div class="name">${esc(c.name)}</div>
-        <div class="sub">${hasBudget ? `הוצאנו <span class="num">${ils(spent)}</span> מתוך <span class="num">${ils(c.budget)}</span>` : (c.is_fallback ? 'מחכה לסיווג' : `${c.lines} תנועות`)}</div>
-      </div>
-      <div class="left">
-        ${hasBudget ? `<div class="v num ${left < 0 ? 'over' : ''}">${ils(left)}</div><div class="k">${left >= 0 ? 'נשאר' : 'חריגה'}</div>`
-          : `<div class="v num">${ils(spent)}</div><div class="k">הוצאנו</div>`}
+        <div class="name-row"><span class="name">${esc(c.name)}</span>
+          ${hasBudget ? `<span class="left-tag ${left < 0 ? 'bad' : 'ok'}">${left < 0 ? 'חריגה' : 'נשאר'} <span class="num">${ils(left)}</span></span>` : ''}</div>
+        <div class="spent"><b class="num">${ils(spent)}</b> <span class="of">${hasBudget ? `מתוך <span class="num">${ils(c.budget)}</span>` : (c.is_fallback ? 'מחכה לסיווג' : `${c.lines} תנועות`)}</span></div>
       </div>
       <span class="chev">‹</span>
     </div>
-    ${hasBudget ? `<div class="bar">${vs && c.budget ? `<b class="usual" style="right:${Math.min(99.5, (vs.base / c.budget) * 100)}%"></b>` : ''}<i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
-    ${vs ? `<div class="vs-usual">${vs.text}</div>` : ''}
+    ${hasBudget ? `<div class="bar">${vs && c.budget ? `<b class="usual" style="right:${Math.min(99.5, (vs.base / c.budget) * 100)}%"></b>` : ''}<i class="${pct > 100.5 ? 'bad' : pct >= 85 || vs?.up ? 'warn' : ''}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
+    ${vs ? `<div class="vs-usual ${vs.up && hasBudget ? 'up' : ''}">${vs.text}</div>` : ''}
     <div class="acc-body" ${open ? '' : 'hidden'}>${histChart(c, spent)}${body}
       ${c.name === 'לקבועים' ? '' : `<button type="button" class="cat-edit" data-editcat="${c.id}">✏️ עריכה · שם${c.is_fallback ? '' : ', תקציב'} ואייקון</button>`}</div>
   </div>`;

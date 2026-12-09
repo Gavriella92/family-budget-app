@@ -674,3 +674,14 @@ details.more-names[open] > summary { display: none; }
 .biz-bars .cur i.out { background: #8a90a8; }
 .biz-bars small { font-size: 11px; color: var(--muted); margin-top: 3px; }
 .acct-chips { margin: 0 0 10px; }
+
+/* category card: what we spent is the big number, what's left a small tag */
+.cat .name-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cat .name-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.left-tag { flex: none; font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
+.left-tag.ok { background: #e3f6ec; color: #1d7a4b; }
+.left-tag.bad { background: #fde8e8; color: #c4363b; }
+.cat .spent { margin-top: 3px; }
+.cat .spent b { font-size: 22px; font-weight: 800; }
+.cat .spent .of { font-size: 14px; color: var(--ink2); }
+.vs-usual.up, .vs-usual.up b { color: #b26a00; }
