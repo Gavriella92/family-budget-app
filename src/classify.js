@@ -193,6 +193,8 @@ export function matchRule(rules, row) {
   const desc = norm(row.description);
   const memo = norm(row.memo);
   const hits = rules.filter((r) =>
+    // a rule must name a shop or a memo – one with neither would catch every line
+    (String(r.merchant_pattern || '').trim() || String(r.memo_pattern || '').trim()) &&
     (!r.merchant_pattern || desc.includes(norm(r.merchant_pattern))) &&
     (!r.memo_pattern || memo.includes(norm(r.memo_pattern))) &&
     (!r.account_number || r.account_number === row.account_number));

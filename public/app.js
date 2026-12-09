@@ -1457,7 +1457,7 @@ const tagsLine = (parts) => { const h = parts.filter(Boolean).join(''); return h
 const interestPill = (t) => (Number(t.interest) > 0 ? `<span class="pill int" title="ריבית בתשלום הזה: ₪${Number(t.interest).toFixed(2)}">💸 ריבית</span>` : '');
 
 /** A line's name: its fixed payment's name when the family gave one ("נטפליקס"), else the card text */
-const txName = (t) => t.display_name || t.description;
+const txName = (t) => t.display_name || t.description || (t.status === 'pending' ? `ללא שם · ממתין לפרטים מ־${providerLabel(t.provider)}` : 'ללא שם');
 
 /** The card company's own text, under a renamed line – what to look for on its site */
 const origLine = (t) => (t.display_name ? `<div class="orig-l">${esc(t.description)}</div>` : '');
@@ -1928,7 +1928,8 @@ async function screenClassify() {
         <div data-chips>${chipsFor(t.id, null)}</div>
       </div>`).join('')}</div>`;
   document.getElementById('rememberAll').onchange = (e) => { rememberDefault = e.target.checked; };
-  const noName = p2pIds;
+  // PayBox / Bit (remembered by the memo, on the line itself) and lines with no shop name are never remembered from here
+  const noName = new Set([...p2pIds, ...txs.filter((t) => !String(t.description || '').trim()).map((t) => String(t.id))]);
   bindChips($app, {
     rememberFn: (id) => rememberDefault && !noName.has(String(id)),
     onDone: removeCard,

@@ -321,14 +321,19 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
     const pt = new Date(p.txn_date).getTime();
     const stale = !batchKeys.has(p.dedupe_key);
     // the same shop – or a shop name written differently, at exactly the same amount within 3 days
+    // a pending line with no name (Max sends some blank): the final charge on the same card, same amount, within 3 days
+    const blank = !normDesc(p.description);
     const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number
-      && (sameMerchant(c.description, p.description)
-        || (similarMerchant(c.description, p.description) && amountOf(c) === amountOf(p) && Math.abs(new Date(c.txn_date) - new Date(p.txn_date)) <= 3 * DAY)));
+      && (blank
+        ? Math.abs(amountOf(c) - pa) < 0.5 && (new Date(c.txn_date) - pt) >= -DAY && (new Date(c.txn_date) - pt) <= 3 * DAY
+        : sameMerchant(c.description, p.description)
+          || (similarMerchant(c.description, p.description) && amountOf(c) === amountOf(p) && Math.abs(new Date(c.txn_date) - new Date(p.txn_date)) <= 3 * DAY)));
     const score = (c) => {
       const ca = amountOf(c);
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
       const dt = (new Date(c.txn_date).getTime() - pt) / DAY;
       if (ca === pa && ilDay(c.txn_date) === ilDay(p.txn_date)) return 0;
+      if (blank) return stale && dt >= -1 && dt <= 3 ? 0.5 + Math.abs(dt) / 10 : null;
       if (stale && ilDay(c.txn_date) >= ilDay(p.txn_date) && dt <= 4 && diff <= 0.2) return 1 + diff;
       if (!stale && pa >= 100 && dt >= -0.5 && dt <= 3 && diff <= 0.1) return 2 + diff;
       return null;

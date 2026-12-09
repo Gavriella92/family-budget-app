@@ -952,6 +952,27 @@ test('a pending line under another name of the same shop is settled; unclear pai
   assert.equal((await openChecks(pool)).length, 0);
 });
 
+test('a pending line with no shop name: settled by the final charge (same card and amount), its category kept; never remembered as a rule', { skip: !url }, async () => {
+  const { matchRule } = await import('../src/classify.js');
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const card = { id: 'max', company: 'max', kind: 'card' };
+  const now = new Date(); now.setUTCHours(12, 0, 0, 0);
+  const d = (h) => new Date(now.getTime() - h * 3600e3).toISOString();
+  const pend = txn({ description: '', chargedAmount: -20.1, status: 'pending', date: d(30), identifier: undefined });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [pend] }] });
+  const cat = (await pool.query(`SELECT id FROM categories WHERE parent_id IS NULL AND NOT is_fallback ORDER BY id LIMIT 1`)).rows[0].id;
+  await pool.query(`UPDATE transactions SET category_id=$1, category_source='user' WHERE account_number='1927'`, [cat]);
+  // next day: the pending is gone, the final one has the shop's name
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '1927', txns: [txn({ description: 'קרפור אונליין', chargedAmount: -20.1, date: d(6), identifier: 'cf1' })] }] });
+  const rows = (await pool.query(`SELECT description, status, category_id, category_source, excluded FROM transactions WHERE account_number='1927'`)).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].description, 'קרפור אונליין');
+  assert.equal(rows[0].category_id, cat);
+  assert.equal(rows[0].category_source, 'user');
+  // a rule with neither a shop nor a memo never matches
+  assert.equal(matchRule([{ id: 1, merchant_pattern: '', memo_pattern: null, account_number: null, category_id: 5, priority: 10, created_by: 'x' }], { description: 'שופרסל', memo: '', account_number: '1' }), null);
+});
+
 test('a bank line "מסטרקרד" is the Isracard bill, not an expense', () => {
   const rows = normalizeAccount('hapoalim', 'bank', { accountNumber: '12-1', txns: [
     txn({ description: 'מסטרקרד', chargedAmount: -7561 }), txn({ description: 'מאסטרקארד', chargedAmount: -100 }),

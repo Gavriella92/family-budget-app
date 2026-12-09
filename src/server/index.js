@@ -536,7 +536,7 @@ async function api(req, res, url, user) {
       `SELECT id, name, amount::float AS amount, month FROM planned_items WHERE tx_id IS NULL AND NOT ($1::bigint = ANY(rejected))
           AND to_date(month || '-01', 'YYYY-MM-DD') BETWEEN ($2::timestamptz - interval '45 days') AND ($2::timestamptz + interval '20 days') ORDER BY month, id`,
       [r.id, r.txn_date])).rows;
-    return send(res, 200, { transaction: r, details: rawDetails(raw), deal: dealInfo(r, raw), canRemember: !isP2P(r.description), p2p: isP2P(r.description),
+    return send(res, 200, { transaction: r, details: rawDetails(raw), deal: dealInfo(r, raw), canRemember: !isP2P(r.description) && Boolean(String(r.description || '').trim()), p2p: isP2P(r.description),
       fixed: item ? { id: item.id, name: item.name } : null, plan, openPlans,
       similar: similar.map((x) => ({ id: x.id, description: x.description, txn_date: x.txn_date, status: x.status, amount: Number(x.budget_amount ?? -x.charged_amount), source: x.provider, account: x.account_number })) });
   }
@@ -1125,6 +1125,8 @@ async function classifyOne(id) {
 }
 
 async function addRule({ merchant, memo = null, account = null, categoryId, user, exclude = null }) {
+  // a line with no shop name (Max sends some pending ones blank): a rule without a name or memo would match everything
+  if (!String(merchant || '').trim() && !String(memo || '').trim()) return null;
   if (exclude) {
     const r = await pool.query(
       `INSERT INTO rules (priority, merchant_pattern, memo_pattern, account_number, category_id, exclude_reason, created_by) VALUES (10, $1, $2, $3, NULL, $4, $5) RETURNING id`,
