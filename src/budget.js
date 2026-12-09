@@ -7,7 +7,7 @@ export async function monthSummary(pool, when = new Date()) {
     `WITH bounds AS (
        SELECT date_trunc('month', ($1::timestamptz) AT TIME ZONE 'Asia/Jerusalem') AT TIME ZONE 'Asia/Jerusalem' AS start
      )
-     SELECT c.id, c.name, c.icon, c.parent_id, c.monthly_budget AS budget, c.is_fallback, c.sort_order,
+     SELECT c.id, c.name, c.icon, c.parent_id, c.monthly_budget AS budget, c.is_fallback, c.sort_order, c.project, c.project_budget, c.closed_at,
             COALESCE(SUM(t.budget_amount), 0)::numeric(12,2) AS spent,
             COUNT(t.id)::int AS lines,
             COALESCE(BOOL_OR(t.is_estimate), false) AS has_estimate
@@ -52,6 +52,22 @@ export async function monthSummary(pool, when = new Date()) {
         const r = fx.find((x) => String(x.category_id) === String(c.id));
         if (c.budget === null && r && r.s > 0) { c.budget = round(r.s); c.budget_auto = true; c.remaining = round(c.budget - c.spent); }
       }
+    }
+  }
+  // a project: what it cost so far, all months together (and up to the end of this month)
+  const projects = top.filter((t) => t.project);
+  if (projects.length) {
+    const { rows: ps } = await pool.query(
+      `SELECT COALESCE(c.parent_id, c.id) AS top, COALESCE(SUM(t.budget_amount), 0)::float AS total,
+              to_char(min(t.budget_date) AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS first
+         FROM transactions t JOIN categories c ON c.id = t.category_id
+        WHERE NOT t.excluded AND COALESCE(c.parent_id, c.id) = ANY($1::int[])
+          AND t.budget_date < (date_trunc('month', ($2::timestamptz) AT TIME ZONE 'Asia/Jerusalem') + interval '1 month') AT TIME ZONE 'Asia/Jerusalem'
+        GROUP BY 1`, [projects.map((t) => t.id), when]);
+    for (const t of projects) {
+      const r = ps.find((x) => String(x.top) === String(t.id));
+      t.project_spent = round(r?.total || 0);
+      t.project_first = r?.first || null;
     }
   }
   return top.map((r) => ({ ...r, remaining: r.budget === null ? null : round(r.budget - r.spent) }));

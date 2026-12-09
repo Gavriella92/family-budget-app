@@ -51,7 +51,8 @@ const topOf = (catId) => {
   if (!c) return null;
   return c.parent_id ? categories.find((x) => x.id === c.parent_id) : c;
 };
-const topLevel = () => categories.filter((c) => !c.parent_id);
+// a project that is over (closed) is out of the pickers and lists – its months still show it
+const topLevel = ({ closed = false } = {}) => categories.filter((c) => !c.parent_id && (closed || !c.closed_at));
 const childrenOf = (id) => categories.filter((c) => c.parent_id === id);
 
 function toast(msg) {
@@ -618,10 +619,11 @@ async function screenHome() {
     ${monthPicker(isNow)}
     ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft, plan })}
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
-    <div class="section-title">קטגוריות <small>${monthLabel(month)} · <button type="button" class="quiet-link" data-reorder="top" data-shown="${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map((c) => c.id).join(',')}">שינוי סדר</button></small></div>
-    <div class="cats">${s.categories.filter((c) => !(c.is_fallback && !c.lines)).map(catCard).join('')}</div>
+    <div class="section-title">קטגוריות <small>${monthLabel(month)} · <button type="button" class="quiet-link" data-reorder="top" data-shown="${s.categories.filter(shownOnHome).map((c) => c.id).join(',')}">שינוי סדר</button></small></div>
+    <div class="cats">${s.categories.filter(shownOnHome).map(catCard).join('')}</div>
     <button class="mc-add" type="button" id="homeAddCat" style="margin:4px 0 8px">＋ קטגוריה חדשה<small>למשל להפריד משהו מקטגוריה קיימת</small></button>`;
   document.getElementById('fcLog')?.addEventListener('click', () => forecastLogSheet(month));
+  $app.querySelectorAll('[data-project-close]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); projectCloseSheet(b.dataset.projectClose, () => render()); }; });
   $app.querySelector('[data-plan-new]')?.addEventListener('click', () => planSheet({ month, onDone: () => render() }));
   $app.querySelectorAll('[data-plan]').forEach((b) => { b.onclick = () => planItemSheet(b.dataset.plan, month, () => render()); });
   $app.querySelectorAll('[data-editcat]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); editCategorySheet(b.dataset.editcat, () => render()); }; });
@@ -637,6 +639,26 @@ async function screenHome() {
   bindMonthPicker(isNow);
   document.getElementById('bannerPush')?.addEventListener('click', async () => { await enablePush(); render(); });
   bindAccordions($app);
+}
+
+/** On the home screen: "בזבוזים משתנים" when used; a project in months it was used (and in the open month while it runs) */
+function shownOnHome(c) {
+  if (c.is_fallback) return Boolean(c.lines);
+  if (c.project) return Boolean(c.lines) || (!c.closed_at && month === openM);
+  return true;
+}
+
+/** A project is over – or back on */
+async function projectCloseSheet(id, onDone) {
+  const c = categories.find((x) => String(x.id) === String(id));
+  if (!c) return;
+  if (c.closed_at) {
+    if (!(await confirmSheet({ title: `לפתוח מחדש את „${c.name}”?`, text: 'הקטגוריה תחזור לבחירה ולמסך הבית, וחיובים מבתי העסק שלימדתם לה ייכנסו אליה שוב.', ok: 'פתיחה מחדש' }))) return;
+  } else if (!(await confirmSheet({ title: `✓ „${c.name}” הסתיים?`, text: 'הקטגוריה תיעלם מהבחירה וממסך הבית. ההוצאות שלה נשארות בחודשים שבהם היו, וחיובים חדשים מאותם בתי עסק יחזרו להיכנס לקטגוריה הרגילה שלהם.', ok: 'סיום הפרויקט' }))) return;
+  await api(`/api/categories/${c.id}`, { method: 'PUT', body: { closed: !c.closed_at } });
+  await loadCategories();
+  toast(c.closed_at ? '↩︎ נפתח מחדש' : '✓ הפרויקט הסתיים');
+  onDone();
 }
 
 /** "2026-12-02" → "2.12" */
@@ -801,6 +823,7 @@ function histChart(c, spent) {
 }
 
 function catCard(c) {
+  if (c.project) return projectCard(c);
   const spent = Number(c.spent);
   const vs = vsUsual(c, spent);
   const hasBudget = c.budget !== null;
@@ -846,6 +869,40 @@ function catCard(c) {
   </div>`;
 }
 
+/** A temporary category (a renovation…): this month, and the whole project against its own budget */
+function projectCard(c) {
+  const spent = Number(c.spent);
+  const total = Number(c.project_spent || 0);
+  const pb = c.project_budget === null || c.project_budget === undefined ? null : Number(c.project_budget);
+  const pct = pb ? (total / pb) * 100 : 0;
+  const left = pb !== null ? pb - total : null;
+  const key = `cat-${c.id}`;
+  const open = openCats.has(key);
+  const since = c.project_first ? ` · מ${monthLabel(c.project_first)}` : '';
+  const ended = c.closed_at ? `הסתיים ב־${dm(ilDate(c.closed_at))}` : '';
+  return `<div class="card cat proj ${open ? 'open' : ''}" data-acc="${key}">
+    <div class="head">
+      <div class="tile" style="background:${tileColor(c.id)}">${esc(c.icon || '🛠️')}</div>
+      <div class="title">
+        <div class="name">${esc(c.name)} <span class="pill gray">${c.closed_at ? 'הסתיים' : '⏳ פרויקט'}</span></div>
+        <div class="sub">החודש <span class="num">${ils(spent)}</span> · כל הפרויקט <span class="num">${ils(total)}</span>${pb !== null ? ` מתוך <span class="num">${ils(pb)}</span>` : ''}</div>
+      </div>
+      <div class="left">
+        ${pb !== null ? `<div class="v num ${left < 0 ? 'over' : ''}">${ils(left)}</div><div class="k">${left >= 0 ? 'נשאר בפרויקט' : 'חריגה'}</div>`
+          : `<div class="v num">${ils(total)}</div><div class="k">עד עכשיו</div>`}
+      </div>
+      <span class="chev">‹</span>
+    </div>
+    ${pb ? `<div class="bar"><i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
+    <div class="acc-body" ${open ? '' : 'hidden'}>
+      <div class="hint" style="padding:2px 4px 8px">סכום כל הפרויקט${since}${ended ? ` · ${ended}` : ''}. בתחזית נספר רק מה שכבר יצא.</div>
+      <div class="mini-list" data-load="category=${c.id}" data-weekly="1"></div>
+      <button type="button" class="cat-edit" data-editcat="${c.id}">✏️ עריכה · שם, תקציב הפרויקט ואייקון</button>
+      <button type="button" class="cat-edit" data-project-close="${c.id}">${c.closed_at ? '↩︎ לפתוח מחדש' : '✓ הפרויקט הסתיים'}</button>
+    </div>
+  </div>`;
+}
+
 /** Delete a category: first choose where its charges (all months) and taught shops go */
 async function deleteCategorySheet(id, onDone) {
   const c = categories.find((x) => x.id === Number(id));
@@ -880,12 +937,14 @@ function editCategorySheet(id, onDone) {
   if (!c) return;
   formSheet({ title: `${c.icon || '📁'} ${c.name}`, fields: [
       { name: 'name', label: 'שם', value: c.name, required: true },
-      ...(c.is_fallback ? [] : [{ name: 'budget', label: 'תקציב חודשי', type: 'number', value: c.monthly_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]),
+      ...(c.is_fallback ? [] : c.project
+        ? [{ name: 'budget', label: 'תקציב לכל הפרויקט', type: 'number', value: c.project_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]
+        : [{ name: 'budget', label: 'תקציב חודשי', type: 'number', value: c.monthly_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]),
       { name: 'icon', label: 'אייקון', type: 'emoji', value: c.icon || '📁' }],
     extra: c.is_fallback ? null : { label: '🗑 מחיקת הקטגוריה', onClick: () => deleteCategorySheet(c.id, onDone) },
     onSubmit: async (v) => {
       const body = { name: v.name.trim(), icon: v.icon };
-      if (!c.is_fallback) body.monthly_budget = v.budget === '' ? null : Number(v.budget);
+      if (!c.is_fallback) body[c.project ? 'project_budget' : 'monthly_budget'] = v.budget === '' ? null : Number(v.budget);
       await api(`/api/categories/${c.id}`, { method: 'PUT', body });
       await loadCategories();
       toast('✅ נשמר');
@@ -984,7 +1043,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 // A line in "לקבועים" that isn't an expected monthly payment (e.g. removed from the list):
 // shown in the same list, marked as one-off, with a button to make it monthly.
 // ---------- sheets (instead of the browser's prompt/confirm boxes) ----------
-const EMOJIS = ['📁', '🛒', '🍽️', '⛽', '🚗', '🚌', '🚆', '🅿️', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
+const EMOJIS = ['📁', '🛠️', '🔨', '💍', '🛒', '🍽️', '⛽', '🚗', '🚌', '🚆', '🅿️', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
 let sheetBack = null;
 function openSheet(inner, { onClose } = {}) {
   document.getElementById('sheet')?.remove();
@@ -1678,14 +1737,20 @@ async function screenSearch() {
 /** "＋ קטגוריה חדשה" – from home, settings, or while choosing a category for a charge. onCreated(id, values) */
 function newCategorySheet({ intro = '', submit = 'הוספה', onCreated }) {
   formSheet({ title: '＋ קטגוריה חדשה', intro, fields: [
-      { name: 'name', label: 'שם', placeholder: 'למשל: תחבורה ציבורית, חיות מחמד', required: true },
-      { name: 'budget', label: 'תקציב חודשי', type: 'number', placeholder: '₪ – לא חובה' },
+      { name: 'name', label: 'שם', placeholder: 'למשל: תחבורה ציבורית, שיפוץ', required: true },
+      { name: 'kind', label: 'סוג', type: 'select', value: 'regular', options: [
+        { value: 'regular', label: '📆 קבועה – כל חודש' },
+        { value: 'project', label: '⏳ זמנית – פרויקט (שיפוץ, חתונה…)' }],
+        hint: 'פרויקט מופיע רק בחודשים שהיו בו הוצאות, עם תקציב אחד לכל הפרויקט, וכשהוא נגמר מסמנים „הסתיים”.' },
+      { name: 'budget', label: 'תקציב', type: 'number', placeholder: '₪ – לא חובה', hint: 'בקבועה – לכל חודש. בפרויקט – לכל הפרויקט.' },
       { name: 'icon', label: 'אייקון', type: 'emoji', value: '📁' }],
     submit,
     onSubmit: async (v) => {
       const name = v.name.trim();
       if (categories.some((c) => c.name === name)) throw new Error('כבר יש קטגוריה בשם הזה');
-      const r = await api('/api/categories', { method: 'POST', body: { name, icon: v.icon, monthly_budget: v.budget || null } });
+      const project = v.kind === 'project';
+      const r = await api('/api/categories', { method: 'POST', body: { name, icon: v.icon, project,
+        [project ? 'project_budget' : 'monthly_budget']: v.budget || null } });
       await loadCategories();
       const id = r.id ?? categories.find((c) => c.name === name && !c.parent_id)?.id;
       await onCreated(id, { ...v, name });
@@ -1697,7 +1762,7 @@ function chipsFor(txId, selectedId) {
   const sel = selectedId ? categories.find((c) => c.id === selectedId) : null;
   const selTop = sel ? (sel.parent_id ?? sel.id) : null;
   // "הוצאות מתוכננות" is reached by linking a charge to a plan, not as a category to pick
-  const tops = topLevel().filter((c) => !c.is_fallback && (c.name !== 'הוצאות מתוכננות' || c.id === selTop));
+  const tops = topLevel({ closed: true }).filter((c) => !c.is_fallback && (c.name !== 'הוצאות מתוכננות' || c.id === selTop) && (!c.closed_at || c.id === selTop));
   let html = `<div class="chips">${tops.map((c) =>
     `<button class="chip ${c.id === selTop ? 'on' : ''}" data-tx="${txId}" data-cat="${c.id}"><span class="e">${esc(c.icon || '📁')}</span>${esc(c.name)}</button>`).join('')}
     <button class="chip ghost" data-newcat="1" data-txid="${txId}">＋ קטגוריה חדשה</button>
@@ -2168,7 +2233,8 @@ async function screenSettings(arg) {
       <button class="set-head" type="button"><span class="t">💰 תקציב חודשי</span><small>${ils(tops.reduce((a, c) => a + (c.name === 'לקבועים' && fx.items.length ? fx.items.reduce((x, i) => x + (i.expected || 0), 0) : Number(c.monthly_budget || 0)), 0))} בחודש</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('budget') ? '' : 'hidden'}>
     <div class="card list">${tops.map((c) => `
-      ${c.name === 'לקבועים' && fx.items.length ? `
+      ${c.project ? `
+      <div class="lrow"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted" style="display:block;font-size:12px;font-weight:400">⏳ פרויקט – בלי תקציב חודשי${c.project_budget ? ` · ${ils(c.project_budget)} לכל הפרויקט` : ''}</small></span></div>` : c.name === 'לקבועים' && fx.items.length ? `
       <div class="lrow"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted" style="display:block;font-size:12px;font-weight:400">סכום התשלומים הקבועים (${fx.items.length})</small></span>
         <span class="num" style="font-weight:700">${ils(fx.items.reduce((a, i) => a + (i.expected || 0), 0))}</span></div>` : `
       <div class="lrow"><span class="n">${esc(c.icon || '')} ${esc(c.name)}</span>

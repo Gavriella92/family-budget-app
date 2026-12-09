@@ -281,6 +281,12 @@ export function ruleIsRedundant(rule, allRules, defaultCat) {
 
 export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const rules = (await pool.query('SELECT * FROM rules')).rows;
+  // a project that is over (שיפוץ…): its shops stop going there for charges after it closed
+  const closedCats = new Map((await pool.query('SELECT id, closed_at FROM categories WHERE closed_at IS NOT NULL')).rows.map((r) => [String(r.id), new Date(r.closed_at)]));
+  const activeRules = (rs, row) => (closedCats.size ? rs.filter((r) => {
+    const c = closedCats.get(String(r.category_id));
+    return !c || new Date(row.txn_date) <= c;
+  }) : rs);
   const p2pRules = rules.filter((r) => r.exclude_reason || (r.created_by && r.created_by !== 'seed' && r.memo_pattern));
   // Tagging PayBox/Bit by hand applies from the day it started; older transfers keep the usual rules
   const p2pSinceRaw = (await pool.query(`SELECT value FROM app_meta WHERE key='p2p_manual_since'`)).rows[0]?.value;
@@ -393,7 +399,7 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
       // PayBox / Bit: only "not an expense" rules and rules the family made for a specific receiver
       // (memo) apply – everything else waits to be tagged by hand.
       const manualP2P = isP2P(row.description) && (!p2pSince || new Date(row.txn_date) >= p2pSince);
-      const rule = matchRule(manualP2P ? p2pRules : rules, row);
+      const rule = matchRule(activeRules(manualP2P ? p2pRules : rules, row), row);
       const item = manualP2P || rule?.exclude_reason ? null : itemOf(row);
       if (rule?.exclude_reason) {
         next.excluded = true;

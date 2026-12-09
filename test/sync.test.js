@@ -776,6 +776,38 @@ test('a credit from the card company itself is "other income", a shop refund sta
   assert.deepEqual(r, { 'cc-credit': 'true:income', 'cc-shop': 'false:null' });
 });
 
+test('a project category: whole-project total, no monthly budget, and once closed its shops go back', { skip: !url }, async () => {
+  const { classify } = await import('../src/classify.js');
+  const { monthSummary } = await import('../src/budget.js');
+  const { monthForecast } = await import('../src/fixed.js');
+  const pid = (await pool.query(`INSERT INTO categories (name, project, project_budget) VALUES ('זמני-שיפוץ', true, 40000) RETURNING id`)).rows[0].id;
+  await pool.query(`INSERT INTO rules (merchant_pattern, category_id, created_by) VALUES ('הום סנטר זמני', $1, 'test')`, [pid]);
+  const add = (k, d) => pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, processed_date, description, original_amount, original_currency, charged_amount)
+    VALUES ('max','1',$1,'completed',$2,$2,'הום סנטר זמני',-1000,'ILS',-1000) RETURNING id`, [k, d]);
+  const a = (await add('proj-1', '2033-02-05T10:00:00+02:00')).rows[0].id;
+  const b = (await add('proj-2', '2033-03-05T10:00:00+02:00')).rows[0].id;
+  await classify(pool, { ids: [a, b] });
+  const s = await monthSummary(pool, new Date('2033-03-15T12:00:00+02:00'));
+  const p = s.find((c) => c.id === pid);
+  assert.equal(p.spent, 1000);
+  assert.equal(p.project_spent, 2000);
+  assert.equal(p.project_first, '2033-02');
+  assert.equal(p.budget, null); // counted as spent in the forecast, not as a monthly budget
+  const fc = await monthForecast(pool, new Date('2033-03-15T12:00:00+02:00'), { currentMonth: '2033-03' });
+  assert.equal(fc.categories.find((c) => c.id === pid).value, 1000);
+  // over: a later charge from the same shop goes back to its usual place, the old ones stay
+  await pool.query(`UPDATE categories SET closed_at='2033-03-20T00:00:00+02:00' WHERE id=$1`, [pid]);
+  const c = (await add('proj-3', '2033-04-05T10:00:00+02:00')).rows[0].id;
+  await classify(pool, { ids: [a, b, c] });
+  const cats = Object.fromEntries((await pool.query('SELECT id, category_id FROM transactions WHERE id = ANY($1)', [[a, b, c]])).rows.map((r) => [r.id, r.category_id]));
+  assert.equal(cats[a], pid);
+  assert.equal(cats[b], pid);
+  assert.notEqual(cats[c], pid);
+  await pool.query('DELETE FROM transactions WHERE id = ANY($1)', [[a, b, c]]);
+  await pool.query(`DELETE FROM rules WHERE category_id=$1`, [pid]);
+  await pool.query('DELETE FROM categories WHERE id=$1', [pid]);
+});
+
 test('forecast log names the line that moved and where it went', { skip: !url }, async () => {
   const { recordForecast, forecastLog } = await import('../src/forecastLog.js');
   const cat = async (name) => (await pool.query(`INSERT INTO categories (name) VALUES ($1) RETURNING id`, [name])).rows[0].id;
@@ -891,6 +923,7 @@ test('a pending line under another name of the same shop is settled; unclear pai
   await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
   const card = { id: 'max', company: 'max', kind: 'card' };
   const now = new Date();
+  now.setUTCHours(12, 0, 0, 0); // pairs an hour apart stay on one day whatever the time the test runs
   const d = (h) => new Date(now.getTime() - h * 3600e3).toISOString();
   // 1. "אבולעפיה האופים בעזריאלי" pending, then "האופים בעזריאלי" final: one purchase
   const pend = txn({ description: 'אבולעפיה האופים בעזריאלי', chargedAmount: -66, status: 'pending', date: d(30), identifier: undefined });

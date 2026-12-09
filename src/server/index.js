@@ -296,7 +296,7 @@ async function api(req, res, url, user) {
   }
 
   if (p === '/api/categories' && m === 'GET') {
-    const { rows } = await pool.query('SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order FROM categories ORDER BY sort_order, id');
+    const { rows } = await pool.query('SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order, project, project_budget, closed_at FROM categories ORDER BY sort_order, id');
     const manual = (await pool.query(`SELECT 1 FROM app_meta WHERE key='fixed_order_manual'`)).rowCount > 0;
     return send(res, 200, { categories: rows, fixed_order_manual: manual });
   }
@@ -334,11 +334,15 @@ async function api(req, res, url, user) {
       const fbLast = !parentId && (await pool.query(
         `SELECT (SELECT max(sort_order) FROM categories WHERE parent_id IS NULL AND is_fallback)
              >= COALESCE((SELECT max(sort_order) FROM categories WHERE parent_id IS NULL AND NOT is_fallback), 0) AS last`)).rows[0]?.last;
+      // a project has one budget for all of it, not a monthly one
+      const project = !parentId && Boolean(body.project);
+      const pb = project && body.project_budget ? Number(body.project_budget) : null;
+      if (pb !== null && (!Number.isFinite(pb) || pb < 0 || pb > 100_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
       const r = await pool.query(
-        `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget)
-         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3), 1), $4)
+        `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget, project, project_budget)
+         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3), 1), $4, $5, $6)
          RETURNING id`,
-        [name, String(body.icon || '').slice(0, 8) || null, parentId, body.monthly_budget ? Number(body.monthly_budget) : null]);
+        [name, String(body.icon || '').slice(0, 8) || null, parentId, !project && body.monthly_budget ? Number(body.monthly_budget) : null, project, pb]);
       if (fbLast) await pool.query('UPDATE categories SET sort_order = (SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NULL) WHERE is_fallback');
       return send(res, 200, { id: r.rows[0].id });
     } catch (e) {
@@ -354,7 +358,7 @@ async function api(req, res, url, user) {
     if ('monthly_budget' in body) {
       const budget = body.monthly_budget === null || body.monthly_budget === '' ? null : Number(body.monthly_budget);
       if (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 10_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
-      await pool.query('UPDATE categories SET monthly_budget=$2 WHERE id=$1 AND NOT is_fallback', [id, budget]);
+      await pool.query('UPDATE categories SET monthly_budget=$2 WHERE id=$1 AND NOT is_fallback AND NOT project', [id, budget]);
     }
     if (body.name) {
       try {
@@ -365,6 +369,16 @@ async function api(req, res, url, user) {
       }
     }
     if ('icon' in body) await pool.query('UPDATE categories SET icon=$2 WHERE id=$1', [id, String(body.icon || '').slice(0, 8) || null]);
+    if ('project_budget' in body) {
+      const pb = body.project_budget === null || body.project_budget === '' ? null : Number(body.project_budget);
+      if (pb !== null && (!Number.isFinite(pb) || pb < 0 || pb > 100_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
+      await pool.query('UPDATE categories SET project_budget=$2 WHERE id=$1 AND project', [id, pb]);
+    }
+    if ('closed' in body) {
+      // over: new charges from its shops go back to their usual place; reopened: they come back
+      await pool.query(`UPDATE categories SET closed_at = CASE WHEN $2 THEN now() END WHERE id=$1 AND project`, [id, Boolean(body.closed)]);
+      await classify(pool, { sinceDays: 400 });
+    }
     return send(res, 200, { ok: true });
   }
 

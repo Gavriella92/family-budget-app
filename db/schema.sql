@@ -120,6 +120,11 @@ CREATE INDEX IF NOT EXISTS transactions_notify_idx ON transactions (notified_at)
 -- Sub-sections (e.g. inside "לקבועים") and emoji icons ----------------------
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS parent_id INT REFERENCES categories(id) ON DELETE CASCADE;
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon TEXT;
+-- a temporary category (a renovation, a wedding…): a budget for the whole project, shown only in months it was used,
+-- and once it is over (closed_at) it leaves the pickers and the home screen – its history stays
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS project BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS project_budget NUMERIC(12,2);
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
 
 -- Income ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS income_sources (
