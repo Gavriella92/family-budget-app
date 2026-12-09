@@ -46,6 +46,34 @@ export function buildExpenseMessage(row, summary) {
   };
 }
 
+/** Every other movement – money in, transfers between our accounts, the card bill, the business… (exported for tests) */
+export function buildMovementMessage(r, { source = null, provider = '' } = {}) {
+  const amt = Math.abs(Number(r.charged_amount) || Number(r.original_amount) || 0);
+  const inflow = Number(r.charged_amount || r.original_amount) > 0;
+  const memo = String(r.memo || '').trim();
+  const desc = String(r.description || '').trim() || 'ללא שם';
+  const where = provider ? `${provider}${r.account_number ? ` ${String(r.account_number).slice(-4)}` : ''}` : '';
+  let title;
+  let body;
+  if (r.exclude_reason === 'income') {
+    title = `💰 נכנסו ${n(amt)} ₪ · ${source ? source.name : desc}`;
+    body = [source ? desc : null, memo || null, source ? `נספר כהכנסה „${source.name}”` : 'נספר ב„הכנסות אחרות” – לחיצה לשיוך'].filter(Boolean).join('\n');
+  } else if (r.exclude_reason === 'internal_transfer') {
+    title = `🔁 העברה בין החשבונות · ${inflow ? 'נכנסו' : 'יצאו'} ${n(amt)} ₪`;
+    body = [desc, memo || null, where, 'לא נספר כהוצאה או הכנסה'].filter(Boolean).join('\n');
+  } else if (r.exclude_reason === 'card_settlement') {
+    title = `💳 חיוב כרטיס ירד מהבנק · ${n(amt)} ₪`;
+    body = [desc, where, 'ההוצאות עצמן כבר נספרו בכרטיס'].filter(Boolean).join('\n');
+  } else if (r.exclude_reason === 'business') {
+    title = `💼 העסק · ${inflow ? 'נכנסו' : 'יצאו'} ${n(amt)} ₪`;
+    body = [desc, memo || null, 'מחוץ לתקציב הבית'].filter(Boolean).join('\n');
+  } else {
+    title = `${inflow ? '➕ נכנסו' : '➖ יצאו'} ${n(amt)} ₪ · ${desc}`;
+    body = [memo || null, where, 'לא נספר בתקציב'].filter(Boolean).join('\n');
+  }
+  return { title, body, url: `/#tx/${r.id}`, tag: `mv-${r.id}` };
+}
+
 /**
  * Test notification that looks exactly like a real one: the latest real expense in a category
  * with a budget (not a fixed payment), shown against this month's numbers.
@@ -97,6 +125,30 @@ export async function notifyNew(pool, { send = sendToAll, log = console.log } = 
       url: `/#tx/${r.id}`,
       tag: `credit-${r.id}`,
     });
+  }
+  // everything else that moved: money in, our own transfers, the card bill, the business – the family wants to know of each
+  const told = new Set([...fresh, ...credits].map((r) => r.id));
+  const moves = rows.filter((r) => !told.has(r.id) && Math.abs(Number(r.charged_amount) || Number(r.original_amount) || 0) >= 1 &&
+    r.exclude_reason !== 'cancelled' && new Date(r.txn_date) >= new Date(Date.now() - 10 * 24 * 3600 * 1000));
+  if (moves.length) {
+    const sources = new Map((await pool.query('SELECT id, name FROM income_sources')).rows.map((x) => [String(x.id), x]));
+    const { accountLabels, defaultLabel } = await import('./providers.js');
+    const names = await accountLabels(pool);
+    const label = (id) => names[id] || defaultLabel(id);
+    if (moves.length <= MAX_SINGLE) {
+      for (const r of moves) await send(pool, buildMovementMessage(r, { source: sources.get(String(r.income_source_id)) || null, provider: label(r.provider) }));
+    } else {
+      const inn = moves.filter((r) => Number(r.charged_amount || r.original_amount) > 0);
+      const out = moves.filter((r) => Number(r.charged_amount || r.original_amount) < 0);
+      const sum = (xs) => xs.reduce((a, r) => a + Math.abs(Number(r.charged_amount) || Number(r.original_amount) || 0), 0);
+      await send(pool, {
+        title: `${moves.length} תנועות נוספות בחשבון ובכרטיסים`,
+        body: [inn.length ? `נכנסו ${n(sum(inn))} ₪ (${inn.length})` : null, out.length ? `יצאו ${n(sum(out))} ₪ (${out.length}) – לא נספרו כהוצאה` : null,
+          ...moves.slice(0, 6).map((r) => `· ${String(r.description || '').trim() || 'ללא שם'} ${n(Math.abs(Number(r.charged_amount) || Number(r.original_amount) || 0))}`)].filter(Boolean).join('\n'),
+        url: '/#transactions',
+        tag: 'moves',
+      });
+    }
   }
   if (!fresh.length) {
     if (ids.length) await pool.query('UPDATE transactions SET notified_at = now() WHERE id = ANY($1::bigint[])', [ids]);

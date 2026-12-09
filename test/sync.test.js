@@ -1178,3 +1178,15 @@ test('own accounts: transfers between household banks are neither spending nor i
   await pool.query(`DELETE FROM transactions WHERE dedupe_key LIKE 'own_'`);
   await pool.query(`DELETE FROM app_meta WHERE key='business_accounts'`);
 });
+
+test('every movement gets a notification: money in (with sender and purpose), our own transfers, the card bill', async () => {
+  const { buildMovementMessage } = await import('../src/notify.js');
+  const inc = buildMovementMessage({ id: 1, charged_amount: 100, description: 'זיכוי', memo: 'המבצע: Eric. עבור: Family support', exclude_reason: 'income' });
+  assert.match(inc.title, /נכנסו 100 ₪ · זיכוי/);
+  assert.match(inc.body, /Family support/);
+  assert.match(inc.body, /הכנסות אחרות/);
+  const sal = buildMovementMessage({ id: 2, charged_amount: 23850, description: 'משכורת', exclude_reason: 'income' }, { source: { name: 'משכורת שחר' } });
+  assert.match(sal.title, /משכורת שחר/);
+  assert.match(buildMovementMessage({ id: 3, charged_amount: -1500, description: 'העברה', exclude_reason: 'internal_transfer' }).title, /העברה בין החשבונות · יצאו 1,500/);
+  assert.match(buildMovementMessage({ id: 4, charged_amount: -7561, description: 'מקס איט', exclude_reason: 'card_settlement' }).title, /חיוב כרטיס/);
+});
