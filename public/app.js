@@ -1922,6 +1922,7 @@ async function screenClassify() {
           ${Number(t.budget_amount) < 0 ? `<div class="amt num" style="color:var(--green)">+${ils(t.budget_amount)}<small style="display:block;font-size:11px;font-weight:600;text-align:left">זיכוי</small></div>` : `<div class="amt num">${ils(t.budget_amount)}</div>`}
         </div>
         <button class="note-btn" type="button" data-note="${t.id}">${t.note ? `📝 ${esc(t.note)}` : '📝 להוסיף הערה – על מה זה היה?'}</button>
+        ${!String(t.description || '').trim() ? '<div class="no-remember">🔕 לא נזכור – אין שם בית עסק</div>' : ''}
         ${t.to_confirm ? `<div class="confirmrow"><span>${esc(t.category_icon || '🛍️')} נספר ב„${esc(t.category_name)}” – נכון?</span>
           <button class="chip on" data-tx="${t.id}" data-cat="${t.category_id}" data-final="1">✓ כן</button></div>` : ''}
         ${p2pIds.has(String(t.id)) ? `<div class="fixrow" data-amount="${Math.round(t.budget_amount)}"><div class="lbl">📌 תשלום קבוע?</div>${fixChips(t, fixedItems)}</div>` : ''}

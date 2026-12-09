@@ -685,3 +685,4 @@ details.more-names[open] > summary { display: none; }
 .cat .spent b { font-size: 22px; font-weight: 800; }
 .cat .spent .of { font-size: 14px; color: var(--ink2); }
 .vs-usual.up, .vs-usual.up b { color: #b26a00; }
+.no-remember { font-size: 13px; color: var(--muted); margin: 8px 4px 0; }
