@@ -877,24 +877,24 @@ function projectCard(c) {
   const key = `cat-${c.id}`;
   const open = openCats.has(key);
   const meta = categories.find((x) => x.id === c.id);
-  const since = meta?.starts_on ? ` · התחיל ב־${dm(meta.starts_on)}` : c.project_first ? ` · מ${monthLabel(c.project_first)}` : '';
   const ended = c.closed_at ? `הסתיים ב־${dm(ilDate(c.closed_at))}` : '';
+  const tag = pb !== null
+    ? `<span class="left-tag ${left < 0 ? 'bad' : 'ok'}">${left < 0 ? 'חריגה' : 'נשאר'} <span class="num">${ils(left)}</span></span>`
+    : `<span class="left-tag gray">${c.closed_at ? '✓ הסתיים' : '⏳ פרויקט'}</span>`;
+  const startedOn = meta?.starts_on ? ` · מ־${dm(meta.starts_on)}` : '';
   return `<div class="card cat proj ${open ? 'open' : ''}" data-acc="${key}">
     <div class="head">
       <div class="tile" style="background:${tileColor(c.id)}">${esc(c.icon || '🛠️')}</div>
       <div class="title">
-        <div class="name">${esc(c.name)} <span class="pill gray">${c.closed_at ? 'הסתיים' : '⏳ פרויקט'}</span></div>
-        <div class="sub">החודש <span class="num">${ils(spent)}</span> · כל הפרויקט <span class="num">${ils(total)}</span>${pb !== null ? ` מתוך <span class="num">${ils(pb)}</span>` : ''}</div>
-      </div>
-      <div class="left">
-        ${pb !== null ? `<div class="v num ${left < 0 ? 'over' : ''}">${ils(left)}</div><div class="k">${left >= 0 ? 'נשאר בפרויקט' : 'חריגה'}</div>`
-          : `<div class="v num">${ils(total)}</div><div class="k">עד עכשיו</div>`}
+        <div class="name-row"><span class="name">${esc(c.name)}</span>${tag}</div>
+        <div class="spent"><b class="num">${ils(spent)}</b> <span class="of">החודש</span></div>
+        <div class="proj-total">כל הפרויקט: <span class="num">${ils(total)}</span>${pb !== null ? ` מתוך <span class="num">${ils(pb)}</span>` : ''}${startedOn}${pb !== null && c.closed_at ? ' · הסתיים' : ''}</div>
       </div>
       <span class="chev">‹</span>
     </div>
     ${pb ? `<div class="bar"><i class="${barClass(pct)}" style="width:${Math.min(100, pct)}%"></i></div>` : ''}
     <div class="acc-body" ${open ? '' : 'hidden'}>
-      <div class="hint" style="padding:2px 4px 8px">סכום כל הפרויקט${since}${ended ? ` · ${ended}` : ''}. בתחזית נספר רק מה שכבר יצא.</div>
+      <div class="hint" style="padding:2px 4px 8px;font-size:13px">${ended ? `${ended}. ` : ''}בתחזית החודשית נספר רק מה שכבר יצא, לא כל תקציב הפרויקט.</div>
       <div class="mini-list" data-load="category=${c.id}" data-weekly="1"></div>
       <button type="button" class="cat-edit" data-editcat="${c.id}">✏️ עריכה · שם, תקציב הפרויקט ואייקון</button>
       <button type="button" class="cat-edit" data-project-close="${c.id}">${c.closed_at ? '↩︎ לפתוח מחדש' : '✓ הפרויקט הסתיים'}</button>
