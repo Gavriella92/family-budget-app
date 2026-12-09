@@ -876,7 +876,8 @@ function projectCard(c) {
   const left = pb !== null ? pb - total : null;
   const key = `cat-${c.id}`;
   const open = openCats.has(key);
-  const since = c.project_first ? ` · מ${monthLabel(c.project_first)}` : '';
+  const meta = categories.find((x) => x.id === c.id);
+  const since = meta?.starts_on ? ` · התחיל ב־${dm(meta.starts_on)}` : c.project_first ? ` · מ${monthLabel(c.project_first)}` : '';
   const ended = c.closed_at ? `הסתיים ב־${dm(ilDate(c.closed_at))}` : '';
   return `<div class="card cat proj ${open ? 'open' : ''}" data-acc="${key}">
     <div class="head">
@@ -936,13 +937,15 @@ function editCategorySheet(id, onDone) {
   formSheet({ title: `${c.icon || '📁'} ${c.name}`, fields: [
       { name: 'name', label: 'שם', value: c.name, required: true },
       ...(c.is_fallback ? [] : c.project
-        ? [{ name: 'budget', label: 'תקציב לכל הפרויקט', type: 'number', value: c.project_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]
+        ? [{ name: 'budget', label: 'תקציב לכל הפרויקט', type: 'number', value: c.project_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' },
+          { name: 'starts_on', label: 'הפרויקט התחיל ב־', type: 'date', value: c.starts_on || '', hint: 'חנויות שלימדתם לפרויקט ישלחו אליו רק קניות מהיום הזה' }]
         : [{ name: 'budget', label: 'תקציב חודשי', type: 'number', value: c.monthly_budget ?? '', placeholder: '₪', hint: 'ריק = בלי תקציב' }]),
       { name: 'icon', label: 'אייקון', type: 'emoji', value: c.icon || '📁' }],
     extra: c.is_fallback ? null : { label: '🗑 מחיקת הקטגוריה', onClick: () => deleteCategorySheet(c.id, onDone) },
     onSubmit: async (v) => {
       const body = { name: v.name.trim(), icon: v.icon };
       if (!c.is_fallback) body[c.project ? 'project_budget' : 'monthly_budget'] = v.budget === '' ? null : Number(v.budget);
+      if (c.project && v.starts_on && v.starts_on !== c.starts_on) body.starts_on = v.starts_on;
       await api(`/api/categories/${c.id}`, { method: 'PUT', body });
       await loadCategories();
       toast('✅ נשמר');

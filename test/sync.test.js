@@ -780,13 +780,15 @@ test('a project category: whole-project total, no monthly budget, and once close
   const { classify } = await import('../src/classify.js');
   const { monthSummary } = await import('../src/budget.js');
   const { monthForecast } = await import('../src/fixed.js');
-  const pid = (await pool.query(`INSERT INTO categories (name, project, project_budget) VALUES ('זמני-שיפוץ', true, 40000) RETURNING id`)).rows[0].id;
+  const pid = (await pool.query(`INSERT INTO categories (name, project, project_budget, starts_on) VALUES ('זמני-שיפוץ', true, 40000, '2033-02-01') RETURNING id`)).rows[0].id;
   await pool.query(`INSERT INTO rules (merchant_pattern, category_id, created_by) VALUES ('הום סנטר זמני', $1, 'test')`, [pid]);
   const add = (k, d) => pool.query(`INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, processed_date, description, original_amount, original_currency, charged_amount)
     VALUES ('max','1',$1,'completed',$2,$2,'הום סנטר זמני',-1000,'ILS',-1000) RETURNING id`, [k, d]);
+  const old = (await add('proj-0', '2033-01-20T10:00:00+02:00')).rows[0].id; // before the project started
   const a = (await add('proj-1', '2033-02-05T10:00:00+02:00')).rows[0].id;
   const b = (await add('proj-2', '2033-03-05T10:00:00+02:00')).rows[0].id;
-  await classify(pool, { ids: [a, b] });
+  await classify(pool, { ids: [old, a, b] });
+  assert.notEqual((await pool.query('SELECT category_id FROM transactions WHERE id=$1', [old])).rows[0].category_id, pid);
   const s = await monthSummary(pool, new Date('2033-03-15T12:00:00+02:00'));
   const p = s.find((c) => c.id === pid);
   assert.equal(p.spent, 1000);
@@ -803,7 +805,7 @@ test('a project category: whole-project total, no monthly budget, and once close
   assert.equal(cats[a], pid);
   assert.equal(cats[b], pid);
   assert.notEqual(cats[c], pid);
-  await pool.query('DELETE FROM transactions WHERE id = ANY($1)', [[a, b, c]]);
+  await pool.query('DELETE FROM transactions WHERE id = ANY($1)', [[old, a, b, c]]);
   await pool.query(`DELETE FROM rules WHERE category_id=$1`, [pid]);
   await pool.query('DELETE FROM categories WHERE id=$1', [pid]);
 });

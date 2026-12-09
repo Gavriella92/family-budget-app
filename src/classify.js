@@ -284,10 +284,15 @@ export function ruleIsRedundant(rule, allRules, defaultCat) {
 export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
   const rules = (await pool.query('SELECT * FROM rules')).rows;
   // a project that is over (שיפוץ…): its shops stop going there for charges after it closed
-  const closedCats = new Map((await pool.query('SELECT id, closed_at FROM categories WHERE closed_at IS NOT NULL')).rows.map((r) => [String(r.id), new Date(r.closed_at)]));
-  const activeRules = (rs, row) => (closedCats.size ? rs.filter((r) => {
-    const c = closedCats.get(String(r.category_id));
-    return !c || new Date(row.txn_date) <= c;
+  // and one that started on a day: its shops send it only charges from that day (older ones stay where they were)
+  const projects = new Map((await pool.query(
+    `SELECT id, closed_at, (starts_on::timestamp AT TIME ZONE 'Asia/Jerusalem') AS starts FROM categories WHERE project`)).rows
+    .map((r) => [String(r.id), { from: r.starts ? new Date(r.starts) : null, to: r.closed_at ? new Date(r.closed_at) : null }]));
+  const activeRules = (rs, row) => (projects.size ? rs.filter((r) => {
+    const p = projects.get(String(r.category_id));
+    if (!p) return true;
+    const d = new Date(row.txn_date);
+    return (!p.from || d >= p.from) && (!p.to || d <= p.to);
   }) : rs);
   const p2pRules = rules.filter((r) => r.exclude_reason || (r.created_by && r.created_by !== 'seed' && r.memo_pattern));
   // Tagging PayBox/Bit by hand applies from the day it started; older transfers keep the usual rules

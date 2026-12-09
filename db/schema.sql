@@ -125,6 +125,9 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon TEXT;
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS project BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS project_budget NUMERIC(12,2);
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+-- when a project started: shops taught to it send it only charges from that day on
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS starts_on DATE;
+UPDATE categories SET starts_on = (created_at AT TIME ZONE 'Asia/Jerusalem')::date WHERE project AND starts_on IS NULL;
 
 -- Income ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS income_sources (

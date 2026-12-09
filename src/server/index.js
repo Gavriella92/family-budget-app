@@ -32,6 +32,11 @@ const STARTED = new Date().toISOString();
 const pool = createPool();
 await migrate(pool);
 cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
+// once: projects got a start day – charges from before it, sent there by a shop rule, go back to their place
+(async () => {
+  const done = await pool.query(`INSERT INTO app_meta (key, value) VALUES ('project_start_reclass', '1') ON CONFLICT (key) DO NOTHING RETURNING key`);
+  if (done.rowCount && (await pool.query('SELECT 1 FROM categories WHERE project')).rowCount) await classify(pool, { sinceDays: 400 });
+})().catch((e) => console.error('project start', e.message));
 
 // ---- helpers -------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -296,7 +301,7 @@ async function api(req, res, url, user) {
   }
 
   if (p === '/api/categories' && m === 'GET') {
-    const { rows } = await pool.query('SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order, project, project_budget, closed_at FROM categories ORDER BY sort_order, id');
+    const { rows } = await pool.query(`SELECT id, name, icon, parent_id, monthly_budget, is_fallback, sort_order, project, project_budget, closed_at, to_char(starts_on, 'YYYY-MM-DD') AS starts_on FROM categories ORDER BY sort_order, id`);
     const manual = (await pool.query(`SELECT 1 FROM app_meta WHERE key='fixed_order_manual'`)).rowCount > 0;
     return send(res, 200, { categories: rows, fixed_order_manual: manual });
   }
@@ -339,8 +344,9 @@ async function api(req, res, url, user) {
       const pb = project && body.project_budget ? Number(body.project_budget) : null;
       if (pb !== null && (!Number.isFinite(pb) || pb < 0 || pb > 100_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
       const r = await pool.query(
-        `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget, project, project_budget)
-         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3), 1), $4, $5, $6)
+        `INSERT INTO categories (name, icon, parent_id, sort_order, monthly_budget, project, project_budget, starts_on)
+         VALUES ($1, $2, $3, COALESCE((SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NOT DISTINCT FROM $3), 1), $4, $5, $6,
+                 CASE WHEN $5 THEN (now() AT TIME ZONE 'Asia/Jerusalem')::date END)
          RETURNING id`,
         [name, String(body.icon || '').slice(0, 8) || null, parentId, !project && body.monthly_budget ? Number(body.monthly_budget) : null, project, pb]);
       if (fbLast) await pool.query('UPDATE categories SET sort_order = (SELECT max(sort_order) + 1 FROM categories WHERE parent_id IS NULL) WHERE is_fallback');
@@ -373,6 +379,12 @@ async function api(req, res, url, user) {
       const pb = body.project_budget === null || body.project_budget === '' ? null : Number(body.project_budget);
       if (pb !== null && (!Number.isFinite(pb) || pb < 0 || pb > 100_000_000)) return send(res, 400, { error: 'תקציב לא תקין' });
       await pool.query('UPDATE categories SET project_budget=$2 WHERE id=$1 AND project', [id, pb]);
+    }
+    if ('starts_on' in body) {
+      const d = String(body.starts_on || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return send(res, 400, { error: 'תאריך לא תקין' });
+      await pool.query('UPDATE categories SET starts_on=$2 WHERE id=$1 AND project', [id, d]);
+      await classify(pool, { sinceDays: 400 });
     }
     if ('closed' in body) {
       // over: new charges from its shops go back to their usual place; reopened: they come back
