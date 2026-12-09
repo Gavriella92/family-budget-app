@@ -688,3 +688,5 @@ details.more-names[open] > summary { display: none; }
 .no-remember { font-size: 13px; line-height: 1.55; color: var(--ink2); margin: 8px 4px 0; }
 .left-tag.gray { background: #eef0f6; color: #5b6180; }
 .cat .proj-total { font-size: 13px; color: var(--ink2); margin-top: 2px; }
+.pos { color: var(--green); }
+.credit-w { font-size: .7em; font-weight: 600; }

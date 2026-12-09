@@ -16,6 +16,8 @@ const openCats = new Set();   // expanded cards on the home screen
 // ---------- utils ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ils = (x) => `₪${Math.round(Math.abs(Number(x))).toLocaleString('he-IL')}`;
+/** A group's total: a net credit (more refunds than charges) shows green with a plus, not as a charge */
+const netAmt = (x) => (Number(x) <= -0.5 ? `<span class="pos">+${ils(x)}<small class="credit-w"> זיכוי</small></span>` : ils(x));
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 function currentMonth() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7); }
 const monthLabel = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
@@ -856,7 +858,7 @@ function catCard(c) {
       <div class="title">
         <div class="name-row"><span class="name">${esc(c.name)}</span>
           ${hasBudget ? `<span class="left-tag ${left < 0 ? 'bad' : 'ok'}">${left < 0 ? 'חריגה' : 'נשאר'} <span class="num">${ils(left)}</span></span>` : ''}</div>
-        <div class="spent"><b class="num">${ils(spent)}</b> <span class="of">${hasBudget ? `מתוך <span class="num">${ils(c.budget)}</span>` : (c.is_fallback ? 'מחכה לסיווג' : `${c.lines} תנועות`)}</span></div>
+        <div class="spent"><b class="num">${netAmt(spent)}</b> <span class="of">${hasBudget ? `מתוך <span class="num">${ils(c.budget)}</span>` : (c.is_fallback ? 'מחכה לסיווג' : `${c.lines} תנועות`)}</span></div>
       </div>
       <span class="chev">‹</span>
     </div>
@@ -887,7 +889,7 @@ function projectCard(c) {
       <div class="tile" style="background:${tileColor(c.id)}">${esc(c.icon || '🛠️')}</div>
       <div class="title">
         <div class="name-row"><span class="name">${esc(c.name)}</span>${tag}</div>
-        <div class="spent"><b class="num">${ils(spent)}</b> <span class="of">החודש</span></div>
+        <div class="spent"><b class="num">${netAmt(spent)}</b> <span class="of">החודש</span></div>
         <div class="proj-total">כל הפרויקט: <span class="num">${ils(total)}</span>${pb !== null ? ` מתוך <span class="num">${ils(pb)}</span>` : ''}${startedOn}${pb !== null && c.closed_at ? ' · הסתיים' : ''}</div>
       </div>
       <span class="chev">‹</span>
@@ -1029,7 +1031,7 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
   return `<div class="subacc ${open ? 'open' : ''}" data-acc="${key}">
     <div class="subrow head"><span class="e">${esc(icon)}</span>
       <div class="wrap"><div style="display:flex;justify-content:space-between;gap:8px"><span class="n">${esc(name)}${items.length ? '' : ` <span class="x">· ${lines}</span>`}${waiting.length ? '' : ` ${flag}`}</span>
-        <span class="a num">${ils(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
+        <span class="a num">${netAmt(amount)}${budget !== null && budget !== undefined ? ` <span class="x">/ ${ils(budget)}</span>` : ''}</span></div>
         ${items.length || diffFlag ? `<div class="sub-flags">${items.length ? cntFlag(items) : ''}${waiting.length ? flag : ''}${diffFlag}</div>` : ''}
         ${budget ? `<div class="bar thin"><i class="${income ? '' : items.length ? (p > 100.5 ? 'bad' : '') : barClass(p)}" style="width:${Math.min(100, p)}%"></i></div>` : ''}
         ${note ? `<div style="font-size:12px;margin-top:4px;color:var(--muted);font-weight:600">⏳ ${esc(note)}</div>` : ''}</div>
@@ -1566,7 +1568,7 @@ function weeklyList(txs, amountOf) {
         <div class="wk-num">${w.num}</div>
         <div class="title"><div class="name">שבוע ${w.num} ב${w.monthName}</div>
           <div class="sub"><span class="num">${shortDate(w.start)}–${shortDate(w.end)}</span> · ${w.rows.length} תנועות</div></div>
-        <div class="left"><div class="k">סה״כ</div><div class="v num">${ils(w.total)}</div></div>
+        <div class="left"><div class="k">סה״כ</div><div class="v num">${netAmt(w.total)}</div></div>
         <span class="chev">‹</span>
       </div>
       <div class="bar thin"><i style="width:${(Math.abs(w.total) / max) * 100}%"></i></div>
@@ -1641,7 +1643,7 @@ async function screenTransactions() {
       : t.excluded ? 0 : Number(t.budget_amount || 0));
     const total = rows.reduce((s, t) => s + amountOf(t), 0);
     const box = document.getElementById('list');
-    box.innerHTML = `${rows.length && txFilter !== 'excluded' ? `<div class="section-title" style="margin-top:4px">${rows.length} תנועות <small class="num">סה״כ ${ils(total)}</small></div>` : ''}${txGroup === 'week' ? weeklyList(rows, amountOf) : groupedList(rows)}`;
+    box.innerHTML = `${rows.length && txFilter !== 'excluded' ? `<div class="section-title" style="margin-top:4px">${rows.length} תנועות <small class="num">סה״כ ${netAmt(total)}</small></div>` : ''}${txGroup === 'week' ? weeklyList(rows, amountOf) : groupedList(rows)}`;
     box.querySelectorAll('[data-week]').forEach((w) => {
       w.querySelector(':scope > .head').onclick = () => {
         const key = w.dataset.week;
