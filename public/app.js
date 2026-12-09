@@ -1922,7 +1922,9 @@ async function screenClassify() {
           ${Number(t.budget_amount) < 0 ? `<div class="amt num" style="color:var(--green)">+${ils(t.budget_amount)}<small style="display:block;font-size:11px;font-weight:600;text-align:left">זיכוי</small></div>` : `<div class="amt num">${ils(t.budget_amount)}</div>`}
         </div>
         <button class="note-btn" type="button" data-note="${t.id}">${t.note ? `📝 ${esc(t.note)}` : '📝 להוסיף הערה – על מה זה היה?'}</button>
-        ${!String(t.description || '').trim() ? '<div class="no-remember">🔕 לא נזכור – אין שם בית עסק</div>' : ''}
+        ${!String(t.description || '').trim() ? `<div class="no-remember">🔕 ${t.status === 'pending'
+          ? `אין שם בית עסק עדיין – בחרו קטגוריה בלי חשש. כשהחיוב הסופי יגיע מ־${esc(providerLabel(t.provider))} עם השם, הוא יחליף את השורה הזו וישמור את הקטגוריה שבחרתם. רק לא נזכור את זה לפעם הבאה.`
+          : 'אין שם בית עסק – בחרו קטגוריה בלי חשש, רק לא נזכור את זה לפעם הבאה.'}</div>` : ''}
         ${t.to_confirm ? `<div class="confirmrow"><span>${esc(t.category_icon || '🛍️')} נספר ב„${esc(t.category_name)}” – נכון?</span>
           <button class="chip on" data-tx="${t.id}" data-cat="${t.category_id}" data-final="1">✓ כן</button></div>` : ''}
         ${p2pIds.has(String(t.id)) ? `<div class="fixrow" data-amount="${Math.round(t.budget_amount)}"><div class="lbl">📌 תשלום קבוע?</div>${fixChips(t, fixedItems)}</div>` : ''}
