@@ -1308,3 +1308,29 @@ test('forecast log: several lines moving together are grouped by where they came
   // one line stays a single sentence
   assert.equal(lineChanges({ lines: [] }, { lines: [credits[0]] }, {}, cameFrom).text, 'מוחמד חמדאן זיכוי ₪299 · הגיע מ„בזבוזים משתנים”');
 });
+
+test('balance forecast: a card payment with no day of its own is left out when its card is charged only after the month ends', { skip: !url }, async () => {
+  const { balanceForecast } = await import('../src/fixed.js');
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions; DELETE FROM fixed_items');
+  const item = (await pool.query(`INSERT INTO fixed_items (name, pattern, expected_amount, user_edited) VALUES ('נחמן - קייטרינג', NULL, 132, true) RETURNING id`)).rows[0].id;
+  // last time it was paid with PayBox on Max …1927, more than a month ago
+  const t = new Date(Date.now() - 40 * 864e5);
+  await pool.query(
+    `INSERT INTO transactions (provider, account_number, dedupe_key, status, txn_date, processed_date, budget_date, description, original_amount, charged_amount, budget_amount, fixed_item_id)
+     VALUES ('max', '1927', 'cater1', 'completed', $1, $1, $1, 'PAYBOX TEL AVIV IL', -132, -132, 132, $2)`, [t, item]);
+  const today = new Date();
+  const cur = today.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+  const dom = Number(today.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(8, 10));
+  const expectedIn = async (day) => {
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('billing_day_overrides', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ 'max|1927': day })]);
+    const f = await balanceForecast(pool, { openMonth: cur, bankTotal: 0, today });
+    return f.lines.some((l) => l.kind === 'cards' && l.expected?.some((e) => e.name === 'נחמן - קייטרינג'));
+  };
+  // Max charges on the 1st: the next charge is next month – not in this month's forecast, and no invented charge on the 31st
+  if (dom > 1) assert.equal(await expectedIn(1), false);
+  // a card charged later this month: counted in that charge
+  if (dom < 27) assert.equal(await expectedIn(28), true);
+  await pool.query(`DELETE FROM app_meta WHERE key='billing_day_overrides'`);
+  await pool.query('DELETE FROM transactions; DELETE FROM fixed_items');
+});

@@ -475,11 +475,21 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
     const d = ilDate(alignChargeDate(ctx, provider, account, nextChargeDate(day, today)));
     return d >= todayStr && d <= until ? d : null;
   };
-  // card payments with no charge date of their own: their card's next charge, else this month's first
+  // card payments with no charge date of their own (PayBox, say): their card's next charge.
+  // When that charge is after the month ends, the money leaves the bank next month – not in this forecast
+  // (it used to land on an invented card charge on the month's last day).
+  // Billing day unknown (a debit card…): this month's first card charge, else the month's end.
   if (cardNoDate.length) {
     const inMonth = [...cardLine.values()].filter((l) => l.date?.startsWith(cur)).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const nextCharge = (card) => {
+      const day = card ? ctx.billingDay.get(`${card.provider}|${card.account}`) : topBillingDay(ctx.billingDay);
+      if (!day) return null;
+      const d = ilDate(alignChargeDate(ctx, card?.provider, card?.account, nextChargeDate(day, today)));
+      return d > until ? 'later' : d;
+    };
     for (const it of cardNoDate) {
-      const d = it.via_card ? chargeOf(it.via_card.provider, it.via_card.account) : null;
+      const d = nextCharge(it.via_card);
+      if (d === 'later') continue;
       const l = d ? cardLineFor(d) : (inMonth[0] || cardLineFor(until));
       l.expected.push({ name: it.name, amount: -it.expected, date: it.due_date, card: it.via_card });
       l.amount -= it.expected;
