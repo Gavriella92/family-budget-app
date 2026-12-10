@@ -251,3 +251,19 @@ CREATE TABLE IF NOT EXISTS dup_checks (
 -- 'double': every line of the group of alike charges the question is about (a = first, b = newest)
 ALTER TABLE dup_checks ADD COLUMN IF NOT EXISTS member_ids BIGINT[];
 ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS engine TEXT;  -- 'old' (browser) / 'new' (vendor/bank-scrapers)
+
+-- Savings (pension, study fund…) at Clal: the logins (ID + mobile, encrypted) and every update as it came
+CREATE TABLE IF NOT EXISTS savings_logins (
+  id         SERIAL PRIMARY KEY,
+  label      TEXT NOT NULL,
+  creds      TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS savings_snapshots (
+  id         SERIAL PRIMARY KEY,
+  login_id   INT NOT NULL REFERENCES savings_logins(id) ON DELETE CASCADE,
+  taken_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  total      NUMERIC(14,2),
+  raw        JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS savings_snapshots_login ON savings_snapshots (login_id, taken_at);

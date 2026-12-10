@@ -571,6 +571,129 @@ async function pairFlow(id) {
   draw(); poll();
 }
 
+// ---------- savings (pension, study fund… at Clal) ----------
+const SAV_ICON = { pension: '🏦', study: '🎓', gemel: '💼', life: '🛡️' };
+const dmy = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return `${d}.${m}.${String(y).slice(2)}`; };
+const signedIls = (x) => `${x < 0 ? '−' : '+'}${ils(x)}`;
+let savingsTimer = null;
+
+function savingsChart(history) {
+  const pts = history.filter((h) => h.total > 0);
+  if (pts.length < 2) return '';
+  const W = 320; const H = 90; const pad = 6;
+  const xs = pts.map((h) => new Date(h.at).getTime());
+  const ys = pts.map((h) => h.total);
+  const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+  const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+  const X = (x) => pad + ((x - x0) / ((x1 - x0) || 1)) * (W - 2 * pad);
+  const Y = (y) => H - pad - ((y - y0) / ((y1 - y0) || 1)) * (H - 2 * pad);
+  const d = pts.map((h, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(h.total).toFixed(1)}`).join(' ');
+  return `<svg class="sav-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${d}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      ${pts.map((h, i) => `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(h.total).toFixed(1)}" r="3" fill="var(--brand)"/>`).join('')}
+    </svg>
+    <div class="sav-chart-x muted"><span>${dmy(pts[0].at)}</span><span>${dmy(pts.at(-1).at)}</span></div>`;
+}
+
+async function screenSavings() {
+  clearTimeout(savingsTimer);
+  const v = await api('/api/funds');
+  const any = v.people.some((p) => p.updated_at);
+  const items = (p) => p.items.map((x) => {
+    const ch = x.prev && Math.abs(x.balance - x.prev.balance) >= 1 ? x.balance - x.prev.balance : null;
+    return `<div class="brow sav-item">
+        <span>${SAV_ICON[x.kind] || '💰'} ${esc(x.title)}${x.track ? `<small class="muted"> · ${esc(x.track)}</small>` : ''}
+          <small class="muted sav-sub">${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
+        <b class="num">${ils(x.balance)}</b></div>`;
+  }).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן</div>';
+  $app.innerHTML = `
+    <div class="card sav-head">
+      <div class="muted">סה״כ חסכונות</div>
+      <div class="sav-total num">${any ? ils(v.total) : '—'}</div>
+      ${savingsChart(v.history)}
+      ${v.people.length ? `<button class="btn brand block" id="savUpdate" type="button">🔄 עדכון מכלל</button>` : ''}
+      <div id="savJob"></div>
+    </div>
+    ${v.people.map((p) => `<div class="card sav-person">
+      <div class="brow total-top"><span><b>${esc(p.label)}</b> <small class="muted">${p.updated_at ? `עודכן ${whenShort(p.updated_at)}` : ''}</small></span><b class="num">${p.updated_at ? ils(p.total) : ''}</b></div>
+      ${items(p)}
+      ${v.people.length > 1 ? `<button class="btn ghost small" type="button" data-upd="${p.id}">🔄 עדכון ${esc(p.label)} בלבד</button>` : ''}
+    </div>`).join('')}
+    ${any ? '<div class="muted sav-note">השינוי מהעדכון הקודם כולל גם את ההפקדות החודשיות – הוא לא התשואה. היתרה בפנסיה מתעדכנת אצל כלל פעם בחודש.</div>' : ''}
+    <div class="card set-sec" data-sec="clal">
+      <button class="set-head" type="button"><span class="t">🔐 חיבורים לכלל</span><small>${v.people.length || 'אין'}</small><span class="chev">‹</span></button>
+      <div class="set-body" ${v.people.length ? 'hidden' : ''}>
+        ${v.people.map((p) => `<div class="brow"><span>${esc(p.label)} <small class="muted" dir="ltr">${esc(p.phone || '')}</small>${p.broken ? ' <small class="bad">פרטים פגומים – למחוק ולהוסיף מחדש</small>' : ''}</span>
+          <button class="btn ghost small" type="button" data-del="${p.id}">מחיקה</button></div>`).join('')}
+        <form class="card form" id="savAdd">
+          <div class="hint">כניסה לאזור האישי של כלל: תעודת זהות ומספר הנייד שמוגדר שם. בכל עדכון כלל שולחים SMS עם קוד לנייד הזה. לא שומרים סיסמה.</div>
+          <label>שם (למשל: שלי, של גבריאלה)<input name="label" required maxlength="30"></label>
+          <label>תעודת זהות<input name="idNumber" inputmode="numeric" required maxlength="9" autocomplete="off"></label>
+          <label>הנייד שמוגדר בכלל<input name="phone" inputmode="tel" required maxlength="10" placeholder="05XXXXXXXX" dir="ltr" autocomplete="off"></label>
+          <button class="btn brand block" type="submit">הוספה</button>
+        </form>
+      </div>
+    </div>`;
+  const sec = $app.querySelector('[data-sec="clal"]');
+  sec.querySelector('.set-head').onclick = () => { const b = sec.querySelector('.set-body'); b.hidden = !b.hidden; sec.classList.toggle('open', !b.hidden); };
+  sec.classList.toggle('open', !sec.querySelector('.set-body').hidden);
+  document.getElementById('savAdd').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/funds/logins', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      toast('נשמר'); screenSavings();
+    } catch (er) { toast(er.message); }
+  };
+  $app.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
+    if (!confirm('למחוק את החיבור הזה ואת כל העדכונים שנשמרו ממנו?')) return;
+    await api(`/api/funds/logins/${b.dataset.del}`, { method: 'DELETE' }); screenSavings();
+  }; });
+  document.getElementById('savUpdate')?.addEventListener('click', () => savingsJobFlow(null));
+  $app.querySelectorAll('[data-upd]').forEach((b) => { b.onclick = () => savingsJobFlow(Number(b.dataset.upd)); });
+  // an update that is already running (the page was reopened)
+  if (v.job && !['idle', 'ok', 'failed'].includes(v.job.status)) savingsJobFlow(null, v.job);
+}
+
+async function savingsJobFlow(login, running = null) {
+  const box = document.getElementById('savJob');
+  if (!box) return;
+  document.getElementById('savUpdate')?.setAttribute('disabled', '');
+  let st = running || await api('/api/funds/update', { method: 'POST', body: login ? { login } : {} }).catch((e) => ({ status: 'failed', message: e.message, results: [] }));
+  const who = () => (st.of > 1 && st.label ? ` – ${esc(st.label)} (${st.step}/${st.of})` : '');
+  const draw = () => {
+    if (!box.isConnected) return;
+    if (st.status === 'need_code') {
+      box.innerHTML = `<form class="pairform" id="savCode">
+          <div>📱 ${st.attempt > 1 ? 'הקוד לא התקבל. הקלידו שוב:' : `כלל שלחו SMS עם קוד${who()}. הקלידו אותו כאן:`}</div>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
+          <button class="btn brand" type="submit">שליחה</button>
+          <button class="btn ghost small" type="button" id="savCancel">ביטול</button></form>`;
+      box.querySelector('input').focus();
+      box.querySelector('#savCode').onsubmit = async (e) => {
+        e.preventDefault();
+        st = await api('/api/funds/update/code', { method: 'POST', body: { code: new FormData(e.target).get('code') } }).catch((er) => ({ ...st, message: er.message }));
+        draw(); poll();
+      };
+      box.querySelector('#savCancel').onclick = async () => { st = await api('/api/funds/update/cancel', { method: 'POST' }).catch(() => st); draw(); poll(); };
+    } else if (st.status === 'ok') {
+      box.innerHTML = `<div class="ok">✅ עודכן</div>`;
+      setTimeout(() => { if (location.hash === '#savings') screenSavings(); }, 1200);
+    } else if (st.status === 'failed') {
+      box.innerHTML = `<div class="bad">✗ ${esc(st.message || 'לא הצליח')}</div>`;
+      document.getElementById('savUpdate')?.removeAttribute('disabled');
+      if (st.results?.some((x) => x.ok)) setTimeout(() => { if (location.hash === '#savings') screenSavings(); }, 4000);
+    } else {
+      box.innerHTML = `<div class="muted">🔄 ${st.status === 'saving' ? 'שומר…' : st.status === 'checking' ? 'בודק את הקוד…' : 'מתחבר לכלל… (עד דקה)'}${who()}</div>`;
+    }
+  };
+  const poll = () => {
+    clearTimeout(savingsTimer);
+    if (!box.isConnected || ['ok', 'failed', 'need_code'].includes(st.status)) return;
+    savingsTimer = setTimeout(async () => { st = await api('/api/funds/update').catch(() => st); draw(); poll(); }, 2000);
+  };
+  draw(); poll();
+}
+
 // ---------- home ----------
 function daysLeftInMonth() {
   const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jerusalem' }));
@@ -2601,7 +2724,7 @@ async function updateSyncChip() {
   } catch { /* ignore */ }
 }
 
-const TABS = { accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
+const TABS = { savings: 'savings', accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
 // Going back returns to the same place on the page (each history entry remembers its scroll)
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 let navIdx = 0;
@@ -2637,6 +2760,7 @@ async function render() {
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
     else if (name === 'business') await screenBusiness();
+    else if (name === 'savings') await screenSavings();
     else await screenHome();
     if (target !== undefined) restoreScroll(target);
     else { document.body.style.minHeight = ''; if (!['home', 'month', ''].includes(name) || !returning) window.scrollTo(0, 0); }

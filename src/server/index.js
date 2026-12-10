@@ -1095,6 +1095,46 @@ async function api(req, res, url, user) {
     }
   }
 
+  // ---------- savings at Clal (pension, study fund…) ----------
+  if (p === '/api/funds' && m === 'GET') {
+    const { savingsView } = await import('../clal.js');
+    return send(res, 200, { ...(await savingsView(pool)), job: savingsJobState() });
+  }
+  if (p === '/api/funds/logins' && m === 'POST') {
+    const { addSavingsLogin } = await import('../clal.js');
+    const b = await readJson(req);
+    try {
+      return send(res, 200, { ok: true, id: await addSavingsLogin(pool, b) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  let sm = p.match(/^\/api\/funds\/logins\/(\d+)$/);
+  if (sm && m === 'DELETE') {
+    await pool.query('DELETE FROM savings_logins WHERE id=$1', [Number(sm[1])]);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/funds/update' && m === 'GET') return send(res, 200, savingsJobState());
+  if (p === '/api/funds/update' && m === 'POST') {
+    if (savingsJob && !['ok', 'failed'].includes(savingsJob.status)) return send(res, 200, savingsJobState());
+    const b = await readJson(req).catch(() => ({}));
+    const { savingsLogins } = await import('../clal.js');
+    const all = (await savingsLogins(pool, { secrets: true })).filter((l) => !l.broken);
+    const list = b.login ? all.filter((l) => l.id === Number(b.login)) : all;
+    if (!list.length) return send(res, 400, { error: 'עוד לא הוגדר חיבור לכלל' });
+    startSavingsJob(list);
+    return send(res, 200, savingsJobState());
+  }
+  if (p === '/api/funds/update/code' && m === 'POST') {
+    if (!savingsJob?.waiting) return send(res, 400, { error: 'כלל עוד לא ביקשו קוד' });
+    const code = String((await readJson(req)).code || '').replace(/\D/g, '');
+    if (!code) return send(res, 400, { error: 'הקלידו את הקוד מה־SMS' });
+    savingsJob.status = 'checking'; savingsJob.waiting(code); savingsJob.waiting = null;
+    return send(res, 200, savingsJobState());
+  }
+  if (p === '/api/funds/update/cancel' && m === 'POST') {
+    if (savingsJob?.waiting) { savingsJob.waiting(''); savingsJob.waiting = null; }
+    return send(res, 200, savingsJobState());
+  }
+
   if (p === '/api/status' && m === 'GET') {
     const { rows } = await pool.query(
       `SELECT DISTINCT ON (provider) provider, started_at, finished_at, success, error_type, error_message, new_count, engine,
@@ -1225,6 +1265,41 @@ async function startPairing(cfg) {
       if (s.status === 'ok') startSync(cfg.id);
     }
   })();
+}
+
+// Updating savings from Clal: one login after the other; each asks for its own SMS code in the app.
+let savingsJob = null; // { status, label, attempt, message, waiting, results: [{ label, ok, message }] }
+function savingsJobState() {
+  const s = savingsJob;
+  return s ? { status: s.status, label: s.label, attempt: s.attempt || 0, message: s.message || null, results: s.results, step: s.step, of: s.of } : { status: 'idle' };
+}
+function startSavingsJob(list) {
+  const s = { status: 'starting', label: null, attempt: 0, message: null, waiting: null, results: [], step: 0, of: list.length };
+  savingsJob = s;
+  (async () => {
+    const { fetchClal, saveSnapshot } = await import('../clal.js');
+    for (const login of list) {
+      s.step++; s.label = login.label; s.status = 'starting'; s.attempt = 0; s.message = null;
+      try {
+        const r = await fetchClal(login, {
+          log: (msg) => console.log(`[clal ${login.id}]`, msg),
+          askCode: (attempt) => new Promise((resolve) => {
+            s.attempt = attempt; s.status = 'need_code'; s.waiting = resolve;
+            setTimeout(() => { if (s.waiting === resolve) { s.waiting = null; resolve(''); } }, 5 * 60 * 1000);
+          }),
+        });
+        if (r.ok) {
+          s.status = 'saving';
+          const { items } = await saveSnapshot(pool, login.id, r.raw);
+          s.results.push({ label: login.label, ok: true, message: items.length ? `${items.length} מוצרים עודכנו` : 'לא נמצאו חסכונות' });
+        } else s.results.push({ label: login.label, ok: false, message: r.message });
+      } catch (e) {
+        s.results.push({ label: login.label, ok: false, message: e.message });
+      }
+    }
+    s.status = s.results.every((x) => x.ok) ? 'ok' : 'failed';
+    s.message = s.results.filter((x) => !x.ok).map((x) => `${x.label}: ${x.message}`).join(' · ') || null;
+  })().catch((e) => { s.status = 'failed'; s.message = e.message; });
 }
 
 // First run: the family opens the site and creates the first user with the setup code

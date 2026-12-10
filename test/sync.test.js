@@ -1334,3 +1334,29 @@ test('balance forecast: a card payment with no day of its own is left out when i
   await pool.query(`DELETE FROM app_meta WHERE key='billing_day_overrides'`);
   await pool.query('DELETE FROM transactions; DELETE FROM fixed_items');
 });
+
+test('Clal savings: pension, study funds (balances from the daily answer, same order) and tracks are read from the answers', async () => {
+  const { parseClal, num, isoDate } = await import('../src/clal.js');
+  assert.equal(num(' 852,035.01'), 852035.01);
+  assert.equal(isoDate('31.10.2026'), '2026-10-31');
+  const items = parseClal({
+    home: {
+      PortfolioDataPensionFundation: [
+        { FoundationName: 'כלל פנסיה', PensionPlanName: 'פנסיה', BalanceTotal: ' 852,035.01', BalanceTotalSum: 852035.01, ValidationDate: '31.10.2026' },
+        { FoundationName: 'כלל פנסיה משלימה', BalanceTotal: ' 405,725.02', ValidationDate: '31.10.2026' }],
+      PortfolioDataGemelHichudList: [{ InsuranceName: 'כלל השתלמות', Show: true }, { InsuranceName: 'כלל השתלמות', Show: true }],
+      PortfolioDataLifeInsList: [{ PolicyTypeName: 'פרופיל פרט', ValueDate: '31.10.2026', RevenueSum: 0 }],
+    },
+    daily: { GemelDailyBalanceData: { Items: [{ Balance: '313,283.77', ProfitUpdateDate: '08.12.2026' }, { Balance: '261,855.44', ProfitUpdateDate: '08.12.2026' }] } },
+    pensionTracks: { Funds: [{ TrackNames: ['כלל פנסיה מניות'] }, { TrackNames: ['כלל פנסיה משלימה מניות סחיר'] }] },
+    gemelTracks: { FundObj: [{ TrackNames: ['כלל השתלמות מניות סחיר'] }, { TrackNames: ['כלל השתלמות מניות סחיר'] }] },
+  });
+  assert.deepEqual(items.map((x) => [x.kind, x.balance, x.asOf, x.track]), [
+    ['pension', 852035.01, '2026-10-31', 'כלל פנסיה מניות'],
+    ['pension', 405725.02, '2026-10-31', 'כלל פנסיה משלימה מניות סחיר'],
+    ['study', 313283.77, '2026-12-08', 'כלל השתלמות מניות סחיר'],
+    ['study', 261855.44, '2026-12-08', 'כלל השתלמות מניות סחיר'],
+  ]);
+  // the same total Clal shows ("סה"כ צבירה ₪1,832,899.24"); an insurance with nothing saved is left out
+  assert.equal(Math.round(items.reduce((a, x) => a + x.balance, 0) * 100) / 100, 1832899.24);
+});
