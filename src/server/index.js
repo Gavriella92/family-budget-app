@@ -32,6 +32,12 @@ const STARTED = new Date().toISOString();
 const pool = createPool();
 await migrate(pool);
 cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
+// a bank line written over by a later month's charge (same reference number) goes back to its own date
+(async () => {
+  const { repairRepeatedRefs } = await import('../sync.js');
+  const ids = await repairRepeatedRefs(pool);
+  if (ids.length) { await classify(pool, { ids }); console.log(`🔧 ${ids.length} bank line(s) put back on their own date`); }
+})().catch((e) => console.error('repeated refs', e.message));
 // once: projects got a start day – charges from before it, sent there by a shop rule, go back to their place
 (async () => {
   const done = await pool.query(`INSERT INTO app_meta (key, value) VALUES ('project_start_reclass', '1') ON CONFLICT (key) DO NOTHING RETURNING key`);

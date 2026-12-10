@@ -1190,3 +1190,21 @@ test('every movement gets a notification: money in (with sender and purpose), ou
   assert.match(buildMovementMessage({ id: 3, charged_amount: -1500, description: 'העברה', exclude_reason: 'internal_transfer' }).title, /העברה בין החשבונות · יצאו 1,500/);
   assert.match(buildMovementMessage({ id: 4, charged_amount: -7561, description: 'מקס איט', exclude_reason: 'card_settlement' }).title, /חיוב כרטיס/);
 });
+
+test('a standing order with the same reference number every month: each month is its own line, none written over', { skip: !url }, async () => {
+  const { repairRepeatedRefs } = await import('../src/sync.js');
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const bank = { id: 'hapoalim', company: 'hapoalim', kind: 'bank' };
+  const so = (d) => txn({ description: 'אריתמטיקס בית', chargedAmount: -1650, originalAmount: -1650, date: `${d}T22:00:00.000Z`, processedDate: `${d}T22:00:00.000Z`, identifier: 48600647 });
+  const acc = (...t) => ({ accounts: [{ accountNumber: '12-475-1', txns: t }] });
+  await storeScrapeResult(pool, bank, acc(so('2026-11-08')));
+  await storeScrapeResult(pool, bank, acc(so('2026-12-08'), so('2026-11-08'))); // newest first, as the bank lists them
+  await storeScrapeResult(pool, bank, acc(so('2026-12-08'), so('2026-11-08')));
+  await storeScrapeResult(pool, bank, acc(so('2027-01-08'), so('2026-12-08'))); // November left the window
+  const dates = (await pool.query(`SELECT to_char(txn_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM-DD') d FROM transactions WHERE account_number='12-475-1' ORDER BY txn_date`)).rows.map((r) => r.d);
+  assert.deepEqual(dates, ['2026-11-09', '2026-12-09', '2027-01-09']);
+  // the repair: a line holding a later charge's details under an older date goes back to the bank's date
+  await pool.query(`UPDATE transactions SET raw='{"eventDate": 20270209}'::jsonb WHERE account_number='12-475-1' AND txn_date < '2026-12-01'`);
+  assert.equal((await repairRepeatedRefs(pool)).length, 1);
+  assert.equal((await repairRepeatedRefs(pool)).length, 0);
+});

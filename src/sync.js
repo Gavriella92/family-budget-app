@@ -119,7 +119,7 @@ export function pairForRekey(newRows, oldRows) {
  */
 export async function storeScrapeResult(pool, providerCfg, result) {
   const rows = (result.accounts || []).flatMap((a) => normalizeAccount(providerCfg.company, providerCfg.kind, a));
-  const batchKeys = new Set(rows.map((r) => r.dedupe_key));
+  let batchKeys = new Set(rows.map((r) => r.dedupe_key));
   let cancelled = [];
   const client = await pool.connect();
   const inserted = [];
@@ -146,6 +146,31 @@ export async function storeScrapeResult(pool, providerCfg, result) {
           rekeyed++;
         }
       }
+    }
+    // 0b) A bank repeats a standing order's reference number every month (Hapoalim): a line whose key
+    //     already belongs to a charge on another date is another month's charge – never write over it.
+    if (providerCfg.kind === 'bank') {
+      const taken = new Set();
+      for (const r of rows) {
+        if (r.identifier && r.status === 'completed') {
+          // the stored line of this very charge: same reference number, within 3 days
+          const same = (await client.query(
+            `SELECT dedupe_key FROM transactions
+              WHERE provider=$1 AND account_number=$2 AND identifier=$3 AND COALESCE(installment_number, 0)=$4 AND status='completed'
+                AND abs(extract(epoch FROM txn_date - $5::timestamptz)) <= 3 * 86400 AND NOT (dedupe_key = ANY($6::text[]))
+              ORDER BY abs(extract(epoch FROM txn_date - $5::timestamptz)) LIMIT 1`,
+            [r.provider, r.account_number, r.identifier, r.installment_number || 0, r.txn_date, [...taken]])).rows[0];
+          if (same) r.dedupe_key = same.dedupe_key;
+          else if ((await client.query(
+            `SELECT 1 FROM transactions WHERE dedupe_key=$1 AND status='completed'
+                AND abs(extract(epoch FROM txn_date - $2::timestamptz)) > 5 * 86400`, [r.dedupe_key, r.txn_date])).rowCount) {
+            // its key belongs to another month's charge: a new line of its own
+            r.dedupe_key = `${r.dedupe_key.replace(/\|#\d+$/, '')}|d:${ymd(r.txn_date)}`;
+          }
+        }
+        taken.add(r.dedupe_key);
+      }
+      batchKeys = new Set(rows.map((r) => r.dedupe_key));
     }
     for (const r of rows) {
       // 1) Already known → refresh mutable fields, keep category untouched.
@@ -269,6 +294,19 @@ const amountOf = (t) => Math.abs(Number(t.charged_amount)) || Math.abs(Number(t.
  *  C) still listed, ≥ ₪100, the charge came 0–3 days later within ±10% → same order, final amount
  */
 /** Clean duplicates already stored (run at startup), without assuming anything vanished from the bank. */
+/**
+ * Once: a bank line that a later month's charge (same reference number) wrote over keeps the old date
+ * with the new charge's details – put it on the date the bank sent. Returns the lines fixed.
+ */
+export async function repairRepeatedRefs(pool) {
+  const { rows } = await pool.query(
+    `UPDATE transactions SET txn_date = (to_date(raw->>'eventDate', 'YYYYMMDD')::timestamp AT TIME ZONE 'Asia/Jerusalem'), updated_at = now()
+      WHERE provider ~ '^hapoalim' AND raw->>'eventDate' ~ '^[0-9]{8}$'
+        AND abs(extract(epoch FROM txn_date - (to_date(raw->>'eventDate', 'YYYYMMDD')::timestamp AT TIME ZONE 'Asia/Jerusalem'))) > 5 * 86400
+      RETURNING id`);
+  return rows.map((r) => r.id);
+}
+
 export async function cleanupPendings(pool) {
   const client = await pool.connect();
   try {
