@@ -248,4 +248,6 @@ CREATE TABLE IF NOT EXISTS dup_checks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (a_id, b_id)
 );
+-- 'double': every line of the group of alike charges the question is about (a = first, b = newest)
+ALTER TABLE dup_checks ADD COLUMN IF NOT EXISTS member_ids BIGINT[];
 ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS engine TEXT;  -- 'old' (browser) / 'new' (vendor/bank-scrapers)

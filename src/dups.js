@@ -8,7 +8,14 @@ import { BANK_SQL_RE } from './providers.js';
 const DAY = 864e5;
 const amountOf = (t) => Math.abs(Number(t.charged_amount)) || Math.abs(Number(t.original_amount)) || 0;
 
-/** Finds new cases and records them; returns the new "double" ones (for an alert). */
+// signed amount: a charge is negative, a refund / cancellation positive (Max lists a pending line with charged 0)
+const signedOf = (t) => Number(t.charged_amount) || Number(t.original_amount) || 0;
+
+/**
+ * Finds new cases and records them; returns the new "double" ones (for an alert).
+ * "double" is asked once per group of alike charges (8 identical lines → one question, not 28 pairs),
+ * and never about refunds: a refund twice costs nothing.
+ */
 export async function detectDuplicates(pool) {
   const { rows } = await pool.query(
     `SELECT id, provider, account_number, status, txn_date, description, charged_amount, original_amount, first_seen_at,
@@ -16,13 +23,17 @@ export async function detectDuplicates(pool) {
        FROM transactions
       WHERE provider !~ '${BANK_SQL_RE}' AND txn_date > now() - interval '45 days'
         AND (NOT excluded OR exclude_reason IS DISTINCT FROM 'cancelled')
-      ORDER BY txn_date`);
+      ORDER BY txn_date, id`);
   const recent = Date.now() - 3 * DAY;
   const fresh = [];
-  const add = async (kind, a, b) => {
-    const r = await pool.query(
-      `INSERT INTO dup_checks (kind, a_id, b_id) VALUES ($1, $2, $3) ON CONFLICT (a_id, b_id) DO NOTHING RETURNING id`, [kind, a.id, b.id]);
-    if (r.rowCount && kind === 'double') fresh.push({ id: r.rows[0].id, a, b });
+  // groups of alike final charges (union-find over the pairs)
+  const parent = new Map();
+  const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+  const union = (a, b) => {
+    if (!parent.has(a.id)) parent.set(a.id, a.id);
+    if (!parent.has(b.id)) parent.set(b.id, b.id);
+    const ra = find(a.id); const rb = find(b.id);
+    if (ra !== rb) parent.set(rb, ra);
   };
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
@@ -36,14 +47,59 @@ export async function detectDuplicates(pool) {
         // a pending line and a final one that the name didn't connect (an alike name is settled by the sync itself)
         if (alike) continue;
         const [p, c] = a.status === 'pending' ? [a, b] : [b, a];
-        await add('pending', p, c);
+        await pool.query(
+          `INSERT INTO dup_checks (kind, a_id, b_id) VALUES ('pending', $1, $2) ON CONFLICT (a_id, b_id) DO NOTHING`, [p.id, c.id]);
       } else if (a.status === 'completed' && alike && amt >= 5
-        && (a.installment_number ?? null) === (b.installment_number ?? null)
-        && (new Date(a.first_seen_at) > recent || new Date(b.first_seen_at) > recent)) {
-        await add('double', a, b);
+        && signedOf(a) < 0 && signedOf(b) < 0
+        && (a.installment_number ?? null) === (b.installment_number ?? null)) {
+        union(a, b);
       }
     }
   }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const groups = new Map();
+  for (const id of parent.keys()) {
+    const r = find(id);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(byId.get(id));
+  }
+  for (const g of groups.values()) {
+    g.sort((x, y) => new Date(x.txn_date) - new Date(y.txn_date) || x.id - y.id);
+    const ids = g.map((x) => x.id);
+    const checks = (await pool.query(
+      `SELECT id, a_id, b_id, status, member_ids FROM dup_checks
+        WHERE kind='double' AND (a_id = ANY($1::bigint[]) OR b_id = ANY($1::bigint[])) ORDER BY id`, [ids])).rows;
+    const open = checks.filter((c) => c.status === 'open');
+    const covered = new Set(checks.filter((c) => c.status !== 'open')
+      .flatMap((c) => (c.member_ids?.length ? c.member_ids : [c.a_id, c.b_id]).map(Number)));
+    const newOnes = g.filter((x) => !covered.has(x.id));
+    if (open.length) {
+      // one question for the whole group: the first open one takes everyone, the rest are folded into it
+      const [keep, ...rest] = open;
+      const last = (newOnes.length ? newOnes : g)[(newOnes.length ? newOnes : g).length - 1];
+      const first = g[0].id === last.id ? g[1] : g[0];
+      if (rest.length) await pool.query('DELETE FROM dup_checks WHERE id = ANY($1::int[])', [rest.map((c) => c.id)]);
+      await pool.query('UPDATE dup_checks SET member_ids=$2 WHERE id=$1', [keep.id, ids]);
+      await pool.query(
+        `UPDATE dup_checks SET a_id=$2, b_id=$3 WHERE id=$1
+           AND NOT EXISTS (SELECT 1 FROM dup_checks o WHERE o.a_id=$2 AND o.b_id=$3 AND o.id <> $1)`,
+        [keep.id, first.id, last.id]);
+      continue;
+    }
+    if (!newOnes.length) continue; // everyone already answered
+    if (!g.some((x) => new Date(x.first_seen_at) > recent)) continue; // old lines – don't ask now
+    const last = newOnes[newOnes.length - 1];
+    const first = g[0].id === last.id ? g[1] : g[0];
+    const r = await pool.query(
+      `INSERT INTO dup_checks (kind, a_id, b_id, member_ids) VALUES ('double', $1, $2, $3)
+       ON CONFLICT (a_id, b_id) DO NOTHING RETURNING id`, [first.id, last.id, ids]);
+    if (r.rowCount) fresh.push({ id: r.rows[0].id, a: first, b: last, count: g.length });
+  }
+  // open "double" questions about refunds (asked by an earlier version): nothing to check
+  await pool.query(
+    `UPDATE dup_checks d SET status='different' FROM transactions a, transactions b
+      WHERE d.kind='double' AND d.status='open' AND a.id=d.a_id AND b.id=d.b_id
+        AND (COALESCE(NULLIF(a.charged_amount, 0), a.original_amount) > 0 OR COALESCE(NULLIF(b.charged_amount, 0), b.original_amount) > 0)`);
   return fresh;
 }
 
@@ -52,7 +108,7 @@ const SIDE = (x) => `json_build_object('id', ${x}.id, 'description', ${x}.descri
 
 export async function openChecks(pool) {
   return (await pool.query(
-    `SELECT d.id, d.kind, ${SIDE('a')} AS a, ${SIDE('b')} AS b
+    `SELECT d.id, d.kind, COALESCE(cardinality(d.member_ids), 2) AS count, ${SIDE('a')} AS a, ${SIDE('b')} AS b
        FROM dup_checks d JOIN transactions a ON a.id = d.a_id JOIN transactions b ON b.id = d.b_id
       WHERE d.status = 'open' ORDER BY d.created_at`)).rows;
 }

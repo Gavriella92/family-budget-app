@@ -1220,3 +1220,55 @@ test('two bank lines with one reference number on the same day (card bills) keep
   const after = (await pool.query(`SELECT id, charged_amount FROM transactions WHERE account_number='12-475-2' ORDER BY id`)).rows;
   assert.deepEqual(after, before);
 });
+
+import { detectDuplicates, openChecks, answerCheck } from '../src/dups.js';
+test('double charge: one question per group of alike charges, none about refunds', { skip: !url }, async () => {
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const max = { id: 'max', company: 'max', kind: 'card' };
+  const day = new Date(Date.now() - 2 * 864e5).toISOString();
+  const line = (id, amount) => txn({ description: 'מוחמד חמדאן', chargedAmount: amount, originalAmount: amount, date: day, processedDate: day, identifier: id });
+  const acc = (t) => ({ accounts: [{ accountNumber: '1927', txns: t }] });
+  // 8 cancellations of ₪299 and one of ₪251 (refunds): no question at all
+  await storeScrapeResult(pool, max, acc([...Array(8)].map((_, i) => line(`r${i}`, 299)).concat(line('r8', 251))));
+  // an earlier version asked about pairs of them – those go away
+  const ids = (await pool.query(`SELECT id FROM transactions WHERE charged_amount=299 ORDER BY id`)).rows.map((r) => r.id);
+  await pool.query(`INSERT INTO dup_checks (kind, a_id, b_id) VALUES ('double', $1, $2), ('double', $1, $3)`, [ids[0], ids[1], ids[2]]);
+  assert.equal((await detectDuplicates(pool)).length, 0);
+  assert.equal((await openChecks(pool)).length, 0);
+
+  // 4 identical charges of ₪120: one question for all four
+  await storeScrapeResult(pool, max, acc([...Array(4)].map((_, i) => line(`c${i}`, -120))));
+  const fresh = await detectDuplicates(pool);
+  assert.equal(fresh.length, 1);
+  assert.equal(fresh[0].count, 4);
+  let open = await openChecks(pool);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].count, 4);
+  // a second run asks nothing new
+  assert.equal((await detectDuplicates(pool)).length, 0);
+  assert.equal((await openChecks(pool)).length, 1);
+  // a fifth one before the answer: the same question grows
+  await storeScrapeResult(pool, max, acc([...Array(5)].map((_, i) => line(`c${i}`, -120))));
+  assert.equal((await detectDuplicates(pool)).length, 0);
+  open = await openChecks(pool);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].count, 5);
+  // answered "fine" → not asked again; a sixth one later → one new question
+  await answerCheck(pool, open[0].id, 'different');
+  assert.equal((await detectDuplicates(pool)).length, 0);
+  assert.equal((await openChecks(pool)).length, 0);
+  await storeScrapeResult(pool, max, acc([...Array(6)].map((_, i) => line(`c${i}`, -120))));
+  assert.equal((await detectDuplicates(pool)).length, 1);
+  assert.equal((await openChecks(pool)).length, 1);
+
+  // old pair questions from an earlier version about the same group fold into one
+  await pool.query('DELETE FROM dup_checks');
+  const cs = (await pool.query(`SELECT id FROM transactions WHERE charged_amount=-120 ORDER BY id`)).rows.map((r) => r.id);
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    await pool.query(`INSERT INTO dup_checks (kind, a_id, b_id) VALUES ('double', $1, $2)`, [cs[i], cs[j]]);
+  }
+  await detectDuplicates(pool);
+  open = await openChecks(pool);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].count, 6);
+});

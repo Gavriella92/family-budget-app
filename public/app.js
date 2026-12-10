@@ -1858,9 +1858,9 @@ async function countWaiting() {
 const dupQ = (d) => {
   const side = (x) => `<a href="#tx/${x.id}" class="dup-side"><b>${esc(x.description)}</b><small>${esc([dayLabel(x.txn_date), x.status === 'pending' ? 'ממתינה' : 'סופית', source(x)].join(' · '))}</small></a>`;
   return `<div class="card qcard dup-q" data-dq="${d.id}">
-    <div class="top-row"><div class="t">${d.kind === 'double' ? '⚠️ ייתכן חיוב כפול' : '🔁 אותה קנייה פעמיים?'}</div><div class="amt num">${ils(d.a.amount)}</div></div>
+    <div class="top-row"><div class="t">${d.kind === 'double' ? '⚠️ ייתכן חיוב כפול' : '🔁 אותה קנייה פעמיים?'}</div><div class="amt num">${d.count > 2 ? `${d.count} × ` : ''}${ils(d.a.amount)}</div></div>
     <div class="dup-sides">${side(d.a)}${side(d.b)}</div>
-    <div class="hint" style="margin:6px 0 8px">${d.kind === 'double' ? 'שני חיובים סופיים, אותו כרטיס, אותו סכום ואותו בית עסק' : 'אישור שעוד ממתין, ולידו חיוב סופי באותו סכום – בשם אחר'}</div>
+    <div class="hint" style="margin:6px 0 8px">${d.kind === 'double' ? `${d.count > 2 ? `${d.count} חיובים סופיים` : 'שני חיובים סופיים'}, אותו כרטיס, אותו סכום ואותו בית עסק` : 'אישור שעוד ממתין, ולידו חיוב סופי באותו סכום – בשם אחר'}</div>
     <div class="chips">${d.kind === 'double'
       ? `<button class="chip" type="button" data-dans="different">✓ זה תקין</button><button class="chip" type="button" data-dans="double">⚠️ באמת כפול</button>`
       : `<button class="chip on" type="button" data-dans="same">✓ אותה קנייה</button><button class="chip" type="button" data-dans="different">שתי קניות</button>`}</div>
