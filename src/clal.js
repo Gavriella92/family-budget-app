@@ -46,30 +46,38 @@ export function parseClal(raw) {
   const pTracks = raw?.pensionTracks?.Funds || raw?.pensionTracks?.FundsObj || [];
   pens.forEach((f, i) => {
     const balance = num(f.BalanceTotalSum) ?? num(f.BalanceTotal) ?? num(f.ProceedsTotal);
-    if (balance === null) return;
+    if (balance === null || Math.abs(balance) < 1) return;
     out.push({
       kind: 'pension', title: 'קרן פנסיה', company: f.FoundationName || null, plan: f.PensionPlanName || null,
       track: tracksOf(pTracks, i), balance, asOf: isoDate(f.ValidationDate), ref: first(f, /policy|account|number|mispar/i),
     });
   });
-  // study funds / provident funds: the list says what they are, the daily answer has the balances (same order)
+  // study funds / provident funds: the daily answer has every account's balance and number; the list
+  // (when it came) says what each is. Accounts at ₪0 (old, closed) are left out. The active tracks
+  // belong to the accounts that have money, in the same order.
   const gemel = (home.PortfolioDataGemelHichudList || []).filter((g) => g.Show !== false);
   const items = raw?.daily?.GemelDailyBalanceData?.Items || [];
   const gTracks = raw?.gemelTracks?.FundObj || raw?.gemelTracks?.Funds || [];
-  const n = Math.max(gemel.length, items.length);
-  for (let i = 0; i < n; i++) {
-    const g = gemel[i] || {};
-    const it = items[i] || {};
-    const balance = num(it.Balance) ?? num(g.Balance) ?? num(g.BalanceTotal);
-    if (balance === null) continue;
-    const name = [g.InsuranceName, g.InsuranceType, g.ClientType, g.ProductName].filter(Boolean).join(' ');
-    const study = /השתלמות/.test(name) || /השתלמות/.test(tracksOf(gTracks, i) || '');
+  const matchG = (it, i) => {
+    const no = String(it.InsuranceNumber || '').trim();
+    return (no && gemel.find((g) => Object.values(g).some((v) => typeof v !== 'object' && String(v).trim() === no))) || (gemel.length === items.length ? gemel[i] : {}) || {};
+  };
+  const rows = (items.length ? items : gemel).map((it, i) => ({ it, g: items.length ? matchG(it, i) : it }))
+    .map((x) => ({ ...x, balance: num(x.it.Balance) ?? num(x.g.Balance) ?? num(x.g.BalanceTotal) }))
+    .filter((x) => x.balance !== null && Math.abs(x.balance) >= 1);
+  rows.forEach(({ it, g, balance }, i) => {
+    const track = gTracks.length === rows.length ? tracksOf(gTracks, i) : null;
+    const name = [g.InsuranceName, g.InsuranceType, g.ClientType, g.ProductName, track].filter(Boolean).join(' ');
+    const study = /השתלמות/.test(name);
+    const gemelKnown = /גמל|תגמולים|פיצויים/.test(name);
     out.push({
-      kind: study ? 'study' : 'gemel', title: study ? 'קרן השתלמות' : 'קופת גמל', company: g.InsuranceName || null, plan: null,
-      track: tracksOf(gTracks, i), balance, asOf: isoDate(it.ProfitUpdateDate || it.ValueDate || g.ValidationDate),
-      ref: first(it, /account|policy|number|mispar/i) || first(g, /account|number|mispar/i),
+      // not known what it is (no list, tracks don't line up): a neutral name, with its account number in the app
+      kind: study ? 'study' : 'gemel', title: study ? 'קרן השתלמות' : gemelKnown ? 'קופת גמל' : 'קופת חיסכון',
+      company: g.InsuranceName || null, plan: null, track, balance,
+      asOf: isoDate(it.ProfitUpdateDate || it.ValueDate || g.ValidationDate),
+      ref: String(it.InsuranceNumber || '').trim() || first(g, /account|number|mispar/i), fund: it.Paths?.[0]?.MOFCode || null,
     });
-  }
+  });
   // insurance with savings (only when it has money in it)
   const life = home.PortfolioDataLifeInsList || [];
   const lTracks = raw?.lifeTracks?.FundsObj || raw?.lifeTracks?.Funds || [];
@@ -102,7 +110,9 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
         const key = Object.keys(WANT).find((k) => WANT[k].test(path));
         if (!key || r.status() !== 200) return;
         const body = await r.json();
-        if (body && body.IsSuccess !== false) got[key] = body;
+        // the site asks for some answers more than once, and a later one can come back empty –
+        // keep the fullest
+        if (body && body.IsSuccess !== false && (!got[key] || JSON.stringify(body).length >= JSON.stringify(got[key]).length)) got[key] = body;
       } catch { /* not JSON */ }
     });
     const shot = async (name) => { const f = screenshotFile(`clal-${name}`); if (f) await page.screenshot({ path: f, fullPage: true }).catch(() => {}); };
@@ -234,7 +244,7 @@ export async function savingsView(pool) {
     const items = last ? parseClal(last.raw) : [];
     const before = prev ? parseClal(prev.raw) : [];
     // the change since the update before, per product (matched by kind + track + order)
-    const key = (x, i, list) => `${x.kind}|${x.track}|${list.slice(0, i).filter((y) => y.kind === x.kind && y.track === x.track).length}`;
+    const key = (x, i, list) => (x.ref ? `ref|${x.ref}` : `${x.kind}|${x.track}|${list.slice(0, i).filter((y) => y.kind === x.kind && y.track === x.track).length}`);
     const was = new Map(before.map((x, i) => [key(x, i, before), x]));
     return {
       ...l,

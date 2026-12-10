@@ -603,7 +603,7 @@ async function screenSavings() {
     const ch = x.prev && Math.abs(x.balance - x.prev.balance) >= 1 ? x.balance - x.prev.balance : null;
     return `<div class="brow sav-item">
         <span>${SAV_ICON[x.kind] || '💰'} ${esc(x.title)}${x.track ? `<small class="muted"> · ${esc(x.track)}</small>` : ''}
-          <small class="muted sav-sub">${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
+          <small class="muted sav-sub">${x.ref ? `<span dir="ltr">${esc(x.ref)}</span> · ` : ''}${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
         <b class="num">${ils(x.balance)}</b></div>`;
   }).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן</div>';
   $app.innerHTML = `

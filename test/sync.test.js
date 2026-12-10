@@ -1360,3 +1360,18 @@ test('Clal savings: pension, study funds (balances from the daily answer, same o
   // the same total Clal shows ("סה"כ צבירה ₪1,832,899.24"); an insurance with nothing saved is left out
   assert.equal(Math.round(items.reduce((a, x) => a + x.balance, 0) * 100) / 100, 1832899.24);
 });
+
+test('Clal savings: accounts at ₪0 are left out, and the active tracks line up with the accounts that have money', async () => {
+  const { parseClal } = await import('../src/clal.js');
+  const bal = [['4,963.02', '11778103'], ['15,069.77', '11777540'], ['0.00', '10887056'], ['0.00', '10882542'], ['12,834.10', '1'], ['0.00', '2'], ['83,118.00', '3'], ['0.00', '4'], ['11,675.00', '5']];
+  const items = parseClal({
+    home: { PortfolioDataPensionFundation: [], PortfolioDataGemelHichudList: [] },
+    daily: { GemelDailyBalanceData: { Items: bal.map(([b, n]) => ({ Balance: b, InsuranceNumber: n, ProfitUpdateDate: '08.12.2026', Paths: b === '0.00' ? [] : [{ Ammount: 1, MOFCode: '15424' }] })) } },
+    gemelTracks: { FundObj: [1, 2, 3, 4, 5].map((i) => ({ TrackNames: [`מסלול ${i}`] })) },
+  });
+  assert.deepEqual(items.map((x) => [x.balance, x.ref, x.track, x.fund]), [
+    [4963.02, '11778103', 'מסלול 1', '15424'], [15069.77, '11777540', 'מסלול 2', '15424'], [12834.1, '1', 'מסלול 3', '15424'],
+    [83118, '3', 'מסלול 4', '15424'], [11675, '5', 'מסלול 5', '15424']]);
+  // nothing known about what they are: a neutral name
+  assert.equal(items[0].title, 'קופת חיסכון');
+});
