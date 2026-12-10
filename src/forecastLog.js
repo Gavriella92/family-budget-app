@@ -94,7 +94,7 @@ export function explainPart(key, a, b, { closed = false, whereTo = {}, cameFrom 
     else {
       const d = lineChanges(a, b, whereTo, cameFrom);
       if (d && d.ids.length === 1) tx = d.ids[0];
-      if (b.budget !== null && b.spent > b.budget && diff > 0) why = `חריגה מהתקציב · ירד ${n(b.spent)} מתוך ${n(b.budget)}${d ? ` · ${d.text}` : ''}`;
+      if (b.budget !== null && b.spent > b.budget && diff > 0) why = `חריגה מהתקציב · ירד ${n(b.spent)} מתוך ${n(b.budget)}${d ? `${d.text.includes('\n') ? '\n' : ' · '}${d.text}` : ''}`;
       else if (d) why = d.text;
       else if (diff < 0) why = 'הוצאה הועברה לקטגוריה אחרת או זוכתה';
       else why = `ירד ${n(b.spent)}`;
@@ -105,23 +105,61 @@ export function explainPart(key, a, b, { closed = false, whereTo = {}, cameFrom 
   return { key, icon: p.icon, name: p.name, delta: r2(delta), why, ...(tx ? { tx } : {}), ...named };
 }
 
-/** The lines that left, joined or changed in a category between two snapshots, in words. null when unknown (an old snapshot). */
+/**
+ * The lines that left, joined or changed in a category between two snapshots, in words. null when unknown (an old snapshot).
+ * One line: "רמי לוי ₪90 · הועבר ל„X”". Several: grouped by where they came from / went to, one row per shop with
+ * what it did to this category ("מוחמד חמדאן – 8 × זיכוי ₪299 + זיכוי ₪251 = +₪2,643"), rows on their own lines.
+ */
 export function lineChanges(a, b, whereTo = {}, cameFrom = {}) {
   if (!a?.lines || !b?.lines) return null;
   const was = new Map(a.lines.map((l) => [l.id, l]));
   const now = new Map(b.lines.map((l) => [l.id, l]));
-  const out = [];
-  const ids = [];
   const amt = (x) => (x < 0 ? `זיכוי ${n(x)}` : n(x));
+  const signed = (x) => `${x < 0 ? '−' : '+'}${n(x)}`;
+  const moved = []; // { l, via, sign } – sign: what the line does to this category (+1 joined: costs it, -1 left: frees it)
+  const changed = [];
+  const ids = [];
   for (const l of b.lines) {
     const p = was.get(l.id);
-    if (!p) { out.push(`${l.d} ${amt(l.a)}${cameFrom[l.id] ? ` · הגיע מ„${cameFrom[l.id]}”` : ''}`); ids.push(l.id); }
-    else if (Math.abs(p.a - l.a) >= 1) { out.push(`${l.d}: ${n(p.a)} → ${n(l.a)}`); ids.push(l.id); }
+    if (!p) { moved.push({ l, via: cameFrom[l.id] ? `הגיע מ„${cameFrom[l.id]}”` : '', sign: 1 }); ids.push(l.id); }
+    else if (Math.abs(p.a - l.a) >= 1) { changed.push(`${l.d}: ${n(p.a)} → ${n(l.a)}`); ids.push(l.id); }
   }
-  for (const l of a.lines) if (!now.has(l.id)) { out.push(`${l.d} ${amt(l.a)} · ${whereTo[l.id] || 'הוסר'}`); ids.push(l.id); }
-  if (!out.length) return null;
-  const shown = out.slice(0, 4).join(' · ');
-  return { text: out.length > 4 ? `${shown} · ועוד ${out.length - 4}` : shown, ids };
+  for (const l of a.lines) if (!now.has(l.id)) { moved.push({ l, via: whereTo[l.id] || 'הוסר', sign: -1 }); ids.push(l.id); }
+  if (!moved.length && !changed.length) return null;
+  if (moved.length + changed.length === 1) {
+    if (changed.length) return { text: changed[0], ids };
+    const { l, via } = moved[0];
+    return { text: `${l.d} ${amt(l.a)}${via ? ` · ${via}` : ''}`, ids };
+  }
+  // group by where from / where to, then by shop (same order as they came)
+  const groups = new Map();
+  for (const m of moved) {
+    const key = `${m.sign}|${m.via}`;
+    if (!groups.has(key)) groups.set(key, { via: m.via, sign: m.sign, shops: new Map() });
+    const g = groups.get(key);
+    if (!g.shops.has(m.l.d)) g.shops.set(m.l.d, []);
+    g.shops.get(m.l.d).push(m.l.a);
+  }
+  const rows = [];
+  const MAX_SHOPS = 6;
+  for (const g of groups.values()) {
+    const shops = [...g.shops].map(([d, list]) => {
+      // equal amounts together, bigger first: "8 × זיכוי ₪299 + זיכוי ₪251"
+      const by = new Map();
+      for (const x of list) { const k = Math.round(x * 100); by.set(k, (by.get(k) || 0) + 1); }
+      const parts = [...by].sort((p, q) => Math.abs(q[0]) - Math.abs(p[0])).map(([k, c]) => `${c > 1 ? `${c} × ` : ''}${amt(k / 100)}`);
+      const sum = list.reduce((x, y) => x + y, 0);
+      // effect on this category's "left": a charge joining takes from it, a refund joining adds to it
+      const effect = -g.sign * sum;
+      return `${d} – ${parts.join(' + ')}${list.length > 1 ? ` = ${signed(effect)}` : ''}`;
+    });
+    const shown = shops.slice(0, MAX_SHOPS);
+    if (shops.length > MAX_SHOPS) shown.push(`ועוד ${shops.length - MAX_SHOPS}`);
+    if (g.via) rows.push(`${g.via}:`, ...shown.map((x) => `· ${x}`));
+    else rows.push(...shown.map((x) => `· ${x}`));
+  }
+  rows.push(...changed.map((x) => `· ${x}`));
+  return { text: rows.join('\n'), ids };
 }
 
 /** Where lines that left a category went: another category, the fixed payments, "not counted"… */
@@ -246,7 +284,7 @@ export function mergeClose(rows, gapMs = 10 * 60e3) {
         const x = byKey.get(k);
         if (x) {
           x.delta = r2(x.delta + i.delta);
-          x.why = x.lines && i.lines && x.why !== i.why ? `${x.why} · ${i.why}` : i.why;
+          x.why = x.lines && i.lines && x.why !== i.why ? `${x.why}\n${i.why}` : i.why;
           if (x.tx !== i.tx) delete x.tx;
           x.lines = Boolean(x.lines && i.lines);
         } else byKey.set(k, { ...i });

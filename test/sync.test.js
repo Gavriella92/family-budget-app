@@ -1291,3 +1291,20 @@ test('questions left by the earlier version are tidied without a sync: refunds c
   await tidyChecks(pool);
   assert.equal((await openChecks(pool)).length, 1);
 });
+
+test('forecast log: several lines moving together are grouped by where they came from, one row per shop with its total', async () => {
+  const { lineChanges } = await import('../src/forecastLog.js');
+  const credits = [...Array(8)].map((_, i) => ({ id: `r${i}`, d: 'מוחמד חמדאן', a: -299 })).concat({ id: 'r8', d: 'מוחמד חמדאן', a: -251 });
+  const charges = [{ id: 'm1', d: 'מרכז לב השרון בע"מ', a: 192 }, { id: 'm2', d: 'מרכז לב השרון בע"מ', a: 51 }];
+  const all = [...credits, ...charges];
+  const cameFrom = Object.fromEntries(all.map((l) => [l.id, 'בזבוזים משתנים']));
+  const joined = lineChanges({ lines: [] }, { lines: all }, {}, cameFrom);
+  assert.equal(joined.text, 'הגיע מ„בזבוזים משתנים”:\n· מוחמד חמדאן – 8 × זיכוי ₪299 + זיכוי ₪251 = +₪2,643\n· מרכז לב השרון בע"מ – ₪192 + ₪51 = −₪243');
+  assert.equal(joined.ids.length, 11);
+  // the same lines leaving the other category: the opposite effect there
+  const whereTo = Object.fromEntries(all.map((l) => [l.id, 'הועבר ל„שיפוץ יחידה”']));
+  const left = lineChanges({ lines: all }, { lines: [] }, whereTo, {});
+  assert.match(left.text, /^הועבר ל„שיפוץ יחידה”:\n· מוחמד חמדאן – .* = −₪2,643\n· מרכז לב השרון בע"מ – ₪192 \+ ₪51 = \+₪243$/);
+  // one line stays a single sentence
+  assert.equal(lineChanges({ lines: [] }, { lines: [credits[0]] }, {}, cameFrom).text, 'מוחמד חמדאן זיכוי ₪299 · הגיע מ„בזבוזים משתנים”');
+});
