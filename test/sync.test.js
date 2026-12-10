@@ -1208,3 +1208,15 @@ test('a standing order with the same reference number every month: each month is
   assert.equal((await repairRepeatedRefs(pool)).length, 1);
   assert.equal((await repairRepeatedRefs(pool)).length, 0);
 });
+
+test('two bank lines with one reference number on the same day (card bills) keep their own rows whatever the order', { skip: !url }, async () => {
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const bank = { id: 'hapoalim', company: 'hapoalim', kind: 'bank' };
+  const bill = (a) => txn({ description: 'מקס איט פיננסי', chargedAmount: a, originalAmount: a, date: '2026-11-01T22:00:00.000Z', processedDate: '2026-11-01T22:00:00.000Z', identifier: 34685693 });
+  const acc = (...t) => ({ accounts: [{ accountNumber: '12-475-2', txns: t }] });
+  await storeScrapeResult(pool, bank, acc(bill(-8846.04), bill(-31105.01)));
+  const before = (await pool.query(`SELECT id, charged_amount FROM transactions WHERE account_number='12-475-2' ORDER BY id`)).rows;
+  await storeScrapeResult(pool, bank, acc(bill(-31105.01), bill(-8846.04)));
+  const after = (await pool.query(`SELECT id, charged_amount FROM transactions WHERE account_number='12-475-2' ORDER BY id`)).rows;
+  assert.deepEqual(after, before);
+});

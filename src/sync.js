@@ -158,8 +158,8 @@ export async function storeScrapeResult(pool, providerCfg, result) {
             `SELECT dedupe_key FROM transactions
               WHERE provider=$1 AND account_number=$2 AND identifier=$3 AND COALESCE(installment_number, 0)=$4 AND status='completed'
                 AND abs(extract(epoch FROM txn_date - $5::timestamptz)) <= 3 * 86400 AND NOT (dedupe_key = ANY($6::text[]))
-              ORDER BY abs(extract(epoch FROM txn_date - $5::timestamptz)) LIMIT 1`,
-            [r.provider, r.account_number, r.identifier, r.installment_number || 0, r.txn_date, [...taken]])).rows[0];
+              ORDER BY abs(charged_amount - $7::numeric) < 0.01 DESC, abs(extract(epoch FROM txn_date - $5::timestamptz)), id LIMIT 1`,
+            [r.provider, r.account_number, r.identifier, r.installment_number || 0, r.txn_date, [...taken], r.charged_amount])).rows[0];
           if (same) r.dedupe_key = same.dedupe_key;
           else if ((await client.query(
             `SELECT 1 FROM transactions WHERE dedupe_key=$1 AND status='completed'
