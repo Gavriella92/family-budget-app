@@ -50,6 +50,14 @@ public class EntryActivity extends Activity {
                 openApp(server + "/#settings/android");
                 return;
             }
+            if ("otp".equals(data.getHost()) && Prefs.server(this) != null) {
+                // wait for an SMS code (savings update) – see OtpActivity
+                Intent o = new Intent(this, OtpActivity.class);
+                o.setData(data);
+                startActivity(o);
+                finish();
+                return;
+            }
             String path = data.getQueryParameter("path");
             if ("open".equals(data.getHost()) && Prefs.server(this) != null) {
                 openApp(Prefs.server(this) + "/" + (path != null ? path : "#home"));

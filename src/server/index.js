@@ -1124,11 +1124,8 @@ async function api(req, res, url, user) {
     return send(res, 200, savingsJobState());
   }
   if (p === '/api/funds/update/code' && m === 'POST') {
-    if (!savingsJob?.waiting) return send(res, 400, { error: 'כלל עוד לא ביקשו קוד' });
-    const code = String((await readJson(req)).code || '').replace(/\D/g, '');
-    if (!code) return send(res, 400, { error: 'הקלידו את הקוד מה־SMS' });
-    savingsJob.status = 'checking'; savingsJob.waiting(code); savingsJob.waiting = null;
-    return send(res, 200, savingsJobState());
+    const r = submitSavingsCode(await readJson(req));
+    return send(res, r.error ? 400 : 200, r);
   }
   if (p === '/api/funds/update/cancel' && m === 'POST') {
     if (savingsJob?.waiting) { savingsJob.waiting(''); savingsJob.waiting = null; }
@@ -1271,19 +1268,21 @@ async function startPairing(cfg) {
 let savingsJob = null; // { status, label, attempt, message, waiting, results: [{ label, ok, message }] }
 function savingsJobState() {
   const s = savingsJob;
-  return s ? { status: s.status, label: s.label, attempt: s.attempt || 0, message: s.message || null, results: s.results, step: s.step, of: s.of } : { status: 'idle' };
+  return s ? { id: s.id, ticket: s.ticket, status: s.status, label: s.label, attempt: s.attempt || 0, message: s.message || null, results: s.results, step: s.step, of: s.of } : { status: 'idle' };
 }
 function startSavingsJob(list) {
-  const s = { status: 'starting', label: null, attempt: 0, message: null, waiting: null, results: [], step: 0, of: list.length };
+  const s = { id: Date.now(), ticket: crypto.randomBytes(18).toString('hex'), status: 'starting', label: null, attempt: 0, message: null, waiting: null, early: null, results: [], step: 0, of: list.length };
   savingsJob = s;
   (async () => {
     const { fetchClal, saveSnapshot } = await import('../clal.js');
     for (const login of list) {
-      s.step++; s.label = login.label; s.status = 'starting'; s.attempt = 0; s.message = null;
+      s.step++; s.label = login.label; s.status = 'starting'; s.attempt = 0; s.message = null; s.early = null;
       try {
         const r = await fetchClal(login, {
           log: (msg) => console.log(`[clal ${login.id}]`, msg),
           askCode: (attempt) => new Promise((resolve) => {
+            // the phone already read it from the SMS (and sent it before Clal's page asked)
+            if (attempt === 1 && s.early) { const c = s.early; s.early = null; s.attempt = attempt; s.status = 'checking'; resolve(c); return; }
             s.attempt = attempt; s.status = 'need_code'; s.waiting = resolve;
             setTimeout(() => { if (s.waiting === resolve) { s.waiting = null; resolve(''); } }, 5 * 60 * 1000);
           }),
@@ -1300,6 +1299,28 @@ function startSavingsJob(list) {
     s.status = s.results.every((x) => x.ok) ? 'ok' : 'failed';
     s.message = s.results.filter((x) => !x.ok).map((x) => `${x.label}: ${x.message}`).join(' · ') || null;
   })().catch((e) => { s.status = 'failed'; s.message = e.message; });
+}
+
+/** A code for the running update – typed in the app, or read from the SMS by the Android app (with job/step). */
+function submitSavingsCode(b) {
+  const code = String(b.code || '').replace(/\D/g, '');
+  if (!code) return { error: 'הקלידו את הקוד מה־SMS' };
+  const s = savingsJob;
+  if (b.step && s && Number(b.step) !== s.step) return { ...savingsJobState(), stale: true };
+  if (!s?.waiting) {
+    // read from the SMS before Clal's page asked for it: kept for this step
+    if (s && ['starting', 'checking'].includes(s.status) && b.step) { s.early = code; return savingsJobState(); }
+    return { error: 'כלל עוד לא ביקשו קוד' };
+  }
+  s.status = 'checking'; s.waiting(code); s.waiting = null;
+  return savingsJobState();
+}
+/** The Android app, by the running update's ticket (no session): its progress, and the codes it reads */
+function savingsTicketOk(t) {
+  const s = savingsJob;
+  if (!s || !t || ['ok', 'failed'].includes(s.status) && Date.now() - s.id > 15 * 60 * 1000) return false;
+  const a = Buffer.from(String(t)); const b = Buffer.from(s.ticket);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // First run: the family opens the site and creates the first user with the setup code
@@ -1365,6 +1386,17 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/.well-known/assetlinks.json') {
       return send(res, 200, [{ relation: ['delegate_permission/common.handle_all_urls'],
         target: { namespace: 'android_app', package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: [ANDROID_CERT] } }]);
+    }
+    if (url.pathname.startsWith('/api/funds/ticket')) {
+      if (!savingsTicketOk(req.headers['x-otp-ticket'])) return send(res, 401, { error: 'no such update' });
+      const st = savingsJobState();
+      const mine = { status: st.status, step: st.step, of: st.of, label: st.label, attempt: st.attempt };
+      if (url.pathname === '/api/funds/ticket' && req.method === 'GET') return send(res, 200, mine, { 'Cache-Control': 'no-store' });
+      if (url.pathname === '/api/funds/ticket/code' && req.method === 'POST') {
+        const r = submitSavingsCode({ ...(await readJson(req)), step: Number(url.searchParams.get('step')) || undefined });
+        return send(res, r.error ? 400 : 200, r.error ? r : { ...mine, ...{ status: savingsJobState().status }, stale: r.stale || false });
+      }
+      return send(res, 404, { error: 'not found' });
     }
     if (url.pathname === '/api/widget' && req.method === 'GET') {
       const t = req.headers['x-widget-token'] || url.searchParams.get('t') || '';

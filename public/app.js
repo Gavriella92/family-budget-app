@@ -576,6 +576,15 @@ const SAV_ICON = { pension: '🏦', study: '🎓', gemel: '💼', life: '🛡️
 const dmy = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return `${d}.${m}.${String(y).slice(2)}`; };
 const signedIls = (x) => `${x < 0 ? '−' : '+'}${ils(x)}`;
 let savingsTimer = null;
+// Opened from the Android app (a version that can read the SMS code): it adds ?app=otp to the address
+try { if (new URLSearchParams(location.search).get('app') === 'otp') sessionStorage.setItem('otpApp', '1'); } catch { /* no storage */ }
+const otpApp = () => { try { return sessionStorage.getItem('otpApp') === '1'; } catch { return false; } };
+/** The Android app reads the SMS codes of this update and sends them itself (by the update's ticket),
+ *  then comes back here. Opening it needs a tap – Chrome doesn't let a page open an app by itself. */
+function readSmsInApp(st) {
+  const back = encodeURIComponent(`${location.origin}/#savings`);
+  location.href = `intent://otp?ticket=${encodeURIComponent(st.ticket)}&back=${back}#Intent;scheme=familybudget;package=com.familybudget.app;end`;
+}
 
 function savingsChart(history) {
   const pts = history.filter((h) => h.total > 0);
@@ -659,6 +668,7 @@ async function savingsJobFlow(login, running = null) {
   if (!box) return;
   document.getElementById('savUpdate')?.setAttribute('disabled', '');
   let st = running || await api('/api/funds/update', { method: 'POST', body: login ? { login } : {} }).catch((e) => ({ status: 'failed', message: e.message, results: [] }));
+  if (!running && otpApp() && st.ticket && !['ok', 'failed'].includes(st.status)) readSmsInApp(st);
   const who = () => (st.of > 1 && st.label ? ` – ${esc(st.label)} (${st.step}/${st.of})` : '');
   const draw = () => {
     if (!box.isConnected) return;
@@ -667,7 +677,9 @@ async function savingsJobFlow(login, running = null) {
           <div>📱 ${st.attempt > 1 ? 'הקוד לא התקבל. הקלידו שוב:' : `כלל שלחו SMS עם קוד${who()}. הקלידו אותו כאן:`}</div>
           <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
           <button class="btn brand" type="submit">שליחה</button>
-          <button class="btn ghost small" type="button" id="savCancel">ביטול</button></form>`;
+          <button class="btn ghost small" type="button" id="savCancel">ביטול</button>
+          ${otpApp() && st.ticket ? '<button class="btn ghost block" type="button" id="savSms">📱 לקרוא את הקוד מה־SMS</button>' : ''}</form>`;
+      box.querySelector('#savSms')?.addEventListener('click', () => readSmsInApp(st));
       box.querySelector('input').focus();
       box.querySelector('#savCode').onsubmit = async (e) => {
         e.preventDefault();
@@ -683,7 +695,9 @@ async function savingsJobFlow(login, running = null) {
       document.getElementById('savUpdate')?.removeAttribute('disabled');
       if (st.results?.some((x) => x.ok)) setTimeout(() => { if (location.hash === '#savings') screenSavings(); }, 4000);
     } else {
-      box.innerHTML = `<div class="muted">🔄 ${st.status === 'saving' ? 'שומר…' : st.status === 'checking' ? 'בודק את הקוד…' : 'מתחבר לכלל… (עד דקה)'}${who()}</div>`;
+      box.innerHTML = `<div class="muted">🔄 ${st.status === 'saving' ? 'שומר…' : st.status === 'checking' ? 'בודק את הקוד…' : 'מתחבר לכלל… (עד דקה)'}${who()}</div>
+        ${otpApp() && st.ticket && st.status === 'starting' ? '<button class="btn ghost block" type="button" id="savSms">📱 לקרוא את הקוד מה־SMS</button>' : ''}`;
+      box.querySelector('#savSms')?.addEventListener('click', () => readSmsInApp(st));
     }
   };
   const poll = () => {

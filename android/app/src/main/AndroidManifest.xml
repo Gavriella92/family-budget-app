@@ -44,6 +44,13 @@
             <meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR" android:resource="@color/white" />
         </activity>
 
+        <!-- Waits for an SMS code (Clal) and hands it back to the app – opened via familybudget://otp -->
+        <activity
+            android:name=".OtpActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".WidgetSettingsActivity"
             android:exported="true"

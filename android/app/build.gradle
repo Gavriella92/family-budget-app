@@ -37,4 +37,6 @@ android {
 
 dependencies {
     implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    // reading one SMS code with the family's consent (no SMS permission)
+    implementation 'com.google.android.gms:play-services-auth-api-phone:18.1.0'
 }
