@@ -4,6 +4,7 @@
 //   data/probe-clal/NN-step.png   a screenshot of every step (and of the screen where something failed)
 //   data/probe-clal/answers.json  every JSON answer Clal's site sent (balances, tracks, returns…)
 //   data/probe-clal/portfolio.txt the portfolio page's text
+// Then opens each product (study funds, pension) and its deposits / movements / returns pages.
 // Prints a short summary (addresses, field names, values that look like balances / dates / returns).
 // Nothing is saved besides those files, and nothing is sent anywhere. ID and phone are asked here, not stored.
 // Usage on the server:  cd ~/family-budget && sudo docker compose run --rm -it sync node src/cli/probe-clal.js
@@ -31,8 +32,16 @@ const snap = async (page, name) => {
 
 // every JSON answer from Clal's own servers
 const seen = [];
+let files = 0;
 const watch = (page) => page.on('response', async (r) => {
   try {
+    const type = r.headers()['content-type'] || '';
+    if (/pdf|excel|spreadsheet|octet-stream/.test(type)) {
+      const f = path.join(OUT, `file-${++files}${/pdf/.test(type) ? '.pdf' : /excel|spreadsheet/.test(type) ? '.xlsx' : '.bin'}`);
+      fs.writeFileSync(f, await r.buffer());
+      console.log(`   📄 ${path.basename(f)} (${new URL(r.url()).pathname})`);
+      return;
+    }
     const u = new URL(r.url());
     if (!(/clal/i.test(u.host) || u.host === new URL(BASE).host) || !/json/.test(r.headers()['content-type'] || '')) return;
     seen.push({ method: r.request().method(), host: u.host, path: u.pathname, params: [...u.searchParams.keys()], status: r.status(), body: await r.json() });
@@ -142,13 +151,43 @@ try {
   await snap(page, 'portfolio-tracks');
   fs.writeFileSync(path.join(OUT, 'portfolio-tracks.txt'), await page.evaluate(() => document.body.innerText));
 
-  // one product's own page ("קרן השתלמות ›"): returns, deposits, fees usually live there
-  console.log('5) עמוד מוצר אחד');
-  if (await clickText(page, /^קרן השתלמות/, { optional: true })) {
-    await page.waitForNetworkIdle({ idleTime: 2000, timeout: 45000 }).catch(() => {});
-    await sleep(2500);
-    await snap(page, 'product');
-    fs.writeFileSync(path.join(OUT, 'product.txt'), await page.evaluate(() => document.body.innerText));
+  // each product's own page, and its deposits / movements: where Clal keeps what was deposited and what was earned
+  console.log('5) עמודי המוצרים וההפקדות');
+  // the n-th smallest visible element whose text matches – clicked (or its link / button)
+  const clickNth = (re, n) => page.evaluate((src, k) => {
+    const r = new RegExp(src);
+    const els = [...document.querySelectorAll('body *')].filter((el) => {
+      const t = (el.innerText || '').trim();
+      const b = el.getBoundingClientRect();
+      return b.width && b.height && t.length < 40 && r.test(t) && ![...el.children].some((c) => r.test((c.innerText || '').trim()));
+    });
+    const el = els[k];
+    if (!el) return false;
+    el.scrollIntoView({ block: 'center' });
+    (el.closest('a,button,[role=button],[onclick]') || el).click();
+    return true;
+  }, re.source, n);
+  const settle = async () => { await page.waitForNetworkIdle({ idleTime: 2000, timeout: 45000 }).catch(() => {}); await sleep(2500); };
+  for (const [label, re] of [['study', /^קרן השתלמות/], ['pension', /^קרן פנסיה/]]) {
+    for (let n = 0; n < 2; n++) {
+      await page.goto(`${BASE}/portfolio/`, { waitUntil: 'networkidle2', timeout: 60000 }).catch(() => {});
+      await settle();
+      if (!(await clickNth(re, n))) break;
+      await settle();
+      const tag = `${label}${n + 1}`;
+      console.log(`   ${tag}: ${page.url()}`);
+      await snap(page, tag);
+      fs.writeFileSync(path.join(OUT, `${tag}.txt`), await page.evaluate(() => document.body.innerText));
+      let k = 0;
+      for (const want of ['הפקדות', 'תנועות', 'פירוט', 'רווח', 'תשואה']) {
+        if (!(await clickNth(new RegExp(`^(?!רישום)[^\\n]*${want}`), 0))) continue;
+        await settle();
+        const t2 = `${tag}-${++k}-${want}`;
+        console.log(`     ${t2}: ${page.url()}`);
+        await snap(page, t2);
+        fs.writeFileSync(path.join(OUT, `${t2}.txt`), await page.evaluate(() => document.body.innerText));
+      }
+    }
   }
 } catch (e) {
   console.log(`❌ ${e?.message || e}`);
