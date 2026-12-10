@@ -702,3 +702,14 @@ details.more-names[open] > summary { display: none; }
 .sav-sub { display: block; margin-top: 2px; }
 .sav-note { font-size: 12px; margin: 0 6px 14px; }
 .nowrap { white-space: nowrap; }
+.sav-dep { margin: -2px 4px 8px; font-size: 13px; }
+.sav-dep summary { color: var(--brand); font-weight: 700; cursor: pointer; list-style: none; padding: 2px 0 6px; }
+.sav-dep summary::-webkit-details-marker { display: none; }
+.sav-dep[open] summary { margin-bottom: 4px; }
+.dep-bar { height: 10px; border-radius: 99px; background: #3cb878; overflow: hidden; margin: 4px 0 8px; }
+.dep-bar i { display: block; height: 100%; background: var(--brand); }
+.dep-legend { display: flex; justify-content: space-between; gap: 8px; padding: 4px; font-weight: 700; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 99px; margin-inline-end: 6px; }
+.dot.in { background: var(--brand); } .dot.gr { background: #3cb878; }
+.dep-note { font-size: 11.5px; padding: 2px 4px 6px; }
+.sav-dep .brow.sub { padding: 4px; font-size: 13px; }

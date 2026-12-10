@@ -1375,3 +1375,35 @@ test('Clal savings: accounts at ₪0 are left out, and the active tracks line up
   // nothing known about what they are: a neutral name
   assert.equal(items[0].title, 'קופת חיסכון');
 });
+
+test('Clal deposits: pension years and transfers vs the balance; a study fund that moved in; a list that does not add up', async () => {
+  const { pensionDeposits, fundDeposits, depositsSummary } = await import('../src/clal.js');
+  const yr = (y, t) => ({ BeginYear: String(y), Total: String(t), TransactionsData: { DepositingPerMonthList: [
+    { SalaryDate: `01/${y}`, TigmulimAmit: String(t * 0.3), TigmulimMaasik: String(t * 0.3), Compensation: String(t * 0.4), Total: String(t) }, { SalaryDate: '', Total: String(t) }] } });
+  const p = pensionDeposits({
+    Proceeds: { Total: '852,035.01' },
+    TransactionFromAnotherFunds: [{ TransDate: '11/09/2024', FundName: 'מגדל', Sum: ' 5,135.00' }, { TransDate: '07/03/2021', FundName: 'מגדל', Sum: '11,028.00' }],
+    NDepositingList: [[2016, 42019.16], [2017, 47497], [2018, 48545], [2019, 48737], [2020, 51251], [2021, 43260], [2022, 51912], [2023, 57860], [2024, 56261], [2025, 64318], [2026, 50409]].map(([y, t]) => yr(y, t)),
+  });
+  const s = depositsSummary(p, 852035.01);
+  assert.equal(s.since, '2016');
+  assert.equal(Math.round(s.deposits), 562069);
+  assert.equal(Math.round(s.employee), Math.round(562069.16 * 0.3)); // the total row isn't counted as a month
+  assert.equal(Math.round(s.moneyIn), 578232);
+  assert.equal(Math.round(s.growth), 273803);
+  assert.equal(s.adds_up, true);
+  // more came in than the balance by far: no number
+  assert.equal(depositsSummary(pensionDeposits({ Proceeds: { Total: '405,725' }, TransactionFromAnotherFunds: [{ Sum: '504,528' }], NDepositingList: [yr(2021, 221950)] }), 405725).adds_up, false);
+  // a study fund that came in a transfer: deposits / transfers in; moves between tracks don't count
+  const f = fundDeposits({ TransactionsTab: { BalanceSum: '261,855.44', TransactionsList: [
+    { Year: '2024', Sum: '127199.16', TransactionsData: { GetFundTransPerYearList: [
+      { TransactionDate: '04/08/24', TransactionDescription: 'העברה מקופה אחרת קרן', TotalSum: '118619.16' },
+      { TransactionDate: '05/11/24', TransactionDescription: 'הפקדה', TotalSumEmployee: '1,072.50', TotalSumEmployer: '3,217.50', TotalSum: '4290' },
+      { TransactionDescription: 'Total', TotalSum: '127199.16' }] } },
+    { Year: '2026', Sum: '1', TransactionsData: { GetFundTransPerYearList: [
+      { TransactionDate: '20/02/26', TransactionDescription: 'העברה ממסלול אחר', TotalSum: '50000' },
+      { TransactionDate: '20/02/26', TransactionDescription: 'העברה למסלול אחר', TotalSum: '-50000' }] } },
+    { Sum: '248186' }] } });
+  const fs2 = depositsSummary(f, 261855.44);
+  assert.deepEqual([fs2.since, fs2.movedIn, fs2.deposits, fs2.employee, fs2.transfersIn, fs2.transfersOut], ['2024-08-04', true, 4290, 1072.5, 118619.16, 0]);
+});

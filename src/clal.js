@@ -16,6 +16,11 @@ const WANT = {
   gemelTracks: /\/GetGemelActiveInvestmentTracks$/i,
   lifeTracks: /\/GetLifeInvestmentTracks$/i,
 };
+// Each product's own page: its deposits, year by year (kept as lists – one answer per product)
+const WANT_LIST = {
+  funds: /\/GetFundationsData$/i, // study / provident funds
+  pensions: /\/GetPensionPolicy$/i,
+};
 
 /** "852,035.01" / " 852,035.01" / 852035.01 → 852035.01 */
 export const num = (v) => {
@@ -33,6 +38,99 @@ const first = (o, re) => {
   for (const [k, v] of Object.entries(o || {})) if (re.test(k) && v !== null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
   return null;
 };
+
+const near = (a, b) => a !== null && b !== null && Math.abs(a - b) < 1;
+const sum = (list, f) => list.reduce((a, x) => a + (typeof f === 'function' ? f(x) : num(x[f]) || 0), 0);
+const r2 = (x) => Math.round(x * 100) / 100;
+
+/**
+ * A study / provident fund's page (GetFundationsData): deposits year by year, transfers in and out, and
+ * Clal's statement for the current year (opening balance, deposits, profits, fees, closing).
+ */
+export function fundDeposits(f) {
+  const years = [];
+  for (const g of f?.TransactionsTab?.TransactionsList || []) {
+    if (!g?.Year) continue;
+    const rows = (g.TransactionsData?.GetFundTransPerYearList || []).filter((r) => r && typeof r === 'object'
+      && !/^(total|סה"?כ)$/i.test(String(r.TransactionDescription || '').trim()));
+    const y = { year: String(g.Year), total: num(g.Sum), deposits: 0, employee: 0, employer: 0, transfersIn: 0, transfersOut: 0, other: 0, from: null, to: null };
+    for (const r of rows) {
+      const d = String(r.TransactionDescription || '');
+      const t = num(r.TotalSum) || 0;
+      if (/מסלול/.test(d)) continue; // between tracks in the same fund – the same money
+      if (/הפקדה/.test(d)) {
+        y.deposits += t;
+        y.employee += (num(r.TotalSumEmployee) || 0) + (num(r.TotalSumSelfEmployed) || 0);
+        y.employer += (num(r.TotalSumEmployer) || 0) + (num(r.TotalSumCompensation) || 0);
+      } else if (/העברה\s+מ/.test(d)) y.transfersIn += t;
+      else if (/העברה\s+ל|משיכה|פדיון/.test(d)) y.transfersOut += Math.abs(t);
+      else y.other += t;
+      const dt = isoDate(String(r.TransactionDate || '').replace(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/, '$1/$2/20$3'));
+      if (dt) { if (!y.from || dt < y.from) y.from = dt; if (!y.to || dt > y.to) y.to = dt; }
+    }
+    for (const k of ['deposits', 'employee', 'employer', 'transfersIn', 'transfersOut', 'other']) y[k] = r2(y[k]);
+    years.push(y);
+  }
+  years.sort((a, b) => a.year.localeCompare(b.year));
+  const dm = f?.DeposMonthlyBalance;
+  const statement = dm?.DeposMonthlyList?.length ? {
+    from: isoDate(dm.StartYear), to: isoDate(dm.EndYear),
+    rows: dm.DeposMonthlyList.map((x) => ({
+      title: String(x.Title || '').trim(), total: num(x.Total) || 0,
+      employee: (num(x.Member) || 0) + (num(x.SelfEmployed) || 0), employer: num(x.Employer) || 0, compensation: num(x.Compensation) || 0,
+    })),
+  } : null;
+  const fees = (f?.DmeiNihulTab || []).map((x) => ({ title: String(x.Title || x.InfoType || '').trim(), amount: num(x.Amount), percent: num(x.Percent) }));
+  return { kind: 'fund', balance: num(f?.TransactionsTab?.BalanceSum), years, statement, fees };
+}
+
+/** A pension fund's page (GetPensionPolicy): deposits year by year (since joining), transfers from other funds. */
+export function pensionDeposits(p) {
+  const years = (p?.NDepositingList || []).map((g) => {
+    const total = num(g.Total) || 0;
+    let months = (g.TransactionsData?.DepositingPerMonthList || []).filter((r) => r && /\d{1,2}\/\d{4}/.test(String(r.SalaryDate || '')));
+    // the list can end with a row of the year's total – without it the months add up to the total
+    if (!near(sum(months, 'Total'), total) && near(sum(months, 'Total') - total, total)) {
+      const rows = months.filter((r) => near(num(r.Total), total));
+      const top = rows.find((r) => num(r.TigmulimAmit) === null) || rows.at(-1);
+      if (top) months = months.filter((r) => r !== top);
+    }
+    const split = near(sum(months, 'Total'), total);
+    return {
+      year: String(g.BeginYear || ''), deposits: r2(total), months: months.length,
+      employee: split ? r2(sum(months, 'TigmulimAmit')) : null,
+      employer: split ? r2(sum(months, (r) => (num(r.TigmulimMaasik) || 0) + (num(r.Compensation) || 0))) : null,
+    };
+  }).sort((a, b) => a.year.localeCompare(b.year));
+  const transfers = (p?.TransactionFromAnotherFunds || []).map((t) => ({ date: isoDate(t.TransDate), fund: String(t.FundName || '').trim(), sum: num(t.Sum) || 0 }));
+  const src = p?.Proceeds || {};
+  return {
+    kind: 'pension', balance: num(src.Total ?? p?.PolicyDetails?.BalanceTotal), years, transfers,
+    bySource: { employee: num(src.Employe), employer: num(src.Employer), compensation: num(src.Compesation) },
+  };
+}
+
+/** Money in vs growth: deposits + transfers in − transfers out, and what the balance has beyond it. */
+export function depositsSummary(d, balance) {
+  if (!d || !d.years.length) return null;
+  const deposits = sum(d.years, 'deposits');
+  const employee = d.years.every((y) => y.employee !== null) ? sum(d.years, 'employee') : null;
+  const employer = d.years.every((y) => y.employer !== null) ? sum(d.years, 'employer') : null;
+  const transfersIn = d.kind === 'pension' ? sum(d.transfers, 'sum') : sum(d.years, 'transfersIn');
+  const transfersOut = d.kind === 'pension' ? 0 : sum(d.years, 'transfersOut');
+  const moneyIn = deposits + transfersIn - transfersOut;
+  const growth = balance - moneyIn;
+  // when the money came in a transfer, the history starts there ("since it moved to Clal")
+  const first = d.years[0];
+  const movedIn = d.kind === 'fund' ? first.transfersIn > 0 : false;
+  return {
+    since: d.kind === 'fund' ? (first.from || first.year) : first.year, movedIn,
+    deposits: r2(deposits), employee: employee === null ? null : r2(employee), employer: employer === null ? null : r2(employer),
+    transfersIn: r2(transfersIn), transfersOut: r2(transfersOut), moneyIn: r2(moneyIn), growth: r2(growth),
+    // more money in than the balance by a lot: something in Clal's list isn't what it looks like – no number
+    adds_up: growth > -0.15 * Math.max(balance, 1),
+  };
+}
 
 /**
  * Clal's answers → [{ kind, title, company, plan, track, balance, asOf, ref }]
@@ -89,6 +187,15 @@ export function parseClal(raw) {
       track: tracksOf(lTracks, i), balance, asOf: isoDate(l.ValueDate), ref: l.ProductNumber || null,
     });
   });
+  // each product's deposits, from its own page – matched by its balance
+  const funds = (raw?.funds || []).map(fundDeposits);
+  const pensions = (raw?.pensions || []).map(pensionDeposits);
+  for (const x of out) {
+    const pool = x.kind === 'pension' ? pensions : funds;
+    const d = pool.find((y) => near(y.balance, x.balance));
+    if (!d) continue;
+    x.deposits = { ...d, summary: depositsSummary(d, x.balance) };
+  }
   return out;
 }
 
@@ -107,6 +214,16 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
     page.on('response', async (r) => {
       try {
         const path = new URL(r.url()).pathname;
+        const listKey = Object.keys(WANT_LIST).find((k) => WANT_LIST[k].test(path));
+        if (listKey && r.status() === 200) {
+          const body = await r.json();
+          if (body && body.IsSuccess !== false) {
+            const list = (got[listKey] ||= []);
+            const same = list.findIndex((x) => JSON.stringify(x) === JSON.stringify(body));
+            if (same < 0) list.push(body);
+          }
+          return;
+        }
         const key = Object.keys(WANT).find((k) => WANT[k].test(path));
         if (!key || r.status() !== 200) return;
         const body = await r.json();
@@ -191,6 +308,39 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
     for (let i = 0; i < 20 && !(got.home && got.daily); i++) await sleep(1000);
     await page.waitForNetworkIdle({ idleTime: 1500, timeout: 20000 }).catch(() => {});
     if (!got.home) { await shot('no-data'); return { ok: false, message: 'נכנסנו לכלל, אבל הנתונים לא הגיעו. נסו שוב בעוד כמה דקות.' }; }
+    // each product's own page (its deposits): back to the portfolio, open the n-th card of each kind.
+    // Best effort – the balances are already in hand.
+    const home = got.home;
+    const counts = [
+      [/^(קרן השתלמות|קופת גמל|קופת תגמולים)/, Math.min(8, (got.daily?.GemelDailyBalanceData?.Items?.length ?? 0) || 4)],
+      [/^קרן פנסיה/, Math.min(4, (home.PortfolioDataPensionFundation || []).length)],
+    ];
+    const clickNth = (re, n) => page.evaluate((src, k) => {
+      const rx = new RegExp(src);
+      const els = [...document.querySelectorAll('body *')].filter((el) => {
+        const t = (el.innerText || '').trim();
+        const b = el.getBoundingClientRect();
+        return b.width && b.height && t.length < 40 && rx.test(t) && ![...el.children].some((c) => rx.test((c.innerText || '').trim()));
+      });
+      const el = els[k];
+      if (!el) return false;
+      el.scrollIntoView({ block: 'center' });
+      (el.closest('a,button,[role=button],[onclick]') || el).click();
+      return true;
+    }, re.source, n);
+    const started = Date.now();
+    for (const [re, max] of counts) {
+      for (let n = 0; n < max && Date.now() - started < 4 * 60 * 1000; n++) {
+        try {
+          await page.goto(`${BASE}/portfolio/`, { waitUntil: 'networkidle2' }).catch(() => {});
+          await page.waitForNetworkIdle({ idleTime: 1500, timeout: 30000 }).catch(() => {});
+          if (!(await clickNth(re, n))) break;
+          await page.waitForNetworkIdle({ idleTime: 2000, timeout: 30000 }).catch(() => {});
+          await sleep(1500);
+        } catch (e) { log(`product page ${n}: ${e.message}`); }
+      }
+    }
+    log(`deposits pages: ${got.funds?.length || 0} funds, ${got.pensions?.length || 0} pensions`);
     return { ok: true, message: 'עודכן מכלל', raw: got };
   } catch (e) {
     if (/ERR_|net::|ENOTFOUND|ECONN/i.test(e.message)) return { ok: false, message: 'אין חיבור לאתר של כלל כרגע. נסו שוב בעוד כמה דקות.' };

@@ -604,6 +604,33 @@ function savingsChart(history) {
     <div class="sav-chart-x muted"><span>${dmy(pts[0].at)}</span><span>${dmy(pts.at(-1).at)}</span></div>`;
 }
 
+/** "הפקדות מול רווחים" of one product: what went in (deposits, transfers) and what the balance has beyond it */
+function depositsBlock(x) {
+  const d = x.deposits;
+  if (!d) return '';
+  const s = d.summary;
+  const since = s ? (/^\d{4}-/.test(s.since) ? dmy(s.since) : s.since) : '';
+  const sub = (label, v, cls = '') => (v ? `<div class="brow sub"><span>${label}</span><b class="num ${cls}">${ils(v)}</b></div>` : '');
+  let head = '';
+  if (s && s.adds_up) {
+    const inPct = Math.max(0, Math.min(100, (s.moneyIn / x.balance) * 100));
+    head = `<div class="dep-bar" aria-hidden="true"><i style="width:${inPct.toFixed(1)}%"></i></div>
+      <div class="dep-legend"><span><b class="dot in"></b>${s.movedIn ? `נכנס מאז שהכסף עבר לכלל (${since})` : `הופקד מאז ${since}`}</span><b class="num">${ils(s.moneyIn)}</b></div>
+      ${sub(`הפקדות${s.employee !== null ? ` <small class="muted">ממך ${ils(s.employee)} · מהמעסיק ${ils(s.employer)}</small>` : ''}`, s.deposits)}
+      ${sub('העברות מקופות אחרות', s.transfersIn)}
+      ${s.transfersOut ? `<div class="brow sub"><span>העברות החוצה</span><b class="num">−${ils(s.transfersOut)}</b></div>` : ''}
+      <div class="dep-legend"><span><b class="dot gr"></b>${s.growth >= 0 ? 'רווח' : 'הפסד'} – מה שיש ביתרה מעבר לזה</span><b class="num ${s.growth >= 0 ? 'pos' : 'neg'}">${signedIls(s.growth)}</b></div>
+      <div class="muted dep-note">${x.kind === 'pension' ? 'אחרי דמי ניהול ועלות הביטוחים שבקרן (חלק מכל הפקדה משלם עליהם).' : 'אחרי דמי ניהול.'}${s.movedIn ? ' מה שהכסף הרוויח לפני שעבר לכלל נכלל בסכום שעבר.' : ''}</div>`;
+  } else if (s) {
+    head = '<div class="muted dep-note">הסכומים שכלל מציגים כאן לא מסתדרים עם היתרה (ההעברות גדולות ממנה) – לכן לא מוצג חישוב. הפירוט למטה.</div>';
+  }
+  const years = d.years.length ? `<div class="sav-title">לפי שנים</div>${d.years.slice().reverse().map((y) => `<div class="brow sub"><span>${esc(y.year)}${y.transfersIn ? ` <small class="muted">+ העברה ${ils(y.transfersIn)}</small>` : ''}</span><b class="num">${ils(y.deposits)}</b></div>`).join('')}` : '';
+  const transfers = d.transfers?.length ? `<div class="sav-title">העברות מקופות אחרות</div>${d.transfers.map((t) => `<div class="brow sub"><span>${t.date ? dmy(t.date) : ''} ${esc(t.fund)}</span><b class="num">${ils(t.sum)}</b></div>`).join('')}` : '';
+  const st = d.statement ? `<div class="sav-title">השנה הנוכחית לפי כלל${d.statement.to ? ` <small class="muted">עד ${dmy(d.statement.to)}</small>` : ''}</div>${d.statement.rows.filter((r) => Math.abs(r.total) >= 1).map((r) => `<div class="brow sub"><span>${esc(r.title)}</span><b class="num ${r.total < 0 ? 'neg' : ''}">${r.total < 0 ? '−' : ''}${ils(r.total)}</b></div>`).join('')}` : '';
+  const fees = d.fees?.filter((f) => f.amount).map((f) => `<div class="brow sub"><span>דמי ניהול השנה${f.percent ? ` <small class="muted">${f.percent}%</small>` : ''}</span><b class="num">${ils(f.amount)}</b></div>`).join('') || '';
+  return `<details class="sav-dep"><summary>הפקדות מול רווחים ‹</summary>${head}${st}${fees}${years}${transfers}</details>`;
+}
+
 async function screenSavings() {
   clearTimeout(savingsTimer);
   const v = await api('/api/funds');
@@ -613,7 +640,7 @@ async function screenSavings() {
     return `<div class="brow sav-item">
         <span>${SAV_ICON[x.kind] || '💰'} ${esc(x.title)}${x.track ? `<small class="muted"> · ${esc(x.track)}</small>` : ''}
           <small class="muted sav-sub">${x.ref ? `<span dir="ltr">${esc(x.ref)}</span> · ` : ''}${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
-        <b class="num">${ils(x.balance)}</b></div>`;
+        <b class="num">${ils(x.balance)}</b></div>${depositsBlock(x)}`;
   }).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן</div>';
   $app.innerHTML = `
     <div class="card sav-head">
