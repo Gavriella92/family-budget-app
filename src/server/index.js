@@ -32,6 +32,7 @@ const STARTED = new Date().toISOString();
 const pool = createPool();
 await migrate(pool);
 cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
+import('../dups.js').then(({ tidyChecks }) => tidyChecks(pool)).catch((e) => console.error('dup checks tidy', e.message));
 // a bank line written over by a later month's charge (same reference number) goes back to its own date
 (async () => {
   const { repairRepeatedRefs } = await import('../sync.js');

@@ -1221,7 +1221,7 @@ test('two bank lines with one reference number on the same day (card bills) keep
   assert.deepEqual(after, before);
 });
 
-import { detectDuplicates, openChecks, answerCheck } from '../src/dups.js';
+import { detectDuplicates, openChecks, answerCheck, tidyChecks } from '../src/dups.js';
 test('double charge: one question per group of alike charges, none about refunds', { skip: !url }, async () => {
   await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
   const max = { id: 'max', company: 'max', kind: 'card' };
@@ -1271,4 +1271,23 @@ test('double charge: one question per group of alike charges, none about refunds
   open = await openChecks(pool);
   assert.equal(open.length, 1);
   assert.equal(open[0].count, 6);
+});
+
+test('questions left by the earlier version are tidied without a sync: refunds closed, pairs of one group folded', { skip: !url }, async () => {
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const max = { id: 'max', company: 'max', kind: 'card' };
+  const day = new Date(Date.now() - 2 * 864e5).toISOString();
+  const line = (id, amount) => txn({ description: 'מוחמד חמדאן', chargedAmount: amount, originalAmount: amount, date: day, processedDate: day, identifier: id });
+  await storeScrapeResult(pool, max, { accounts: [{ accountNumber: '1927', txns: [...Array(8)].map((_, i) => line(`r${i}`, 299)).concat([...Array(3)].map((_, i) => line(`c${i}`, -50))) }] });
+  const r = (await pool.query(`SELECT id FROM transactions WHERE charged_amount=299 ORDER BY id`)).rows.map((x) => x.id);
+  const c = (await pool.query(`SELECT id FROM transactions WHERE charged_amount=-50 ORDER BY id`)).rows.map((x) => x.id);
+  for (const ids of [r, c]) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    await pool.query(`INSERT INTO dup_checks (kind, a_id, b_id) VALUES ('double', $1, $2)`, [ids[i], ids[j]]);
+  }
+  assert.equal((await pool.query(`SELECT 1 FROM dup_checks WHERE status='open'`)).rowCount, 28 + 3);
+  const open = await openChecks(pool);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].count, 3);
+  await tidyChecks(pool);
+  assert.equal((await openChecks(pool)).length, 1);
 });

@@ -95,18 +95,56 @@ export async function detectDuplicates(pool) {
        ON CONFLICT (a_id, b_id) DO NOTHING RETURNING id`, [first.id, last.id, ids]);
     if (r.rowCount) fresh.push({ id: r.rows[0].id, a: first, b: last, count: g.length });
   }
-  // open "double" questions about refunds (asked by an earlier version): nothing to check
-  await pool.query(
-    `UPDATE dup_checks d SET status='different' FROM transactions a, transactions b
-      WHERE d.kind='double' AND d.status='open' AND a.id=d.a_id AND b.id=d.b_id
-        AND (COALESCE(NULLIF(a.charged_amount, 0), a.original_amount) > 0 OR COALESCE(NULLIF(b.charged_amount, 0), b.original_amount) > 0)`);
+  await tidyChecks(pool);
   return fresh;
 }
 
 const SIDE = (x) => `json_build_object('id', ${x}.id, 'description', ${x}.description, 'amount', abs(COALESCE(NULLIF(${x}.charged_amount, 0), ${x}.original_amount))::float,
   'txn_date', ${x}.txn_date, 'status', ${x}.status, 'provider', ${x}.provider, 'account_number', ${x}.account_number)`;
 
+/**
+ * Open "double" questions left by the earlier version (one per pair): none about refunds, and one
+ * per group – pairs that share a line are one group. Runs at startup and before the list is shown,
+ * so the count in לסיווג is right without waiting for a sync.
+ */
+export async function tidyChecks(pool) {
+  await pool.query(
+    `UPDATE dup_checks d SET status='different' FROM transactions a, transactions b
+      WHERE d.kind='double' AND d.status='open' AND a.id=d.a_id AND b.id=d.b_id
+        AND (COALESCE(NULLIF(a.charged_amount, 0), a.original_amount) > 0 OR COALESCE(NULLIF(b.charged_amount, 0), b.original_amount) > 0)`);
+  const open = (await pool.query(
+    `SELECT d.id, d.a_id, d.b_id, d.member_ids FROM dup_checks d WHERE d.kind='double' AND d.status='open' ORDER BY d.id`)).rows;
+  if (open.length < 2) return;
+  const parent = new Map();
+  const find = (x) => { if (!parent.has(x)) parent.set(x, x); while (parent.get(x) !== x) x = parent.get(x); return x; };
+  const lines = (c) => (c.member_ids?.length ? c.member_ids : [c.a_id, c.b_id]).map(Number);
+  for (const c of open) {
+    const [h, ...t] = lines(c).concat(Number(c.a_id), Number(c.b_id));
+    for (const x of t) { const ra = find(h); const rb = find(x); if (ra !== rb) parent.set(rb, ra); }
+  }
+  const groups = new Map();
+  for (const c of open) {
+    const r = find(Number(c.a_id));
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(c);
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const ids = [...new Set(g.flatMap((c) => lines(c).concat(Number(c.a_id), Number(c.b_id))))];
+    const txs = (await pool.query('SELECT id, txn_date FROM transactions WHERE id = ANY($1::bigint[]) ORDER BY txn_date, id', [ids])).rows;
+    if (txs.length < 2) continue;
+    const [keep, ...rest] = g;
+    await pool.query('DELETE FROM dup_checks WHERE id = ANY($1::int[])', [rest.map((c) => c.id)]);
+    await pool.query(
+      `UPDATE dup_checks SET member_ids=$2, a_id=$3, b_id=$4 WHERE id=$1
+         AND NOT EXISTS (SELECT 1 FROM dup_checks o WHERE o.a_id=$3 AND o.b_id=$4 AND o.id <> $1)`,
+      [keep.id, txs.map((x) => x.id), txs[0].id, txs[txs.length - 1].id]);
+    await pool.query('UPDATE dup_checks SET member_ids=$2 WHERE id=$1', [keep.id, txs.map((x) => x.id)]);
+  }
+}
+
 export async function openChecks(pool) {
+  await tidyChecks(pool);
   return (await pool.query(
     `SELECT d.id, d.kind, COALESCE(cardinality(d.member_ids), 2) AS count, ${SIDE('a')} AS a, ${SIDE('b')} AS b
        FROM dup_checks d JOIN transactions a ON a.id = d.a_id JOIN transactions b ON b.id = d.b_id
