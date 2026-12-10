@@ -203,7 +203,7 @@ export function parseClal(raw) {
  * Logs in (ID + mobile, then the SMS code from askCode) and collects the portfolio answers.
  * askCode(attempt) → Promise<string> ('' gives up). Returns { ok, message, raw }; message is in Hebrew.
  */
-export async function fetchClal(login, { askCode, log = () => {}, profile = `clal-${login.id}` }) {
+export async function fetchClal(login, { askCode, log = () => {}, progress = () => {}, profile = `clal-${login.id}` }) {
   const browser = await launchBrowser(profile);
   const got = {};
   try {
@@ -256,11 +256,12 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
       }
       return false;
     };
+    const until = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(400)) if (await cond()) return true; return false; };
     const type = async (h, text) => { await h.click({ clickCount: 3 }); await h.type(String(text), { delay: 60 }); };
     const inPortfolio = async () => /portfolio/.test(page.url()) && /סה"כ צבירה|יתרה צבורה|יתרה/.test(await page.evaluate(() => document.body?.innerText || ''));
 
     log('opening the portfolio');
-    await page.goto(`${BASE}/portfolio/`, { waitUntil: 'networkidle2' }).catch(() => {});
+    await page.goto(`${BASE}/portfolio/`, { waitUntil: 'networkidle2', timeout: 45000 }).catch(() => {});
     await sleep(2500);
     if (!(await inPortfolio())) {
       // not remembered – log in
@@ -298,7 +299,8 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
       if (!entered) { await shot('code'); return { ok: false, message: 'הכניסה לכלל לא הצליחה – הקוד לא התקבל' }; }
     }
     // the portfolio and its tracks
-    await page.waitForNetworkIdle({ idleTime: 1500, timeout: 45000 }).catch(() => {});
+    progress('קורא את היתרות…');
+    await until(() => got.home && got.daily, 30000);
     for (const h of await page.$$('button, a, [role=button]')) {
       if (!(await h.evaluate((el) => /מסלולי ההשקעה שלי/.test(el.innerText || '')))) continue;
       await h.evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -306,7 +308,7 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
       await sleep(1500);
     }
     for (let i = 0; i < 20 && !(got.home && got.daily); i++) await sleep(1000);
-    await page.waitForNetworkIdle({ idleTime: 1500, timeout: 20000 }).catch(() => {});
+    await until(() => got.gemelTracks || got.pensionTracks, 8000);
     if (!got.home) { await shot('no-data'); return { ok: false, message: 'נכנסנו לכלל, אבל הנתונים לא הגיעו. נסו שוב בעוד כמה דקות.' }; }
     // each product's own page (its deposits): back to the portfolio, open the n-th card of each kind.
     // Best effort – the balances are already in hand.
@@ -328,15 +330,21 @@ export async function fetchClal(login, { askCode, log = () => {}, profile = `cla
       (el.closest('a,button,[role=button],[onclick]') || el).click();
       return true;
     }, re.source, n);
+    // Clal's site never goes quiet (it keeps loading things in the background), so no "wait for the network":
+    // wait for the cards, click, wait for that product's answer – each step with a short limit.
+    const pages = () => (got.funds?.length || 0) + (got.pensions?.length || 0);
+    const total = counts.reduce((a, [, m]) => a + m, 0);
     const started = Date.now();
+    let done = 0;
     for (const [re, max] of counts) {
-      for (let n = 0; n < max && Date.now() - started < 4 * 60 * 1000; n++) {
+      for (let n = 0; n < max && Date.now() - started < 3 * 60 * 1000; n++) {
         try {
-          await page.goto(`${BASE}/portfolio/`, { waitUntil: 'networkidle2' }).catch(() => {});
-          await page.waitForNetworkIdle({ idleTime: 1500, timeout: 30000 }).catch(() => {});
-          if (!(await clickNth(re, n))) break;
-          await page.waitForNetworkIdle({ idleTime: 2000, timeout: 30000 }).catch(() => {});
-          await sleep(1500);
+          progress(`קורא את ההפקדות (${++done}/${total})…`);
+          const before = pages();
+          await page.goto(`${BASE}/portfolio/`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          if (!(await until(() => clickNth(re, n).catch(() => false), 15000))) break; // no such card
+          await until(() => pages() > before, 20000);
+          await sleep(500);
         } catch (e) { log(`product page ${n}: ${e.message}`); }
       }
     }

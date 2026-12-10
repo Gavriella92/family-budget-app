@@ -1278,15 +1278,20 @@ function startSavingsJob(list) {
     for (const login of list) {
       s.step++; s.label = login.label; s.status = 'starting'; s.attempt = 0; s.message = null; s.early = null;
       try {
-        const r = await fetchClal(login, {
+        // never more than 8 minutes for one login – the page shows why instead of waiting forever
+        let timer;
+        const r = await Promise.race([fetchClal(login, {
           log: (msg) => console.log(`[clal ${login.id}]`, msg),
+          progress: (text) => { if (s.status !== 'need_code') { s.status = 'details'; s.message = text; } },
           askCode: (attempt) => new Promise((resolve) => {
             // the phone already read it from the SMS (and sent it before Clal's page asked)
             if (attempt === 1 && s.early) { const c = s.early; s.early = null; s.attempt = attempt; s.status = 'checking'; resolve(c); return; }
             s.attempt = attempt; s.status = 'need_code'; s.waiting = resolve;
             setTimeout(() => { if (s.waiting === resolve) { s.waiting = null; resolve(''); } }, 5 * 60 * 1000);
           }),
-        });
+        }), new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, message: 'כלל לא סיימו לענות בזמן. נסו שוב.' }), 8 * 60 * 1000); })]);
+        clearTimeout(timer);
+        s.message = null;
         if (r.ok) {
           s.status = 'saving';
           const { items } = await saveSnapshot(pool, login.id, r.raw);

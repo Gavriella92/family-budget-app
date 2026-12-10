@@ -639,7 +639,7 @@ async function screenSavings() {
     const ch = x.prev && Math.abs(x.balance - x.prev.balance) >= 1 ? x.balance - x.prev.balance : null;
     return `<div class="brow sav-item">
         <span>${SAV_ICON[x.kind] || '💰'} ${esc(x.title)}${x.track ? `<small class="muted"> · ${esc(x.track)}</small>` : ''}
-          <small class="muted sav-sub">${x.ref ? `<span dir="ltr">${esc(x.ref)}</span> · ` : ''}${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
+          <small class="muted sav-sub">${x.ref && String(x.ref).length <= 10 ? `<span dir="ltr">${esc(x.ref)}</span> · ` : ''}${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
         <b class="num">${ils(x.balance)}</b></div>${depositsBlock(x)}`;
   }).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן</div>';
   $app.innerHTML = `
@@ -722,7 +722,7 @@ async function savingsJobFlow(login, running = null) {
       document.getElementById('savUpdate')?.removeAttribute('disabled');
       if (st.results?.some((x) => x.ok)) setTimeout(() => { if (location.hash === '#savings') screenSavings(); }, 4000);
     } else {
-      box.innerHTML = `<div class="muted">🔄 ${st.status === 'saving' ? 'שומר…' : st.status === 'checking' ? 'בודק את הקוד…' : 'מתחבר לכלל… (עד דקה)'}${who()}</div>
+      box.innerHTML = `<div class="muted">🔄 ${st.status === 'saving' ? 'שומר…' : st.status === 'details' ? esc(st.message || 'קורא מכלל…') : st.status === 'checking' ? 'בודק את הקוד…' : 'מתחבר לכלל… (עד דקה)'}${who()}</div>
         ${otpApp() && st.ticket && st.status === 'starting' ? '<button class="btn ghost block" type="button" id="savSms">📱 לקרוא את הקוד מה־SMS</button>' : ''}`;
       box.querySelector('#savSms')?.addEventListener('click', () => readSmsInApp(st));
     }
