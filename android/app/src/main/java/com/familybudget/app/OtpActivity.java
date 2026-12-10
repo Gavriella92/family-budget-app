@@ -59,6 +59,7 @@ public class OtpActivity extends Activity {
     private int failures;
     private TextView title;
     private TextView hint;
+    private Button button;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -116,13 +117,26 @@ public class OtpActivity extends Activity {
                     int step = st.optInt("step");
                     if ("ok".equals(status) || "failed".equals(status)) { goBack(); return; }
                     if ("need_code".equals(status) && st.optInt("attempt") > 1) { goBack(); return; } // a wrong code – type it in the app
+                    String who = st.optString("label");
+                    int of = st.optInt("of");
+                    String whose = of > 1 && !who.isEmpty() ? " – " + who + " (" + step + "/" + of + ")" : "";
                     if (step > handledStep && ("starting".equals(status) || "need_code".equals(status))) {
                         handledStep = step;
-                        String who = st.optString("label");
-                        int of = st.optInt("of");
-                        title.setText("מחכים ל־SMS עם הקוד" + (of > 1 && !who.isEmpty() ? " – " + who + " (" + step + "/" + of + ")" : ""));
-                        hint.setText("כשההודעה תגיע, אנדרואיד ישאל אם לתת לאפליקציה לקרוא אותה – לוחצים „אפשר”, והכניסה תמשיך לבד.");
                         if (!listening) listen();
+                    }
+                    if (listening) {
+                        // waiting for this login's SMS
+                        title.setText("מחכים ל־SMS עם הקוד" + whose);
+                        hint.setText("כשההודעה תגיע, אנדרואיד ישאל אם לתת לאפליקציה לקרוא אותה – לוחצים „אפשר”, והכניסה תמשיך לבד.");
+                        button.setText("להקליד בעצמי");
+                    } else {
+                        // the code was read and sent: what the server is doing now – nothing to type
+                        String msg = st.optString("message");
+                        title.setText("נכנסים לכלל" + whose);
+                        hint.setText(!msg.isEmpty() && !"null".equals(msg) ? "✅ " + msg
+                                : "checking".equals(status) ? "✅ הקוד נקרא ונשלח. בודקים אותו…"
+                                : "saving".equals(status) ? "✅ שומר…" : "✅ הקוד נקרא ונשלח. ממשיכים…");
+                        button.setText("לסגור – העדכון ימשיך ברקע");
                     }
                 }
                 ui.postDelayed(this::poll, 1500);
@@ -146,7 +160,9 @@ public class OtpActivity extends Activity {
         if (code == null) { goBack(); return; } // not allowed / no code in it – type it in the app
         final String c = code;
         final int step = handledStep;
+        title.setText("נכנסים לכלל");
         hint.setText("✅ הקוד נקרא ונשלח. ממשיכים…");
+        button.setText("לסגור – העדכון ימשיך ברקע");
         IO.execute(() -> {
             JSONObject r = null;
             try {
@@ -242,7 +258,8 @@ public class OtpActivity extends Activity {
         box.addView(hint);
 
         Button cancel = new Button(this);
-        cancel.setText("להקליד בעצמי");
+        button = cancel;
+        cancel.setText("לסגור – העדכון ימשיך ברקע");
         cancel.setAllCaps(false);
         cancel.setTextColor(Color.parseColor("#3D4166"));
         GradientDrawable b = new GradientDrawable();

@@ -1395,7 +1395,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/funds/ticket')) {
       if (!savingsTicketOk(req.headers['x-otp-ticket'])) return send(res, 401, { error: 'no such update' });
       const st = savingsJobState();
-      const mine = { status: st.status, step: st.step, of: st.of, label: st.label, attempt: st.attempt };
+      const mine = { status: st.status, step: st.step, of: st.of, label: st.label, attempt: st.attempt, message: st.status === 'details' ? st.message : null };
       if (url.pathname === '/api/funds/ticket' && req.method === 'GET') return send(res, 200, mine, { 'Cache-Control': 'no-store' });
       if (url.pathname === '/api/funds/ticket/code' && req.method === 'POST') {
         const r = submitSavingsCode({ ...(await readJson(req)), step: Number(url.searchParams.get('step')) || undefined });

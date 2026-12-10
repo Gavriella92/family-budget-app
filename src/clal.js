@@ -314,7 +314,7 @@ export async function fetchClal(login, { askCode, log = () => {}, progress = () 
     // Best effort – the balances are already in hand.
     const home = got.home;
     const counts = [
-      [/^(קרן השתלמות|קופת גמל|קופת תגמולים)/, Math.min(8, (got.daily?.GemelDailyBalanceData?.Items?.length ?? 0) || 4)],
+      [/^(קרן השתלמות|קופת גמל|קופת תגמולים)/, Math.min(8, (got.daily?.GemelDailyBalanceData?.Items || []).filter((it) => Math.abs(num(it.Balance) || 0) >= 1).length || 4)],
       [/^קרן פנסיה/, Math.min(4, (home.PortfolioDataPensionFundation || []).length)],
     ];
     const clickNth = (re, n) => page.evaluate((src, k) => {
