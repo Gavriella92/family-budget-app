@@ -34,6 +34,9 @@ console.log(`${want.length} תשובות עם הפקדות\n`);
 let i = 0;
 for (const s of want) {
   i++;
+  try { show(s, i); } catch (e) { console.log(`  (לא הצלחתי לקרוא את התשובה הזו: ${e.message})\n`); }
+}
+function show(s, i) {
   const b = s.body;
   const name = b.FundDetails?.FundName || b.PolicyDetails?.FundName || b.FundName || '';
   const bal = num(b.TransactionsTab?.BalanceSum ?? b.Proceeds?.Total ?? b.PolicyDetails?.BalanceTotal);
@@ -47,11 +50,16 @@ for (const s of want) {
 
   // study / provident funds: per group of TransactionsList, its rows (monthly deposits)
   (b.TransactionsTab?.TransactionsList || []).forEach((g, gi) => {
-    const rows = (g.GetFundTransPerYearList || g.TransactionsData || []).filter((r) => r && typeof r === 'object');
+    const list = g.TransactionsData?.GetFundTransPerYearList || g.GetFundTransPerYearList || [];
+    const rows = (Array.isArray(list) ? list : []).filter((r) => r && typeof r === 'object');
+    const kinds = [...new Set(rows.map((r) => String(r.TransactionDescription || '').trim()).filter(Boolean))];
     const sum = (f) => rows.reduce((a, r) => a + num(r[f]), 0);
     const dates = rows.map((r) => r.TransactionDate).filter(Boolean);
-    console.log(`  ▸ קבוצה ${gi}: Sum=${ils(num(g.Sum))} · ${rows.length} שורות ${dates.at(-1) || ''}–${dates[0] || ''} · עובד ${ils(sum('TotalSumEmployee'))} מעביד ${ils(sum('TotalSumEmployer'))} פיצויים ${ils(sum('TotalSumCompensation'))} עצמאי ${ils(sum('TotalSumSelfEmployed'))} סה"כ ${ils(sum('TotalSum'))}`);
+    console.log(`  ▸ ${g.Year || `קבוצה ${gi}`}: Sum=${ils(num(g.Sum))} · ${rows.length} שורות (${kinds.join(', ')}) ${dates.at(-1) || ''}–${dates[0] || ''} · עובד ${ils(sum('TotalSumEmployee'))} מעביד ${ils(sum('TotalSumEmployer'))} פיצויים ${ils(sum('TotalSumCompensation'))} עצמאי ${ils(sum('TotalSumSelfEmployed'))} סה"כ ${ils(sum('TotalSum'))}`);
   });
+  for (const y of b.DeposMonthlyBalance?.DeposMonthlyList || []) {
+    console.log(`  ▸ ${String(y.Title || '').trim()}: עובד ${ils(num(y.Member))} מעביד ${ils(num(y.Employer))} פיצויים ${ils(num(y.Compensation))} סה"כ ${ils(num(y.Total))}`);
+  }
   // pension: deposits per month, by group of NDepositingList
   (b.NDepositingList || []).forEach((g, gi) => {
     const rows = g.TransactionsData?.DepositingPerMonthList || [];
