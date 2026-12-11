@@ -1506,3 +1506,18 @@ test('a study fund that moved between tracks: each month in the tracks it was in
   const yields = new Map([['1350', new Map([[202603, 2]])], ['15426', new Map([[202603, 1]])]]);
   assert.equal(mixYield(mix(202603).mix, yields, 202603), 1.5);
 });
+
+test('a pending line is settled by the card company\'s shop code: other name, a purchase date before the approval (TEMU abroad)', { skip: !url }, async () => {
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const card = { id: 'max', company: 'max', kind: 'card' };
+  const now = new Date(); now.setUTCHours(12, 0, 0, 0);
+  const d = (days) => new Date(now.getTime() - days * 864e5).toISOString();
+  const shop = (code) => ({ merchantData: { merchant: code, address: 'Australia' } });
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5394', txns: [
+    txn({ description: 'PAYPAL *TEMU', chargedAmount: 0, originalAmount: -102.84, status: 'pending', date: d(3), identifier: undefined, rawTransaction: shop('046570') })] }] });
+  // a different shop with the same code would not do: here the final has the code, another name, an earlier date
+  await storeScrapeResult(pool, card, { accounts: [{ accountNumber: '5394', txns: [
+    txn({ description: 'PAYPAL *TEMU 4029357733 AU', chargedAmount: -102.84, originalAmount: -102.84, date: d(4), identifier: 'arn1', rawTransaction: shop('046570') })] }] });
+  const rows = (await pool.query(`SELECT status, excluded FROM transactions WHERE account_number='5394'`)).rows;
+  assert.deepEqual(rows, [{ status: 'completed', excluded: false }]);
+});

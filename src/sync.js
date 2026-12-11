@@ -344,6 +344,12 @@ export function similarMerchant(a, b) {
   return words(b).some((w) => wa.has(w));
 }
 
+/** Max's own code for the shop (raw.merchantData.merchant) – the same on the approval and on the final charge, whatever the name */
+const merchantCode = (r) => {
+  const m = String(r?.raw?.merchantData?.merchant ?? '').trim();
+  return /[1-9]/.test(m) ? m.replace(/^0+/, '') : null;
+};
+
 export async function dropSettledPendings(client, provider, batchKeys = new Set()) {
   const pend = (await client.query(
     `SELECT * FROM transactions WHERE provider=$1 AND status='pending' AND txn_date > now() - interval '60 days' ORDER BY txn_date`,
@@ -361,12 +367,18 @@ export async function dropSettledPendings(client, provider, batchKeys = new Set(
     // the same shop – or a shop name written differently, at exactly the same amount within 3 days
     // a pending line with no name (Max sends some blank): the final charge on the same card, same amount, within 3 days
     const blank = !normDesc(p.description);
+    // the surest sign: the card company's own shop code, the same card and the exact amount, within a week either way
+    // (an online purchase abroad can carry a purchase date before its approval, and another name)
+    const code = merchantCode(p);
+    const sameShop = (c) => code && merchantCode(c) === code && Math.abs(amountOf(c) - pa) < 0.005
+      && Math.abs(new Date(c.txn_date).getTime() - pt) <= 7 * DAY;
     const cands = comp.filter((c) => !used.has(c.id) && c.account_number === p.account_number
-      && (blank
+      && (sameShop(c) || (blank
         ? Math.abs(amountOf(c) - pa) < 0.5 && (new Date(c.txn_date) - pt) >= -DAY && (new Date(c.txn_date) - pt) <= 3 * DAY
         : sameMerchant(c.description, p.description)
-          || (similarMerchant(c.description, p.description) && amountOf(c) === amountOf(p) && Math.abs(new Date(c.txn_date) - new Date(p.txn_date)) <= 3 * DAY)));
+          || (similarMerchant(c.description, p.description) && amountOf(c) === amountOf(p) && Math.abs(new Date(c.txn_date) - new Date(p.txn_date)) <= 3 * DAY))));
     const score = (c) => {
+      if (sameShop(c)) return 0.1 + Math.abs(new Date(c.txn_date).getTime() - pt) / DAY / 100;
       const ca = amountOf(c);
       const diff = pa ? Math.abs(ca - pa) / pa : (ca ? 1 : 0);
       const dt = (new Date(c.txn_date).getTime() - pt) / DAY;
