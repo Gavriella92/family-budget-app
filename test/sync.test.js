@@ -1407,3 +1407,43 @@ test('Clal deposits: pension years and transfers vs the balance; a study fund th
   const fs2 = depositsSummary(f, 261855.44);
   assert.deepEqual([fs2.since, fs2.movedIn, fs2.deposits, fs2.employee, fs2.transfersIn, fs2.transfersOut], ['2024-08-04', true, 4290, 1072.5, 118619.16, 0]);
 });
+
+test('Ministry data: track kinds, 12 months from monthly returns, a pension found by its Clal name, like compared with like', async () => {
+  const { trackKey, fundsOf, findPension, compareTracks } = await import('../src/mof.js');
+  assert.equal(trackKey('הראל השתלמות עוקב מדד S&P 500'), 'sp500');
+  assert.equal(trackKey('כלל פנסיה משלימה מניות סחיר'), 'equity-traded');
+  assert.equal(trackKey('כלל פנסיה מקיפה - מניות'), 'equity');
+  assert.equal(trackKey('הראל אג"ח עד 25% מניות'), null);
+  const rows = [];
+  const add = (id, name, cls, corp, sub, y, from = 202501, to = 202610, extra = {}) => {
+    for (let p = from; p <= to; p = p % 100 === 12 ? p + 89 : p + 1) rows.push({ FUND_ID: id, FUND_NAME: name, FUND_CLASSIFICATION: cls, MANAGING_CORPORATION: corp, SUB_SPECIALIZATION: sub, REPORT_PERIOD: p, MONTHLY_YIELD: y, AVG_ANNUAL_MANAGEMENT_FEE: 0.5, ...extra });
+  };
+  add(1350, 'כלל השתלמות מניות', 'קרנות השתלמות', 'כלל פנסיה וגמל בע"מ', 'מניות', 1, 202501, 202610, { YIELD_TRAILING_5_YRS: 80 });
+  add(2001, 'הראל השתלמות מניות', 'קרנות השתלמות', 'הראל', 'מניות', 2, 202501, 202610, { YIELD_TRAILING_5_YRS: 100 });
+  add(2002, 'מגדל השתלמות מניות', 'קרנות השתלמות', 'מגדל', 'מניות', 0.5, 202501, 202610, { YIELD_TRAILING_5_YRS: 60 });
+  add(2003, 'סגורה השתלמות מניות', 'קרנות השתלמות', 'x', 'מניות', 3, 202501, 202512); // no longer reported
+  add(2004, 'הראל גמל מניות', 'תגמולים ואישית לפיצויים', 'הראל', 'מניות', 3); // another kind of fund
+  add(2005, 'הראל השתלמות S&P 500', 'קרנות השתלמות', 'הראל', 'עוקב מדד s&p 500', 2.5);
+  const { funds } = fundsOf(rows);
+  assert.equal(funds.get('1350').y12, Math.round(((1.01 ** 12) - 1) * 10000) / 100);
+  assert.equal(funds.get('2003').active, false);
+  const pens = [];
+  for (const [id, name, cls, corp] of [[1, 'כלל פנסיה מקיפה - מניות', 'קרנות חדשות', 'כלל פנסיה וגמל בע"מ'], [2, 'כלל פנסיה מקיפה - מניות סחיר', 'קרנות חדשות', 'כלל פנסיה וגמל בע"מ'],
+    [3, 'כלל פנסיה משלימה מניות סחיר', 'קרנות כלליות', 'כלל פנסיה וגמל בע"מ'], [4, 'הראל פנסיה כללית מניות סחיר', 'קרנות כלליות', 'הראל']]) {
+    pens.push({ FUND_ID: id, FUND_NAME: name, FUND_CLASSIFICATION: cls, MANAGING_CORPORATION: corp, REPORT_PERIOD: 202610, MONTHLY_YIELD: 1 });
+  }
+  const pf = fundsOf(pens).funds;
+  assert.equal(findPension(pf, 'כלל פנסיה מניות').id, '1');
+  assert.equal(findPension(pf, 'כלל פנסיה משלימה מניות סחיר').id, '3');
+  const c = compareTracks({ gemel: rows, pension: pens }, [
+    { kind: 'study', fund: '1350', track: 'כלל השתלמות מניות', balance: 261855, whose: 'שחר', myFee: 0.26 },
+    { kind: 'pension', track: 'כלל פנסיה משלימה מניות סחיר', balance: 405725, whose: 'שחר' },
+  ]);
+  const s = c.groups.find((g) => g.me?.id === '1350');
+  assert.equal(s.peers, 3); // the closed one and the provident fund aren't compared
+  assert.equal(s.sortKey, 'y5');
+  assert.deepEqual(s.rank.y5, { place: 2, of: 3 });
+  assert.deepEqual(s.sp500.map((f) => f.id), ['2005']);
+  assert.equal(s.fees.mineYearly, Math.round(261855 * 0.0026));
+  assert.equal(c.groups.find((g) => g.kind === 'pension').me.id, '3');
+});

@@ -719,3 +719,20 @@ details.more-names[open] > summary { display: none; }
 #app.page-wait::before { content: ''; position: fixed; top: 45%; left: 50%; width: 34px; height: 34px; margin: -17px; border-radius: 50%;
   border: 3px solid var(--line); border-top-color: var(--brand); animation: pw-spin .7s linear infinite; z-index: 5; }
 @keyframes pw-spin { to { transform: rotate(360deg); } }
+
+/* ---------- comparing tracks ---------- */
+.cmp-head { padding: 14px 16px; margin-bottom: 12px; } .cmp-head h2 { margin: 6px 0 4px; font-size: 20px; }
+.cmp-card { padding: 14px; margin-bottom: 12px; }
+.cmp-title { font-weight: 800; font-size: 16px; } .cmp-sub { font-size: 12.5px; margin: 2px 0 10px; }
+.cmp-mine { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; background: var(--soft, #f4f6fd); border-radius: 14px; padding: 10px 4px; }
+.cmp-mine small { display: block; color: var(--muted); font-size: 11px; } .cmp-mine b { font-size: 15px; }
+.cmp-ranks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.rk { background: #eef1fb; border-radius: 99px; padding: 3px 10px; font-size: 12.5px; } .rk small { color: var(--muted); }
+.cmp-scroll { overflow-x: auto; margin: 0 -4px; }
+table.cmp { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.cmp th { color: var(--muted); font-weight: 600; text-align: start; padding: 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.cmp td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+table.cmp td.num { white-space: nowrap; direction: ltr; text-align: end; } table.cmp td.k { font-weight: 800; }
+table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
+.tag { background: var(--brand); color: #fff; border-radius: 99px; padding: 0 6px; font-size: 10.5px; font-weight: 700; }
+.cmp-fee { font-size: 12px; margin-top: 10px; line-height: 1.5; }

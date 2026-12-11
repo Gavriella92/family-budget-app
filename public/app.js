@@ -636,6 +636,62 @@ function depositsBlock(x) {
   return `<details class="sav-dep"><summary>הפקדות מול רווחים ‹</summary>${head}${st}${fees}${years}${transfers}</details>`;
 }
 
+// ---------- comparing the tracks with the market (Ministry of Finance data) ----------
+const pct = (x, d = 1) => (x === null || x === undefined ? '—' : `${x > 0 ? '+' : ''}${Number(x).toFixed(d)}%`);
+const feeTxt = (x) => (x === null || x === undefined ? '—' : `${Number(x).toFixed(2)}%`);
+const periodTxt = (p) => (p ? `${String(p).slice(4)}/${String(p).slice(0, 4)}` : '');
+async function screenCompare() {
+  $app.innerHTML = '<div class="loading">טוען את נתוני משרד האוצר… (בפעם הראשונה עד חצי דקה)</div>';
+  let v;
+  try { v = await api('/api/funds/compare'); } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    $app.innerHTML = `<div class="card"><a href="#savings" class="muted">‹ חסכונות</a><div class="empty"><span class="big">📡</span>${esc(e.message)}</div></div>`;
+    return;
+  }
+  const head = `<div class="card cmp-head"><a href="#savings" class="muted">‹ חסכונות</a>
+      <h2>השוואת המסלולים שלכם</h2>
+      <div class="muted">מול כל המסלולים מאותו סוג בחברות האחרות · נתוני משרד האוצר (גמל־נט, פנסיה־נט) נכון ל־${periodTxt(v.period)}</div></div>`;
+  if (v.empty || !v.groups.length) { $app.innerHTML = `${head}<div class="empty">עדיין אין נתונים מכלל – עדכנו קודם בלשונית החסכונות.</div>`; return; }
+  const row = (f, mine, k) => `<tr class="${mine ? 'me' : ''}"><td>${esc(f.name)}${mine ? ' <b class="tag">שלכם</b>' : ''}</td>
+      <td class="num ${k === 'y12' ? 'k' : ''}">${pct(f.y12)}</td><td class="num ${k === 'y3' ? 'k' : ''}">${pct(f.y3, 0)}</td><td class="num ${k === 'y5' ? 'k' : ''}">${pct(f.y5, 0)}</td>
+      <td class="num">${feeTxt(f.fee)}</td></tr>`;
+  const table = (list, me, k) => {
+    const rows = list.some((f) => f.id === me.id) ? list : [...list, me];
+    return `<div class="cmp-scroll"><table class="cmp"><thead><tr><th>מסלול</th><th>12 ח׳</th><th>3 ש׳</th><th>5 ש׳</th><th>ד״נ</th></tr></thead>
+      <tbody>${rows.map((f) => row(f, f.id === me.id, k)).join('')}</tbody></table></div>`;
+  };
+  const rankTxt = (r, label) => (r ? `<span class="rk"><b>${r.place}</b>/${r.of} <small>${label}</small></span>` : '');
+  const cards = v.groups.map((g) => {
+    if (!g.found) {
+      return `<div class="card cmp-card"><div class="cmp-title">${esc(g.track || g.kind)}</div>
+        <div class="muted">לא מצאתי את המסלול הזה בנתוני משרד האוצר${g.kind === 'pension' ? ' (בפנסיה המסלול מזוהה לפי השם)' : ''}.</div></div>`;
+    }
+    const m = g.me;
+    const yearly = g.fees.mineYearly;
+    const feeLine = g.kind === 'pension'
+      ? `דמי ניהול ממוצעים בקרן: ${feeTxt(m.fee)} מהצבירה, ${feeTxt(m.depositFee)} מההפקדה · ממוצע המסלולים מאותו סוג: ${feeTxt(g.fees.peersAvg)} ו־${feeTxt(g.fees.peersDepositAvg)} · קרנות ברירת המחדל (מכרז 2026): כ־0.22% מהצבירה וכ־1% מההפקדה`
+      : `${g.fees.mine ? `אתם משלמים ${feeTxt(g.fees.mine)} מהצבירה${yearly ? ` – כ־${ils(yearly)} בשנה` : ''} · ` : ''}ממוצע בקרן: ${feeTxt(m.fee)} · ממוצע המסלולים מאותו סוג: ${feeTxt(g.fees.peersAvg)}`;
+    return `<div class="card cmp-card">
+      <div class="cmp-title">${esc(m.name)} <small class="muted">(${esc(m.id)})</small></div>
+      <div class="muted cmp-sub">${esc(g.holders.join(', '))} · ${ils(g.balance)} · מסלול ${esc(g.peerKind)}, ${g.peers} מסלולים בהשוואה</div>
+      <div class="cmp-mine">
+        <div><small>מתחילת השנה</small><b class="num">${pct(m.ytd)}</b></div>
+        <div><small>12 חודשים</small><b class="num">${pct(m.y12)}</b></div>
+        <div><small>3 שנים</small><b class="num">${pct(m.y3, 0)}</b></div>
+        <div><small>5 שנים</small><b class="num">${pct(m.y5, 0)}</b></div>
+      </div>
+      <div class="cmp-ranks">${rankTxt(g.rank.y12, '12 ח׳')}${rankTxt(g.rank.y3, '3 ש׳')}${rankTxt(g.rank.y5, '5 ש׳')}${m.sd !== null ? `<span class="rk"><small>סטיית תקן</small> ${Number(m.sd).toFixed(1)}</span>` : ''}</div>
+      ${m.y5 === null && m.y3 === null ? '<div class="muted dep-note">מסלול חדש – אין לו עדיין תשואה ל־3 ול־5 שנים, ההשוואה לפי 12 חודשים.</div>' : ''}
+      <div class="sav-title">המובילים במסלולי ${esc(g.peerKind)} <small class="muted">(לפי ${g.sortKey === 'y5' ? '5 שנים' : g.sortKey === 'y3' ? '3 שנים' : '12 חודשים'})</small></div>
+      ${table(g.leaders, m, g.sortKey)}
+      ${g.sp500.length ? `<div class="sav-title">ולהשוואה – מסלולי S&amp;P 500</div>${table(g.sp500, m, g.sortKey)}` : ''}
+      <div class="muted cmp-fee">💸 ${feeLine}</div>
+    </div>`;
+  }).join('');
+  $app.innerHTML = `${head}${cards}
+    <div class="muted sav-note">תשואות העבר לא מבטיחות תשואות בעתיד. התשואות לפני דמי הניהול האישיים שלכם (כמו שמשרד האוצר מפרסם), ודמי הניהול בטבלה הם הממוצע בכל קרן – אצלכם הם יכולים להיות אחרים. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי. זה מידע להחלטה, לא ייעוץ.</div>`;
+}
+
 async function screenSavings() {
   clearTimeout(savingsTimer);
   const v = await api('/api/funds');
@@ -653,6 +709,7 @@ async function screenSavings() {
       <div class="sav-total num">${any ? ils(v.total) : '—'}</div>
       ${savingsChart(v.history)}
       ${v.people.length ? `<button class="btn brand block" id="savUpdate" type="button">🔄 עדכון מכלל</button>` : ''}
+      ${any ? '<a class="btn ghost block" href="#compare">📊 השוואה למסלולים בחברות אחרות</a>' : ''}
       <div id="savJob"></div>
     </div>
     ${v.people.map((p) => `<div class="card sav-person">
@@ -2770,7 +2827,7 @@ async function updateSyncChip() {
   } catch { /* ignore */ }
 }
 
-const TABS = { savings: 'savings', accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
+const TABS = { savings: 'savings', compare: 'savings', accounts: 'settings', search: 'transactions', home: 'home', month: 'home', cat: 'home', transactions: 'transactions', classify: 'classify', other: 'classify', settings: 'settings', status: 'settings' };
 // Going back returns to the same place on the page (each history entry remembers its scroll)
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 let navIdx = 0;
@@ -2816,6 +2873,7 @@ async function render() {
     else if (name === 'accounts') await screenAccounts(arg);
     else if (name === 'business') await screenBusiness();
     else if (name === 'savings') await screenSavings();
+    else if (name === 'compare') await screenCompare();
     else await screenHome();
     if (seq !== renderSeq) {
       // an older page finished after a newer one: show the newer one again

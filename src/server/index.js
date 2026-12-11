@@ -1100,6 +1100,23 @@ async function api(req, res, url, user) {
     const { savingsView } = await import('../clal.js');
     return send(res, 200, { ...(await savingsView(pool)), job: savingsJobState() });
   }
+  if (p === '/api/funds/compare' && m === 'GET') {
+    // the family's tracks next to the market (Ministry of Finance data, cached for a day)
+    const { savingsView } = await import('../clal.js');
+    const { mofData, compareTracks } = await import('../mof.js');
+    const v = await savingsView(pool);
+    const items = v.people.flatMap((pp) => pp.items.map((x) => ({
+      kind: x.kind, track: x.track, fund: x.fund, balance: x.balance, whose: pp.label,
+      myFee: x.deposits?.fees?.find((f) => f.percent)?.percent ?? null,
+    })));
+    if (!items.length) return send(res, 200, { period: null, groups: [], empty: true });
+    try {
+      const data = await mofData({ fresh: url.searchParams.get('fresh') === '1' });
+      return send(res, 200, { ...compareTracks(data, items), fetched_at: data.at });
+    } catch (e) {
+      return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message}). נסו שוב בעוד כמה דקות.` });
+    }
+  }
   if (p === '/api/funds/logins' && m === 'POST') {
     const { addSavingsLogin } = await import('../clal.js');
     const b = await readJson(req);
