@@ -1489,3 +1489,20 @@ test('savings by month: ₪ gained each month, going back from today\'s balance 
   const m = monthlyGains([{ period: 202610, pct: 10 }, { period: 202611, pct: 0 }], 13000, 1000);
   assert.deepEqual(m.map((x) => x.gain), [1000, 0]);
 });
+
+test('a study fund that moved between tracks: each month in the tracks it was in (this year by Clal, before January marked unknown)', async () => {
+  const { trackMix, mixYield } = await import('../src/mof.js');
+  const d = {
+    yearTracks: [{ name: 'כלל השתלמות מניות', code: '1350', balance: 0 }, { name: 'כלל השתלמות משולב סחיר', code: '15426', balance: 0 }, { name: 'כלל השתלמות מניות סחיר', code: '15424', balance: 261855 }],
+    trackMoves: [{ date: '2025-11-06' }, { date: '2025-12-24' }, { date: '2026-01-13' }, { date: '2026-05-26' }],
+  };
+  const mix = trackMix(d, '15424', 2026);
+  assert.deepEqual(mix(202607).mix.map((t) => t.code), ['15424']);
+  assert.deepEqual(mix(202603).mix.map((t) => [t.code, t.w]), [['1350', 0.5], ['15426', 0.5]]);
+  assert.equal(mix(202603).known, true);
+  assert.equal(mix(202512).known, false);
+  const may = mix(202605).mix;
+  assert.ok(Math.abs(may.reduce((a, t) => a + t.w, 0) - 1) < 1e-9);
+  const yields = new Map([['1350', new Map([[202603, 2]])], ['15426', new Map([[202603, 1]])]]);
+  assert.equal(mixYield(mix(202603).mix, yields, 202603), 1.5);
+});

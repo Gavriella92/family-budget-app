@@ -87,7 +87,11 @@ export function fundDeposits(f) {
   } : null;
   const fees = (f?.DmeiNihulTab || []).map((x) => ({ title: String(x.Title || x.InfoType || '').trim(), amount: num(x.Amount), percent: num(x.Percent) }));
   trackMoves.sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return { kind: 'fund', balance: num(f?.TransactionsTab?.BalanceSum), years, statement, fees, trackMoves };
+  // the tracks the money was in this calendar year: Clal gives a yield only to those (and the balance to today's)
+  const yearTracks = (f?.MaslulimTab?.Maslulim || [])
+    .filter((m) => m && num(m.PersonalYield) !== null && String(m.Name || '').trim())
+    .map((m) => ({ name: String(m.Name).trim(), code: String(m.ConfirmationCode || '').trim() || null, balance: num(m.CurrentBalance) || 0 }));
+  return { kind: 'fund', balance: num(f?.TransactionsTab?.BalanceSum), years, statement, fees, trackMoves, yearTracks };
 }
 
 /** A pension fund's page (GetPensionPolicy): deposits year by year (since joining), transfers from other funds. */

@@ -934,10 +934,11 @@ async function fillMonthly() {
       <div class="spm-sum"><b class="${t.total >= 0 ? 'pos' : 'neg'}">${t.total >= 0 ? '+' : '−'}${ils(t.total)}</b>
         <span>ב־${t.months.length} החודשים האחרונים (<span dir="ltr">${t.pct >= 0 ? '+' : ''}${t.pct}%</span>)${down ? ` · ${down} חודשים בירידה` : ' · אף חודש לא ירד'}</span></div>
       <div class="spm-bars">${t.months.slice().reverse().map((m) => `<div class="spm-row">
-          <span class="spm-m">${lbl(m.period)}</span>
+          <span class="spm-m">${lbl(m.period)}${m.tracks ? `<small class="spm-tr ${m.known ? '' : 'guess'}">${esc(m.tracks.join(' + '))}${m.known ? '' : ' ?'}</small>` : ''}</span>
           <span class="spm-track"><i class="${m.gain >= 0 ? 'up' : 'down'}" style="width:${Math.max(3, (Math.abs(m.gain) / max) * 100).toFixed(0)}%"></i></span>
           <span class="spm-v"><b class="num ${m.gain >= 0 ? 'pos' : 'neg'}">${m.gain >= 0 ? '+' : '−'}${ils(m.gain)}</b><small dir="ltr">${m.pct >= 0 ? '+' : ''}${Number(m.pct).toFixed(2)}%</small></span></div>`).join('')}</div>
-      ${firstMove ? `<div class="spm-note">🔀 היה מעבר מסלול ב־${dmy(firstMove.date)}${firstMove.title ? ` („${esc(firstMove.title)}”)` : ''} – החודשים שלפניו מחושבים לפי המסלול הנוכחי, ולכן לא מדויקים.</div>` : ''}
+      ${t.mixed ? `<div class="spm-note">🔀 הכסף עבר בין מסלולים (${(t.moves || []).map((mv) => dmy(mv.date)).filter((d, i, arr) => arr.indexOf(d) === i).join(', ')}). כל חודש מחושב לפי המסלולים שהכסף היה בהם, לפי מה שכלל מציגים: המסלולים של השנה הנוכחית ותאריכי המעברים. כשהכסף היה בכמה מסלולים בבת אחת – בחלקים שווים (כלל לא מפרטים כמה בכל אחד). חודש עם „?” – לפני ינואר, המסלול לא ידוע בוודאות.</div>`
+        : firstMove ? `<div class="spm-note">🔀 היה מעבר מסלול ב־${dmy(firstMove.date)} – החודשים שלפניו מחושבים לפי המסלול הנוכחי, ולכן לא מדויקים.</div>` : ''}
       <div class="spm-note">התשואה החודשית של המסלול לפי משרד האוצר (אחרי דמי ניהול ממוצעים). הסכום בשקלים הוא הערכה: לפי היתרה שלכם היום, אחורה חודש אחר חודש, בניכוי ההפקדות (≈ ${ils(t.deposit)} בחודש).</div>`;
     el.hidden = false;
   }

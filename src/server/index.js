@@ -1151,40 +1151,67 @@ async function api(req, res, url, user) {
     }
   }
   if (p === '/api/funds/monthly' && m === 'GET') {
-    // each track's last 12 months: the return (Ministry of Finance) and roughly what it was in ₪
+    // each track's last 12 months: the return (Ministry of Finance) and roughly what it was in ₪ – for a fund
+    // that moved between tracks this year, month by month in the tracks it was in
     const { savingsView } = await import('../clal.js');
-    const { mofData, monthlyOf, monthlyGains } = await import('../mof.js');
+    const { mofData, monthlyOf, monthlyGains, yieldsById, trackMix, mixYield } = await import('../mof.js');
     const v = await savingsView(pool);
     let data;
     try { data = await mofData(); } catch (e) { return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message})` }); }
+    const gYields = yieldsById(data.gemel);
+    const year = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }).slice(0, 4));
+    const shortTrack = (nm) => String(nm || '').replace(/^כלל\s+(השתלמות|פנסיה|גמל)\s*/, '').trim() || nm;
     const out = {};
     for (const pp of v.people) {
       const groups = new Map();
       for (const x of pp.items) {
         const k = `${pp.id}|${x.kind}|${(x.track || x.title || '').trim()}`;
-        if (!groups.has(k)) groups.set(k, { kind: x.kind, track: x.track, fund: x.fund, balance: 0, deposit: 0, moves: [] });
-        const g = groups.get(k);
-        g.balance += Number(x.balance) || 0;
-        g.fund = g.fund || x.fund;
-        // a month's deposit: last full year's deposits / its months (or this year's so far)
-        const ys = x.deposits?.years || [];
-        const yr = ys.at(-1);
-        if (yr) g.deposit += (Number(yr.deposits) || 0) / Math.max(1, Number(yr.months) || (yr.to ? Number(String(yr.to).slice(5, 7)) : 12));
-        for (const mv of x.deposits?.trackMoves || []) g.moves.push(mv);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(x);
       }
-      for (const [k, g] of groups) {
-        const my = monthlyOf(data, g);
-        if (!my || !my.months.length) { out[k] = null; continue; }
-        const months = monthlyGains(my.months, g.balance, g.deposit);
+      for (const [k, items] of groups) {
+        const per = new Map(); // period → { gain, before, names, known }
+        let deposit = 0; const moves = [];
+        let base = null;
+        for (const x of items) {
+          const my = monthlyOf(data, x);
+          if (!my || !my.months.length) continue;
+          base = base || my;
+          const ys = x.deposits?.years || [];
+          const yr = ys.at(-1);
+          const dep = yr ? (Number(yr.deposits) || 0) / Math.max(1, Number(yr.months) || (yr.to ? Number(String(yr.to).slice(5, 7)) : 12)) : 0;
+          deposit += dep;
+          const d = x.deposits || {};
+          const mixFn = x.kind !== 'pension' && (d.yearTracks?.length > 1 || d.trackMoves?.length) ? trackMix(d, x.fund, year) : null;
+          const months = my.months.map((mo) => {
+            const mx = mixFn ? mixFn(mo.period) : null;
+            const y = mx ? mixYield(mx.mix, gYields, mo.period) : null;
+            return { period: mo.period, pct: y ?? mo.pct, names: mx ? mx.mix.filter((t) => t.w > 0.01).map((t) => shortTrack(t.name)) : null, known: mx ? mx.known : true };
+          });
+          for (const mv of d.trackMoves || []) moves.push(mv);
+          for (const g of monthlyGains(months, Number(x.balance) || 0, dep)) {
+            const src = months.find((mo) => mo.period === g.period);
+            const before = g.balance - dep - g.gain;
+            const cur = per.get(g.period) || { gain: 0, before: 0, names: new Set(), known: true };
+            cur.gain += g.gain; cur.before += before;
+            for (const nm of src.names || []) cur.names.add(nm);
+            cur.known = cur.known && src.known;
+            per.set(g.period, cur);
+          }
+        }
+        if (!per.size) { out[k] = null; continue; }
+        const months = [...per.entries()].sort((a, b) => a[0] - b[0]).map(([period, c]) => ({
+          period, gain: Math.round(c.gain), pct: c.before > 0 ? Math.round((c.gain / c.before) * 10000) / 100 : 0,
+          tracks: c.names.size ? [...c.names] : null, known: c.known }));
         const first = months[0].period;
         const since = `${String(first).slice(0, 4)}-${String(first).slice(4)}-01`;
-        out[k] = { fund: my.id, months, deposit: Math.round(g.deposit),
+        out[k] = { fund: base.id, months, deposit: Math.round(deposit),
           total: months.reduce((a, x) => a + x.gain, 0),
           pct: Math.round((months.reduce((a, x) => a * (1 + x.pct / 100), 1) - 1) * 10000) / 100,
-          moves: g.moves.filter((mv) => mv.date && mv.date >= since) };
+          moves: moves.filter((mv) => mv.date && mv.date >= since), mixed: months.some((mo) => mo.tracks) };
       }
     }
-    return send(res, 200, { tracks: out, period: Math.max(...Object.values(out).filter(Boolean).map((t) => t.months.at(-1).period), 0) || null });
+    return send(res, 200, { tracks: out });
   }
   if (p === '/api/funds/mortgage-rate' && m === 'POST') {
     const r = Number(String((await readJson(req)).rate ?? '').replace(',', '.'));

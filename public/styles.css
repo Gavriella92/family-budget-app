@@ -818,3 +818,5 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .spm-track i { display: block; height: 100%; border-radius: 99px; } .spm-track i.up { background: var(--green2); } .spm-track i.down { background: var(--red); }
 .spm-v { display: grid; text-align: left; min-width: 74px; } .spm-v b { font-size: 13px; } .spm-v small { font-size: 10.5px; color: var(--muted); }
 .spm-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+.spm-m { display: grid; line-height: 1.2; } .spm-tr { font-size: 10px; color: var(--brand); font-weight: 600; } .spm-tr.guess { color: var(--muted); }
+.spm-row { grid-template-columns: 78px 1fr auto; }

@@ -292,3 +292,62 @@ export function monthlyGains(months, balance, monthlyDeposit = 0) {
   }
   return out;
 }
+
+/** Every fund's monthly return: id → Map(period → %) */
+export function yieldsById(rows) {
+  const out = new Map();
+  for (const r of rows || []) {
+    const y = n(r.MONTHLY_YIELD);
+    if (y === null) continue;
+    const id = String(r.FUND_ID);
+    if (!out.has(id)) out.set(id, new Map());
+    out.get(id).set(Number(r.REPORT_PERIOD), y);
+  }
+  return out;
+}
+
+/**
+ * Which tracks a study / provident fund's money was in, month by month, from what Clal gives:
+ * the tracks that have a yield this calendar year (yearTracks), today's (the one with the balance)
+ * and the dates of the moves between tracks (no names on them). From the year's last move on: today's
+ * track; before it, this year: the other tracks of the year, in equal parts (Clal doesn't say which got how much);
+ * before January: not known – like January, and marked. → (period) => { mix: [{ code, name, w }], known }
+ */
+export function trackMix({ yearTracks = [], trackMoves = [] }, currentCode, year) {
+  const current = yearTracks.find((t) => t.balance > 0) || yearTracks.find((t) => t.code === String(currentCode)) || null;
+  const others = yearTracks.filter((t) => t !== current);
+  const thisYear = trackMoves.filter((m) => m.date && m.date.startsWith(String(year)));
+  const last = thisYear.map((m) => m.date).sort().at(-1) || null;
+  const earlierMoves = trackMoves.some((m) => m.date && m.date < `${year}-01-01`);
+  return (period) => {
+    const ym = `${Math.floor(period / 100)}-${String(period % 100).padStart(2, '0')}`;
+    if (!current) return null;
+    if (!last || !others.length) {
+      // no move this year: today's track all year; before January only if nothing moved before either
+      const known = Math.floor(period / 100) >= year || !earlierMoves;
+      return { mix: [{ code: current.code, name: current.name, w: 1 }], known };
+    }
+    const lastYm = last.slice(0, 7);
+    const old = others.map((t) => ({ code: t.code, name: t.name, w: 1 / others.length }));
+    if (ym > lastYm) return { mix: [{ code: current.code, name: current.name, w: 1 }], known: true };
+    if (ym === lastYm) {
+      // the month of the move: by the days in each
+      const day = Number(last.slice(8, 10));
+      const days = new Date(Math.floor(period / 100), period % 100, 0).getDate();
+      const after = (days - day + 1) / days;
+      return { mix: [{ code: current.code, name: current.name, w: after }, ...old.map((t) => ({ ...t, w: t.w * (1 - after) }))], known: true };
+    }
+    return { mix: old, known: Math.floor(period / 100) >= year };
+  };
+}
+
+/** A month's return for a mix of tracks (weights over the tracks that have a number that month) */
+export function mixYield(mix, yields, period) {
+  let w = 0; let y = 0;
+  for (const t of mix) {
+    const v = yields.get(String(t.code))?.get(period);
+    if (v === undefined || v === null) continue;
+    w += t.w; y += t.w * v;
+  }
+  return w > 0 ? y / w : null;
+}
