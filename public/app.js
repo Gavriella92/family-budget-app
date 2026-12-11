@@ -874,6 +874,7 @@ async function screenSavings() {
       <div class="sh-total num">${any ? ils(famTotal) : '—'}</div>
       ${v.people.length > 1 && any ? `<div class="sh-who">${v.people.filter((p) => p.updated_at).map((p) => `<span>${esc(p.label)} <b class="num">${ils(p.total)}</b></span>`).join('<i>·</i>')}</div>` : ''}
       ${kindTiles}
+      <div id="shMonth"></div>
       ${spanDays >= 7 ? `<div class="sh-chart">${savingsChart(v.history)}</div>` : ''}
     </div>
     <div class="sav-actions">
@@ -918,12 +919,35 @@ async function screenSavings() {
   if (v.job && !['idle', 'ok', 'failed'].includes(v.job.status)) savingsJobFlow(null, v.job);
 }
 
+const MON_FULL = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 /** Each track's last months: green / red bars with the return and roughly what it was in ₪ */
 async function fillMonthly() {
   const r = await api('/api/funds/monthly').catch(() => null);
   if (!r) return;
   const MON = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
   const lbl = (pp) => `${MON[(pp % 100) - 1]} ${String(Math.floor(pp / 100)).slice(2)}`;
+  // the top: what all the funds made (or lost) in the last month there are numbers for, by kind
+  const box = document.getElementById('shMonth');
+  const all = Object.entries(r.tracks || {}).filter(([, t]) => t && t.months.length);
+  if (box && all.length) {
+    const last = Math.max(...all.map(([, t]) => t.months.at(-1).period));
+    const KN = { pension: '🏦 פנסיה', study: '🎓 השתלמות', gemel: '💼 גמל', life: '🛡️ ביטוח' };
+    const byKind = {}; let sum = 0; let year = 0; let missing = 0;
+    for (const [k, t] of all) {
+      const kind = k.split('|')[1];
+      const m = t.months.find((x) => x.period === last);
+      year += t.total;
+      if (!m) { missing += 1; continue; }
+      byKind[kind] = (byKind[kind] || 0) + m.gain; sum += m.gain;
+    }
+    const sg = (x) => `${x >= 0 ? '+' : '−'}${ils(x)}`;
+    box.innerHTML = `<div class="sh-month">
+        <div class="shm-top"><span>${MON_FULL[(last % 100) - 1]} ${Math.floor(last / 100)}</span><b class="num ${sum >= 0 ? 'up' : 'down'}">${sg(sum)}</b></div>
+        <div class="shm-kinds">${Object.entries(byKind).map(([k, x]) => `<span>${KN[k] || k} <b class="num">${sg(x)}</b></span>`).join('')}</div>
+        <div class="shm-year">ב־12 החודשים האחרונים: <b class="num">${sg(year)}</b>${missing ? ` · ${missing} מסלולים עוד בלי נתון לחודש הזה` : ''}</div>
+        <div class="shm-note">רווח או הפסד בכל הקרנות יחד, לפי התשואה של משרד האוצר – הערכה, בלי ההפקדות</div>
+      </div>`;
+  }
   for (const el of document.querySelectorAll('.sp-month[data-mk]')) {
     const t = r.tracks?.[el.dataset.mk];
     if (!t) continue;
