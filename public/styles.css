@@ -713,3 +713,9 @@ details.more-names[open] > summary { display: none; }
 .dot.in { background: var(--brand); } .dot.gr { background: #3cb878; }
 .dep-note { font-size: 11.5px; padding: 2px 4px 6px; }
 .sav-dep .brow.sub { padding: 4px; font-size: 13px; }
+
+/* a page that's loading: the old one fades, a small spinner on top (the tap was taken) */
+#app.page-wait { opacity: .45; pointer-events: none; transition: opacity .15s; position: relative; }
+#app.page-wait::before { content: ''; position: fixed; top: 45%; left: 50%; width: 34px; height: 34px; margin: -17px; border-radius: 50%;
+  border: 3px solid var(--line); border-top-color: var(--brand); animation: pw-spin .7s linear infinite; z-index: 5; }
+@keyframes pw-spin { to { transform: rotate(360deg); } }

@@ -64,12 +64,17 @@ function toast(msg) {
   clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 2400);
 }
 
+// The page being loaded: its reads stop when another page is opened (so an older, slower page can't
+// come back on top of the one that was tapped)
+let pageLoad = null; // AbortController of the page load in progress
 async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
   const res = await fetch(path, {
-    method: opts.method || 'GET',
+    method,
     headers: opts.body ? { 'Content-Type': 'application/json' } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     credentials: 'same-origin',
+    signal: opts.signal || (method === 'GET' && pageLoad ? pageLoad.signal : undefined),
   });
   if (res.status === 401 && path !== '/api/login') { me = null; showLogin(); throw new Error('login'); }
   const data = await res.json().catch(() => ({}));
@@ -2778,8 +2783,17 @@ window.addEventListener('scroll', () => {
   scrollTimer = setTimeout(() => { if (curEntry) scrollMem[curEntry] = window.scrollY; }, 80);
 }, { passive: true });
 
+let renderSeq = 0;
+let renderDone = 0;
 async function render() {
   if (!me) return showLogin();
+  // a newer page load wins: the older one's reads stop
+  const seq = ++renderSeq;
+  pageLoad?.abort();
+  const ctrl = new AbortController();
+  pageLoad = ctrl;
+  // slow server: after a moment the old page fades and a small spinner shows that the tap was taken
+  const slow = setTimeout(() => { if (seq === renderSeq) $app.classList.add('page-wait'); }, 250);
   // new history entry (a link) → numbered; an existing one (back/forward) keeps its number
   const returning = history.state && typeof history.state.idx === 'number';
   if (!returning) history.replaceState({ idx: ++navIdx }, '');
@@ -2803,11 +2817,20 @@ async function render() {
     else if (name === 'business') await screenBusiness();
     else if (name === 'savings') await screenSavings();
     else await screenHome();
+    if (seq !== renderSeq) {
+      // an older page finished after a newer one: show the newer one again
+      if (renderDone === renderSeq) render();
+      return;
+    }
     if (target !== undefined) restoreScroll(target);
     else { document.body.style.minHeight = ''; if (!['home', 'month', ''].includes(name) || !returning) window.scrollTo(0, 0); }
   } catch (e) {
+    if (seq !== renderSeq || e.name === 'AbortError') return; // another page was opened meanwhile
     document.body.style.minHeight = '';
     if (e.message !== 'login') $app.innerHTML = `<div class="empty"><span class="big">😕</span>${esc(e.message)}</div>`;
+  } finally {
+    clearTimeout(slow);
+    if (seq === renderSeq) { $app.classList.remove('page-wait'); renderDone = seq; if (pageLoad === ctrl) pageLoad = null; }
   }
   updateBadge();
 }
@@ -2875,10 +2898,14 @@ async function checkVersion() {
 setInterval(() => { if (!document.hidden && me) checkVersion(); }, 3 * 60 * 1000);
 
 window.addEventListener('hashchange', render);
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !me) return;
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!me) return;
   checkVersion();
   if (await pendingNav()) return; // hashchange renders
+  // a quick look at another app: nothing to reload (it only slowed the next tap)
+  if (Date.now() - hiddenAt < 60 * 1000) return;
   render(); updateSyncChip();
 });
 if ('serviceWorker' in navigator) {
