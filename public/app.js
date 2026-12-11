@@ -926,27 +926,43 @@ async function fillMonthly() {
   if (!r) return;
   const MON = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
   const lbl = (pp) => `${MON[(pp % 100) - 1]} ${String(Math.floor(pp / 100)).slice(2)}`;
-  // the top: what all the funds made (or lost) in the last month there are numbers for, by kind
+  // the top: what all the funds made (or lost) – the last month, any month, or the last 12 – by kind
   const box = document.getElementById('shMonth');
   const all = Object.entries(r.tracks || {}).filter(([, t]) => t && t.months.length);
   if (box && all.length) {
-    const last = Math.max(...all.map(([, t]) => t.months.at(-1).period));
+    const periods = [...new Set(all.flatMap(([, t]) => t.months.map((m) => m.period)))].sort((a, b) => a - b).slice(-12);
+    const last = periods.at(-1);
     const KN = { pension: '🏦 פנסיה', study: '🎓 השתלמות', gemel: '💼 גמל', life: '🛡️ ביטוח' };
-    const byKind = {}; let sum = 0; let year = 0; let missing = 0;
-    for (const [k, t] of all) {
-      const kind = k.split('|')[1];
-      const m = t.months.find((x) => x.period === last);
-      year += t.total;
-      if (!m) { missing += 1; continue; }
-      byKind[kind] = (byKind[kind] || 0) + m.gain; sum += m.gain;
-    }
     const sg = (x) => `${x >= 0 ? '+' : '−'}${ils(x)}`;
-    box.innerHTML = `<div class="sh-month">
-        <div class="shm-top"><span>${MON_FULL[(last % 100) - 1]} ${Math.floor(last / 100)}</span><b class="num ${sum >= 0 ? 'up' : 'down'}">${sg(sum)}</b></div>
-        <div class="shm-kinds">${Object.entries(byKind).map(([k, x]) => `<span>${KN[k] || k} <b class="num">${sg(x)}</b></span>`).join('')}</div>
-        <div class="shm-year">ב־12 החודשים האחרונים: <b class="num">${sg(year)}</b>${missing ? ` · ${missing} מסלולים עוד בלי נתון לחודש הזה` : ''}</div>
-        <div class="shm-note">רווח או הפסד בכל הקרנות יחד, לפי התשואה של משרד האוצר – הערכה, בלי ההפקדות</div>
-      </div>`;
+    const show = (sel) => {
+      const byKind = {}; let sum = 0; let missing = 0;
+      for (const [k, t] of all) {
+        const kind = k.split('|')[1];
+        const ms = sel === 'year' ? t.months.filter((m) => periods.includes(m.period)) : t.months.filter((m) => m.period === sel);
+        if (!ms.length) { missing += 1; continue; }
+        const g = ms.reduce((a, m) => a + m.gain, 0);
+        byKind[kind] = (byKind[kind] || 0) + g; sum += g;
+      }
+      const title = sel === 'year' ? `${periods.length} החודשים האחרונים` : `${MON_FULL[(sel % 100) - 1]} ${Math.floor(sel / 100)}`;
+      box.innerHTML = `<div class="sh-month">
+          <div class="shm-pick">
+            <button type="button" data-p="${last}" class="${sel === last ? 'on' : ''}">החודש האחרון</button>
+            <button type="button" data-p="year" class="${sel === 'year' ? 'on' : ''}">12 חודשים</button>
+            <select aria-label="חודש">${['<option value="">חודש אחר…</option>', ...periods.slice().reverse().map((pp) => `<option value="${pp}" ${sel === pp ? 'selected' : ''}>${MON_FULL[(pp % 100) - 1]} ${Math.floor(pp / 100)}</option>`)].join('')}</select>
+          </div>
+          <div class="shm-top"><span>${title}</span><b class="num ${sum >= 0 ? 'up' : 'down'}">${sg(sum)}</b></div>
+          <div class="shm-kinds">${Object.entries(byKind).map(([k, x]) => `<span>${KN[k] || k} <b class="num">${sg(x)}</b></span>`).join('')}</div>
+          ${sel === 'year' ? `<div class="shm-bars">${periods.map((pp) => {
+            const g = all.reduce((a, [, t]) => a + (t.months.find((m) => m.period === pp)?.gain || 0), 0);
+            return `<button type="button" class="shm-b ${g >= 0 ? 'up' : 'down'}" data-p="${pp}" title="${MON_FULL[(pp % 100) - 1]}"><i style="height:${Math.max(6, Math.min(100, (Math.abs(g) / Math.max(1, ...periods.map((q) => Math.abs(all.reduce((a, [, t]) => a + (t.months.find((m) => m.period === q)?.gain || 0), 0))))) * 100)).toFixed(0)}%"></i><small>${MON_FULL[(pp % 100) - 1].slice(0, 3)}</small></button>`;
+          }).join('')}</div>` : ''}
+          ${missing ? `<div class="shm-year">${missing} מסלולים עוד בלי נתון ל${sel === 'year' ? 'כל החודשים' : 'חודש הזה'}</div>` : ''}
+          <div class="shm-note">רווח או הפסד בכל הקרנות יחד, לפי התשואה של משרד האוצר – הערכה, בלי ההפקדות</div>
+        </div>`;
+      box.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => show(b.dataset.p === 'year' ? 'year' : Number(b.dataset.p)); });
+      box.querySelector('select').onchange = (e) => { if (e.target.value) show(Number(e.target.value)); };
+    };
+    show(last);
   }
   for (const el of document.querySelectorAll('.sp-month[data-mk]')) {
     const t = r.tracks?.[el.dataset.mk];
