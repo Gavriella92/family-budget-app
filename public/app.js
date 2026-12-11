@@ -793,27 +793,67 @@ async function screenSavings() {
   clearTimeout(savingsTimer);
   const v = await api('/api/funds');
   const any = v.people.some((p) => p.updated_at);
-  const items = (p) => p.items.map((x) => {
+  // the family's money by kind (pension, study funds…), and each person's
+  const KIND_ORDER = ['pension', 'study', 'gemel', 'life'];
+  const KIND_TITLE = { pension: 'פנסיה', study: 'קרנות השתלמות', gemel: 'קופות גמל', life: 'ביטוח' };
+  const byKind = (list) => {
+    const m = new Map();
+    for (const x of list) {
+      const k = KIND_ORDER.includes(x.kind) ? x.kind : 'gemel';
+      if (!m.has(k)) m.set(k, { kind: k, total: 0, items: [] });
+      const g = m.get(k); g.total += Number(x.balance) || 0; g.items.push(x);
+    }
+    return KIND_ORDER.filter((k) => m.has(k)).map((k) => m.get(k));
+  };
+  const family = byKind(v.people.flatMap((p) => (p.updated_at ? p.items : [])));
+  const famTotal = family.reduce((a, g) => a + g.total, 0) || Number(v.total) || 0;
+  const share = (x) => (famTotal ? Math.round((x / famTotal) * 100) : 0);
+  const kindTiles = family.length ? `<div class="sh-kinds">${family.map((g) => `<div class="sh-k k-${g.kind}">
+      <span class="sh-kn">${SAV_ICON[g.kind] || '💰'} ${KIND_TITLE[g.kind]}</span>
+      <b class="num">${ils(g.total)}</b>
+      <small>${share(g.total)}% · ${g.items.length === 1 ? 'קרן אחת' : `${g.items.length} קרנות`}</small></div>`).join('')}</div>
+    <div class="sh-bar" aria-hidden="true">${family.map((g) => `<i class="k-${g.kind}" style="width:${share(g.total)}%"></i>`).join('')}</div>` : '';
+  // a line only once there are updates a few days apart
+  const hist = (v.history || []).filter((h) => h.total > 0);
+  const spanDays = hist.length > 1 ? (new Date(hist.at(-1).at) - new Date(hist[0].at)) / 864e5 : 0;
+  const item = (x) => {
     const ch = x.prev && Math.abs(x.balance - x.prev.balance) >= 1 ? x.balance - x.prev.balance : null;
-    return `<div class="brow sav-item">
-        <span>${SAV_ICON[x.kind] || '💰'} ${esc(x.title)}${x.track ? `<small class="muted"> · ${esc(x.track)}</small>` : ''}
-          <small class="muted sav-sub">${x.ref && String(x.ref).length <= 10 ? `<span dir="ltr">${esc(x.ref)}</span> · ` : ''}${x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''}${ch !== null ? ` · <span class="nowrap"><span class="${ch >= 0 ? 'pos' : 'neg'}">${signedIls(ch)}</span> מהעדכון הקודם</span>` : ''}</small></span>
-        <b class="num">${ils(x.balance)}</b></div>${depositsBlock(x)}`;
-  }).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן</div>';
+    const name = x.track || x.title;
+    const ref = x.ref && String(x.ref).length <= 10 ? `<span dir="ltr">${esc(x.ref)}</span>` : '';
+    return `<div class="sp-item">
+        <div class="sp-row"><span class="sp-name">${esc(name)}</span><b class="num">${ils(x.balance)}</b></div>
+        <div class="sp-sub">${[ref, x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''].filter(Boolean).join(' · ')}
+          ${ch !== null ? `<span class="sp-ch ${ch >= 0 ? 'up' : 'down'}" title="מהעדכון הקודם">${ch >= 0 ? '▲' : '▼'} ${ils(ch)}</span>` : ''}</div>
+        ${depositsBlock(x)}</div>`;
+  };
+  const person = (p, i) => {
+    const groups = byKind(p.items);
+    return `<div class="card sav-person">
+      <div class="sp-head">
+        <span class="sp-av av${i % 4}">${esc(String(p.label || '?').trim().charAt(0))}</span>
+        <div class="sp-who"><b>${esc(p.label)}</b><small>${p.updated_at ? `עודכן ${whenShort(p.updated_at)}` : 'עוד לא עודכן'}</small></div>
+        ${p.updated_at ? `<div class="sp-tot"><b class="num">${ils(p.total)}</b>${v.people.length > 1 ? `<small>${share(p.total)}% מהמשפחה</small>` : ''}</div>` : ''}
+      </div>
+      ${groups.map((g) => `<div class="sp-group">
+        <div class="sp-gh"><span>${SAV_ICON[g.kind] || '💰'} ${KIND_TITLE[g.kind]}${g.items.length > 1 ? ` <small>${g.items.length}</small>` : ''}</span><b class="num">${ils(g.total)}</b></div>
+        ${g.items.map(item).join('')}</div>`).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן – לחצו על „עדכון מכלל”</div>'}
+      ${v.people.length > 1 ? `<button class="btn ghost small sp-upd" type="button" data-upd="${p.id}">🔄 עדכון ${esc(p.label)} בלבד</button>` : ''}
+    </div>`;
+  };
   $app.innerHTML = `
-    <div class="card sav-head">
-      <div class="muted">סה״כ חסכונות</div>
-      <div class="sav-total num">${any ? ils(v.total) : '—'}</div>
-      ${savingsChart(v.history)}
+    <div class="card sav-hero">
+      <div class="sh-lbl">סה״כ החסכונות של המשפחה</div>
+      <div class="sh-total num">${any ? ils(famTotal) : '—'}</div>
+      ${v.people.length > 1 && any ? `<div class="sh-who">${v.people.filter((p) => p.updated_at).map((p) => `<span>${esc(p.label)} <b class="num">${ils(p.total)}</b></span>`).join('<i>·</i>')}</div>` : ''}
+      ${kindTiles}
+      ${spanDays >= 7 ? `<div class="sh-chart">${savingsChart(v.history)}</div>` : ''}
+    </div>
+    <div class="sav-actions">
       ${v.people.length ? `<button class="btn brand block" id="savUpdate" type="button">🔄 עדכון מכלל</button>` : ''}
       ${any ? '<a class="btn ghost block" href="#compare">📊 מה כדאי לעשות עם הכסף?</a>' : ''}
       <div id="savJob"></div>
     </div>
-    ${v.people.map((p) => `<div class="card sav-person">
-      <div class="brow total-top"><span><b>${esc(p.label)}</b> <small class="muted">${p.updated_at ? `עודכן ${whenShort(p.updated_at)}` : ''}</small></span><b class="num">${p.updated_at ? ils(p.total) : ''}</b></div>
-      ${items(p)}
-      ${v.people.length > 1 ? `<button class="btn ghost small" type="button" data-upd="${p.id}">🔄 עדכון ${esc(p.label)} בלבד</button>` : ''}
-    </div>`).join('')}
+    ${v.people.map(person).join('')}
     ${any ? '<div class="muted sav-note">השינוי מהעדכון הקודם כולל גם את ההפקדות החודשיות – הוא לא התשואה. היתרה בפנסיה מתעדכנת אצל כלל פעם בחודש.</div>' : ''}
     <div class="card set-sec" data-sec="clal">
       <button class="set-head" type="button"><span class="t">🔐 חיבורים לכלל</span><small>${v.people.length || 'אין'}</small><span class="chev">‹</span></button>
