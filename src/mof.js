@@ -257,3 +257,38 @@ export function mortgageVerdict(groups, rate) {
     answer: gap >= 2 ? 'keep' : gap <= 0 ? 'close' : 'close-call',
   };
 }
+
+/**
+ * The last months' return of one track, month by month (the ministry's MONTHLY_YIELD), for a product of the
+ * family: a pension fund by its track name, a study / provident fund by its fund code. → [{ period, pct }] oldest first
+ */
+export function monthlyOf(data, { kind, track, fund }, months = 12) {
+  const isPension = kind === 'pension';
+  const rows = isPension ? data.pension || [] : data.gemel || [];
+  let id = null;
+  if (isPension) id = findPension(fundsOf(rows).funds, track)?.id || null;
+  else if (fund) id = String(fund);
+  if (!id) return null;
+  const mine = rows.filter((r) => String(r.FUND_ID) === String(id) && n(r.MONTHLY_YIELD) !== null)
+    .sort((a, b) => Number(a.REPORT_PERIOD) - Number(b.REPORT_PERIOD));
+  const seen = new Set();
+  const list = [];
+  for (const r of mine) { const pp = Number(r.REPORT_PERIOD); if (!seen.has(pp)) { seen.add(pp); list.push({ period: pp, pct: n(r.MONTHLY_YIELD) }); } }
+  return { id, months: list.slice(-months) };
+}
+
+/**
+ * ₪ gained or lost each month, estimated: from the balance now, going back month by month –
+ * the balance before a month = (balance after − that month's deposit) / (1 + its return).
+ */
+export function monthlyGains(months, balance, monthlyDeposit = 0) {
+  const out = [];
+  let after = balance;
+  for (let i = months.length - 1; i >= 0; i--) {
+    const r = months[i].pct / 100;
+    const before = (after - monthlyDeposit) / (1 + r);
+    out.unshift({ ...months[i], gain: Math.round(before * r), balance: Math.round(after) });
+    after = before;
+  }
+  return out;
+}

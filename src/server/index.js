@@ -1150,6 +1150,42 @@ async function api(req, res, url, user) {
       return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message}). נסו שוב בעוד כמה דקות.` });
     }
   }
+  if (p === '/api/funds/monthly' && m === 'GET') {
+    // each track's last 12 months: the return (Ministry of Finance) and roughly what it was in ₪
+    const { savingsView } = await import('../clal.js');
+    const { mofData, monthlyOf, monthlyGains } = await import('../mof.js');
+    const v = await savingsView(pool);
+    let data;
+    try { data = await mofData(); } catch (e) { return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message})` }); }
+    const out = {};
+    for (const pp of v.people) {
+      const groups = new Map();
+      for (const x of pp.items) {
+        const k = `${pp.id}|${x.kind}|${(x.track || x.title || '').trim()}`;
+        if (!groups.has(k)) groups.set(k, { kind: x.kind, track: x.track, fund: x.fund, balance: 0, deposit: 0, moves: [] });
+        const g = groups.get(k);
+        g.balance += Number(x.balance) || 0;
+        g.fund = g.fund || x.fund;
+        // a month's deposit: last full year's deposits / its months (or this year's so far)
+        const ys = x.deposits?.years || [];
+        const yr = ys.at(-1);
+        if (yr) g.deposit += (Number(yr.deposits) || 0) / Math.max(1, Number(yr.months) || (yr.to ? Number(String(yr.to).slice(5, 7)) : 12));
+        for (const mv of x.deposits?.trackMoves || []) g.moves.push(mv);
+      }
+      for (const [k, g] of groups) {
+        const my = monthlyOf(data, g);
+        if (!my || !my.months.length) { out[k] = null; continue; }
+        const months = monthlyGains(my.months, g.balance, g.deposit);
+        const first = months[0].period;
+        const since = `${String(first).slice(0, 4)}-${String(first).slice(4)}-01`;
+        out[k] = { fund: my.id, months, deposit: Math.round(g.deposit),
+          total: months.reduce((a, x) => a + x.gain, 0),
+          pct: Math.round((months.reduce((a, x) => a * (1 + x.pct / 100), 1) - 1) * 10000) / 100,
+          moves: g.moves.filter((mv) => mv.date && mv.date >= since) };
+      }
+    }
+    return send(res, 200, { tracks: out, period: Math.max(...Object.values(out).filter(Boolean).map((t) => t.months.at(-1).period), 0) || null });
+  }
   if (p === '/api/funds/mortgage-rate' && m === 'POST') {
     const r = Number(String((await readJson(req)).rate ?? '').replace(',', '.'));
     if (!(r > 0 && r < 20)) return send(res, 400, { error: 'ריבית לא תקינה (למשל 4.5)' });

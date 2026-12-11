@@ -1482,3 +1482,10 @@ test('a failed login: the bank page\'s own words become a clear error (Leumi\'s 
   assert.equal(readPageText('יש להחליף את הסיסמה').errorType, 'CHANGE_PASSWORD');
   assert.equal(readPageText('ברוכים הבאים · יתרה 1,234'), null);
 });
+
+test('savings by month: ₪ gained each month, going back from today\'s balance net of deposits', async () => {
+  const { monthlyGains } = await import('../src/mof.js');
+  // 10,000 → +10% and a 1,000 deposit → 12,000 → 0% and a 1,000 deposit → 13,000 today
+  const m = monthlyGains([{ period: 202610, pct: 10 }, { period: 202611, pct: 0 }], 13000, 1000);
+  assert.deepEqual(m.map((x) => x.gain), [1000, 0]);
+});

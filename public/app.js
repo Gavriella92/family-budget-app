@@ -647,7 +647,7 @@ function depositsBlock(x) {
   } else if (s) {
     head = '<div class="muted dep-note">הסכומים שכלל מציגים כאן לא מסתדרים עם היתרה (ההעברות גדולות ממנה) – לכן לא מוצג חישוב. הפירוט למטה.</div>';
   }
-  const years = d.years.length ? `<div class="sav-title">לפי שנים</div>${d.years.slice().reverse().map((y) => `<div class="brow sub"><span>${esc(y.year)}${y.transfersIn ? ` <small class="muted">+ העברה ${ils(y.transfersIn)}</small>` : ''}</span><b class="num">${ils(y.deposits)}</b></div>`).join('')}` : '';
+  const years = d.years.length ? `<div class="sav-title">הפקדות בכל שנה <small class="muted">(ממך ומהמעסיק, בלי רווחים)</small></div>${d.years.slice().reverse().map((y) => `<div class="brow sub"><span>${esc(y.year)}${y.transfersIn ? ` <small class="muted">+ העברה ${ils(y.transfersIn)}</small>` : ''}</span><b class="num">${ils(y.deposits)}</b></div>`).join('')}` : '';
   const transfers = d.transfers?.length ? `<div class="sav-title">העברות מקופות אחרות</div>${d.transfers.map((t) => `<div class="brow sub"><span>${t.date ? dmy(t.date) : ''} ${esc(t.fund)}</span><b class="num">${ils(t.sum)}</b></div>`).join('')}` : '';
   const st = d.statement ? `<div class="sav-title">השנה הנוכחית לפי כלל${d.statement.to ? ` <small class="muted">עד ${dmy(d.statement.to)}</small>` : ''}</div>${d.statement.rows.filter((r) => Math.abs(r.total) >= 1).map((r) => `<div class="brow sub"><span>${esc(r.title)}</span><b class="num ${r.total < 0 ? 'neg' : ''}">${r.total < 0 ? '−' : ''}${ils(r.total)}</b></div>`).join('')}` : '';
   const fees = d.fees?.filter((f) => f.amount).map((f) => `<div class="brow sub"><span>דמי ניהול השנה${f.percent ? ` <small class="muted">${f.percent}%</small>` : ''}</span><b class="num">${ils(f.amount)}</b></div>`).join('') || '';
@@ -863,7 +863,8 @@ async function screenSavings() {
       </div>
       ${groups.map((g) => `<div class="sp-group">
         <div class="sp-gh"><span>${SAV_ICON[g.kind] || '💰'} ${KIND_TITLE[g.kind]}${g.items.length > 1 ? ` <small>${g.items.length}</small>` : ''}</span><b class="num">${ils(g.total)}</b></div>
-        ${byTrack(g.items).map((t) => (t.items.length === 1 ? item(t.items[0]) : merged(t))).join('')}</div>`).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן – לחצו על „עדכון מכלל”</div>'}
+        ${byTrack(g.items).map((t) => `${t.items.length === 1 ? item(t.items[0]) : merged(t)}
+          <details class="sp-month" data-mk="${esc(`${p.id}|${g.kind}|${t.name}`)}" hidden><summary>📈 רווח או הפסד בכל חודש ‹</summary><div class="spm-body"></div></details>`).join('')}</div>`).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן – לחצו על „עדכון מכלל”</div>'}
       ${v.people.length > 1 ? `<button class="btn ghost small sp-upd" type="button" data-upd="${p.id}">🔄 עדכון ${esc(p.label)} בלבד</button>` : ''}
     </div>`;
   };
@@ -910,10 +911,36 @@ async function screenSavings() {
     if (!confirm('למחוק את החיבור הזה ואת כל העדכונים שנשמרו ממנו?')) return;
     await api(`/api/funds/logins/${b.dataset.del}`, { method: 'DELETE' }); screenSavings();
   }; });
+  if (any) fillMonthly();
   document.getElementById('savUpdate')?.addEventListener('click', () => savingsJobFlow(null));
   $app.querySelectorAll('[data-upd]').forEach((b) => { b.onclick = () => savingsJobFlow(Number(b.dataset.upd)); });
   // an update that is already running (the page was reopened)
   if (v.job && !['idle', 'ok', 'failed'].includes(v.job.status)) savingsJobFlow(null, v.job);
+}
+
+/** Each track's last months: green / red bars with the return and roughly what it was in ₪ */
+async function fillMonthly() {
+  const r = await api('/api/funds/monthly').catch(() => null);
+  if (!r) return;
+  const MON = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
+  const lbl = (pp) => `${MON[(pp % 100) - 1]} ${String(Math.floor(pp / 100)).slice(2)}`;
+  for (const el of document.querySelectorAll('.sp-month[data-mk]')) {
+    const t = r.tracks?.[el.dataset.mk];
+    if (!t) continue;
+    const max = Math.max(...t.months.map((m) => Math.abs(m.gain)), 1);
+    const down = t.months.filter((m) => m.pct < 0).length;
+    const firstMove = t.moves?.at(-1);
+    el.querySelector('.spm-body').innerHTML = `
+      <div class="spm-sum"><b class="${t.total >= 0 ? 'pos' : 'neg'}">${t.total >= 0 ? '+' : '−'}${ils(t.total)}</b>
+        <span>ב־${t.months.length} החודשים האחרונים (<span dir="ltr">${t.pct >= 0 ? '+' : ''}${t.pct}%</span>)${down ? ` · ${down} חודשים בירידה` : ' · אף חודש לא ירד'}</span></div>
+      <div class="spm-bars">${t.months.slice().reverse().map((m) => `<div class="spm-row">
+          <span class="spm-m">${lbl(m.period)}</span>
+          <span class="spm-track"><i class="${m.gain >= 0 ? 'up' : 'down'}" style="width:${Math.max(3, (Math.abs(m.gain) / max) * 100).toFixed(0)}%"></i></span>
+          <span class="spm-v"><b class="num ${m.gain >= 0 ? 'pos' : 'neg'}">${m.gain >= 0 ? '+' : '−'}${ils(m.gain)}</b><small dir="ltr">${m.pct >= 0 ? '+' : ''}${Number(m.pct).toFixed(2)}%</small></span></div>`).join('')}</div>
+      ${firstMove ? `<div class="spm-note">🔀 היה מעבר מסלול ב־${dmy(firstMove.date)}${firstMove.title ? ` („${esc(firstMove.title)}”)` : ''} – החודשים שלפניו מחושבים לפי המסלול הנוכחי, ולכן לא מדויקים.</div>` : ''}
+      <div class="spm-note">התשואה החודשית של המסלול לפי משרד האוצר (אחרי דמי ניהול ממוצעים). הסכום בשקלים הוא הערכה: לפי היתרה שלכם היום, אחורה חודש אחר חודש, בניכוי ההפקדות (≈ ${ils(t.deposit)} בחודש).</div>`;
+    el.hidden = false;
+  }
 }
 
 async function savingsJobFlow(login, running = null) {

@@ -49,6 +49,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
  */
 export function fundDeposits(f) {
   const years = [];
+  const trackMoves = []; // moving between tracks inside the fund: when, and what Clal calls it
   for (const g of f?.TransactionsTab?.TransactionsList || []) {
     if (!g?.Year) continue;
     const rows = (g.TransactionsData?.GetFundTransPerYearList || []).filter((r) => r && typeof r === 'object'
@@ -57,7 +58,11 @@ export function fundDeposits(f) {
     for (const r of rows) {
       const d = String(r.TransactionDescription || '');
       const t = num(r.TotalSum) || 0;
-      if (/מסלול/.test(d)) continue; // between tracks in the same fund – the same money
+      if (/מסלול/.test(d)) { // between tracks in the same fund – the same money
+        const when = isoDate(String(r.TransactionDate || '').replace(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/, '$1/$2/20$3'));
+        trackMoves.push({ date: when, title: d.trim(), sum: num(r.TotalSum) || 0 });
+        continue;
+      }
       if (/הפקדה/.test(d)) {
         y.deposits += t;
         y.employee += (num(r.TotalSumEmployee) || 0) + (num(r.TotalSumSelfEmployed) || 0);
@@ -81,7 +86,8 @@ export function fundDeposits(f) {
     })),
   } : null;
   const fees = (f?.DmeiNihulTab || []).map((x) => ({ title: String(x.Title || x.InfoType || '').trim(), amount: num(x.Amount), percent: num(x.Percent) }));
-  return { kind: 'fund', balance: num(f?.TransactionsTab?.BalanceSum), years, statement, fees };
+  trackMoves.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return { kind: 'fund', balance: num(f?.TransactionsTab?.BalanceSum), years, statement, fees, trackMoves };
 }
 
 /** A pension fund's page (GetPensionPolicy): deposits year by year (since joining), transfers from other funds. */

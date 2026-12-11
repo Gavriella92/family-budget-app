@@ -804,3 +804,17 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .sp-merged[open] .sp-open::after { content: ''; }
 .sp-parts { margin: 6px 0 4px; padding: 2px 10px; border-inline-start: 3px solid var(--brand-soft); background: var(--card); border-radius: 12px; }
 .sp-parts .sp-name { font-weight: 500; font-size: 13px; }
+
+.sp-month { margin: 2px 0 8px; }
+.sp-month > summary { list-style: none; cursor: pointer; color: var(--brand); font-weight: 700; font-size: 13px; padding: 4px 0; }
+.sp-month > summary::-webkit-details-marker { display: none; }
+.spm-body { background: var(--card); border-radius: 14px; padding: 10px 12px; margin-top: 4px; }
+.spm-sum { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12.5px; color: var(--ink2); }
+.spm-sum b { font-size: 20px; font-weight: 800; }
+.spm-bars { display: grid; gap: 6px; }
+.spm-row { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.spm-m { color: var(--muted); font-weight: 600; }
+.spm-track { height: 10px; background: var(--bg2); border-radius: 99px; overflow: hidden; }
+.spm-track i { display: block; height: 100%; border-radius: 99px; } .spm-track i.up { background: var(--green2); } .spm-track i.down { background: var(--red); }
+.spm-v { display: grid; text-align: left; min-width: 74px; } .spm-v b { font-size: 13px; } .spm-v small { font-size: 10.5px; color: var(--muted); }
+.spm-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
