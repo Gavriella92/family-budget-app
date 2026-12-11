@@ -387,6 +387,7 @@ async function screenAccounts(arg) {
     const when = (d) => new Date(d).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
     return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>${String(r.engine || '').startsWith('new') ? ' <span class="muted">· מנוע חדש</span>' : ''}`
       : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}
+        <br><a class="muted shot-link" href="/api/accounts/${esc(a.id)}/shot" target="_blank" rel="noopener">📸 מה האתר של הבנק הראה</a>
         ${busy ? '' : `<br><button class="btn small retry-one" data-syncone="${esc(a.id)}" data-name="${esc(a.label)}">🔄 לנסות שוב רק את ${esc(a.label)}</button>`}`;
   };
   const times = (st.syncTimes || '').split(',').filter(Boolean);

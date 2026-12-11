@@ -1,6 +1,7 @@
 // Web app + API. Listens on 127.0.0.1:${PORT}; Caddy in front provides HTTPS.
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { existsSync, createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, migrate } from '../db.js';
@@ -1030,6 +1031,15 @@ async function api(req, res, url, user) {
       out.set(hit[1], { company: hit[1], label: hit[2], amount: Number(r.amount), date: r.txn_date });
     }
     return send(res, 200, { cards: [...out.values()] });
+  }
+  // what the bank's site showed when the last login failed (old engine)
+  const shotM = p.match(/^\/api\/accounts\/([\w-]+)\/shot$/);
+  if (shotM && m === 'GET') {
+    const dir = process.env.FAILURE_SCREENSHOT_DIR;
+    const f = dir && path.join(dir, `scrape-${shotM[1]}.png`);
+    if (!f || !existsSync(f)) return send(res, 404, { error: 'אין צילום' });
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+    return createReadStream(f).pipe(res);
   }
   if (p === '/api/accounts' && m === 'GET') {
     const all = await configuredProviders(pool);

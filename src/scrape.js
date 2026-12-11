@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { CompanyTypes, createScraper } from 'israeli-bank-scrapers';
 import { scraperBrowserOptions } from './config.js';
 import { launchBrowser } from './browser.js';
@@ -49,6 +51,9 @@ async function runOnce(providerCfg, startDate) {
     // once with an SMS code (see src/cli/pair.js) stays approved.
     browser = await launchBrowser(providerCfg.id);
     const { executablePath, args, timeout, ...rest } = scraperBrowserOptions();
+    // when a login fails: what the bank's site showed at that moment (seen in the app, settings → accounts)
+    const shot = process.env.FAILURE_SCREENSHOT_DIR ? path.join(process.env.FAILURE_SCREENSHOT_DIR, `scrape-${providerCfg.id}.png`) : undefined;
+    if (shot) { try { fs.mkdirSync(path.dirname(shot), { recursive: true }); fs.rmSync(shot, { force: true }); } catch { /* not writable */ } }
     const scraper = createScraper({
       companyId: CompanyTypes[providerCfg.company],
       startDate,
@@ -57,6 +62,7 @@ async function runOnce(providerCfg, startDate) {
       verbose: false,
       browser,
       skipCloseBrowser: true, // we close it ourselves below
+      storeFailureScreenShotPath: shot,
       ...rest,
     });
     const result = await scraper.scrape(providerCfg.credentials);
