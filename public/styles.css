@@ -796,3 +796,11 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .sp-ch { border-radius: 99px; padding: 1px 7px; font-weight: 700; } .sp-ch.up { background: #e3f6ec; color: #1d7a4b; } .sp-ch.down { background: #fde8e8; color: #c4363b; }
 .sp-item .sav-dep { margin: 4px 0 2px; }
 .sp-upd { margin-top: 10px; width: 100%; }
+
+.sp-merged > summary { list-style: none; cursor: pointer; } .sp-merged > summary::-webkit-details-marker { display: none; }
+.sp-n { background: var(--brand-soft); color: var(--brand); border-radius: 99px; padding: 1px 8px; font-weight: 700; }
+.sp-open { color: var(--brand); font-weight: 700; margin-inline-start: auto; }
+.sp-merged[open] .sp-open { opacity: .6; }
+.sp-merged[open] .sp-open::after { content: ''; }
+.sp-parts { margin: 6px 0 4px; padding: 2px 10px; border-inline-start: 3px solid var(--brand-soft); background: var(--card); border-radius: 12px; }
+.sp-parts .sp-name { font-weight: 500; font-size: 13px; }

@@ -816,15 +816,42 @@ async function screenSavings() {
   // a line only once there are updates a few days apart
   const hist = (v.history || []).filter((h) => h.total > 0);
   const spanDays = hist.length > 1 ? (new Date(hist.at(-1).at) - new Date(hist[0].at)) / 864e5 : 0;
-  const item = (x) => {
+  const item = (x, inGroup = false) => {
     const ch = x.prev && Math.abs(x.balance - x.prev.balance) >= 1 ? x.balance - x.prev.balance : null;
-    const name = x.track || x.title;
-    const ref = x.ref && String(x.ref).length <= 10 ? `<span dir="ltr">${esc(x.ref)}</span>` : '';
+    const shortRef = x.ref && String(x.ref).length <= 10;
+    // inside a merged track the track's name is above – each fund is named by its number
+    const name = inGroup && shortRef ? `קרן מס׳ ${x.ref}` : x.track || x.title;
+    const ref = !inGroup && shortRef ? `<span dir="ltr">${esc(x.ref)}</span>` : '';
     return `<div class="sp-item">
         <div class="sp-row"><span class="sp-name">${esc(name)}</span><b class="num">${ils(x.balance)}</b></div>
         <div class="sp-sub">${[ref, x.asOf ? `נכון ל־${dmy(x.asOf)}` : ''].filter(Boolean).join(' · ')}
           ${ch !== null ? `<span class="sp-ch ${ch >= 0 ? 'up' : 'down'}" title="מהעדכון הקודם">${ch >= 0 ? '▲' : '▼'} ${ils(ch)}</span>` : ''}</div>
         ${depositsBlock(x)}</div>`;
+  };
+  // funds on the same track (same fees – split only by employer and the like) shown as one, openable
+  const byTrack = (list) => {
+    const m = new Map();
+    for (const x of list) {
+      const k = (x.track || x.title || '').trim();
+      if (!m.has(k)) m.set(k, { name: k, items: [] });
+      m.get(k).items.push(x);
+    }
+    return [...m.values()];
+  };
+  const merged = (t) => {
+    const sum = t.items.reduce((a, x) => a + (Number(x.balance) || 0), 0);
+    const known = t.items.filter((x) => x.prev);
+    const ch = known.length ? known.reduce((a, x) => a + (x.balance - x.prev.balance), 0) : null;
+    const asOf = t.items.map((x) => x.asOf).filter(Boolean).sort().at(-1);
+    return `<details class="sp-item sp-merged">
+        <summary>
+          <div class="sp-row"><span class="sp-name">${esc(t.name)}</span><b class="num">${ils(sum)}</b></div>
+          <div class="sp-sub"><span class="sp-n">${t.items.length} קרנות</span>${asOf ? `<span>נכון ל־${dmy(asOf)}</span>` : ''}
+            ${ch !== null && Math.abs(ch) >= 1 ? `<span class="sp-ch ${ch >= 0 ? 'up' : 'down'}" title="מהעדכון הקודם">${ch >= 0 ? '▲' : '▼'} ${ils(ch)}</span>` : ''}
+            <span class="sp-open">לפירוט לפי קרן ‹</span></div>
+        </summary>
+        <div class="sp-parts">${t.items.map((x) => item(x, true)).join('')}</div>
+      </details>`;
   };
   const person = (p, i) => {
     const groups = byKind(p.items);
@@ -836,7 +863,7 @@ async function screenSavings() {
       </div>
       ${groups.map((g) => `<div class="sp-group">
         <div class="sp-gh"><span>${SAV_ICON[g.kind] || '💰'} ${KIND_TITLE[g.kind]}${g.items.length > 1 ? ` <small>${g.items.length}</small>` : ''}</span><b class="num">${ils(g.total)}</b></div>
-        ${g.items.map(item).join('')}</div>`).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן – לחצו על „עדכון מכלל”</div>'}
+        ${byTrack(g.items).map((t) => (t.items.length === 1 ? item(t.items[0]) : merged(t))).join('')}</div>`).join('') || '<div class="muted" style="padding:6px 4px">עוד לא עודכן – לחצו על „עדכון מכלל”</div>'}
       ${v.people.length > 1 ? `<button class="btn ghost small sp-upd" type="button" data-upd="${p.id}">🔄 עדכון ${esc(p.label)} בלבד</button>` : ''}
     </div>`;
   };
