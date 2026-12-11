@@ -1,0 +1,5 @@
+# Put a site block per file here, e.g. caddy-sites/myapp.caddy:
+#   myapp.1-2-3-4.sslip.io {
+#   	reverse_proxy 127.0.0.1:3080
+#   }
+# Then: docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile

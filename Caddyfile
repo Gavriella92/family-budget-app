@@ -8,3 +8,7 @@
 	}
 	reverse_proxy 127.0.0.1:3100
 }
+
+# Extra sites on the same server (other apps). Each caddy-sites/*.caddy file is a full site
+# block. Those files are not in Git, so local sites never conflict with auto-updates.
+import /etc/caddy/sites/*.caddy

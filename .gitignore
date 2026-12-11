@@ -7,3 +7,7 @@ android/build/
 android/app/build/
 android/local.properties
 android/signing/
+
+# local extra Caddy sites (see caddy-sites/_readme.caddy)
+caddy-sites/*.caddy
+!caddy-sites/_readme.caddy
