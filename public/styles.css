@@ -736,3 +736,29 @@ table.cmp td.num { white-space: nowrap; direction: ltr; text-align: end; } table
 table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .tag { background: var(--brand); color: #fff; border-radius: 99px; padding: 0 6px; font-size: 10.5px; font-weight: 700; }
 .cmp-fee { font-size: 12px; margin-top: 10px; line-height: 1.5; }
+
+/* ---------- plain answers ---------- */
+.qas { display: grid; gap: 8px; margin-top: 12px; }
+.qa { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: #f4f6fd; color: inherit; text-decoration: none; }
+.qi { font-size: 22px; } .qq { flex: 1; display: grid; } .qq small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.vchip { white-space: nowrap; border-radius: 99px; padding: 4px 10px; font-weight: 800; font-size: 13px; }
+.vchip.good { background: #e3f6ec; color: #1f8a55; } .vchip.warn { background: #fff3dc; color: #b36b00; } .vchip.bad { background: #fde7e7; color: #c0392b; } .vchip.muted { background: #eceef5; color: var(--muted); }
+.tcard { padding: 14px; margin-bottom: 12px; } .ttitle { font-weight: 800; font-size: 16px; } .tsub { font-size: 12.5px; margin: 2px 0 6px; }
+.race { display: grid; gap: 5px; margin: 4px 0 10px; }
+.rrow { display: grid; grid-template-columns: 7.5em 1fr 3.6em; align-items: center; gap: 8px; font-size: 12.5px; }
+.rrow .rname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rbar { height: 10px; background: #eef0f6; border-radius: 99px; overflow: hidden; display: block; }
+.rbar i { display: block; height: 100%; background: #b9c0dd; border-radius: 99px; }
+.rrow.me { font-weight: 800; } .rrow.me .rbar i { background: var(--brand); }
+.rrow b { direction: ltr; text-align: end; }
+.tqa { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; margin: 6px 0 4px; font-size: 13.5px; }
+.tqa dt { color: var(--muted); white-space: nowrap; } .tqa dd { margin: 0; }
+.tmore summary, .how summary { color: var(--brand); font-weight: 700; cursor: pointer; list-style: none; padding-top: 6px; }
+.tmore summary::-webkit-details-marker, .how summary::-webkit-details-marker { display: none; }
+.how ul { padding-inline-start: 18px; font-size: 13px; line-height: 1.6; }
+.mrate { display: flex; align-items: end; gap: 8px; margin: 8px 0; } .mrate label { flex: 1; font-size: 13px; display: grid; gap: 4px; }
+.mrate input { width: 6em; } .mrate label span { display: flex; align-items: center; gap: 4px; }
+.mbars { display: grid; gap: 8px; margin: 10px 0; } .mbars > div { display: grid; grid-template-columns: 1fr 5em; gap: 4px 8px; font-size: 12.5px; align-items: center; }
+.mbars > div > span:first-child { grid-column: 1 / -1; color: var(--muted); } .mbars b { direction: ltr; text-align: end; }
+.rbar i.g { background: #3cb878; } .rbar i.r { background: #e2735f; }
+.mans { font-size: 14px; line-height: 1.6; background: #f4f6fd; border-radius: 14px; padding: 10px 12px; }

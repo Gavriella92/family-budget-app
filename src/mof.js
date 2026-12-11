@@ -157,9 +157,10 @@ export function compareTracks(data, items) {
     const sp = me.key === 'sp500' ? [] : all.filter((f) => f.key === 'sp500' && (f[sortKey] !== null || f.y12 !== null))
       .sort((a, b) => (b[sortKey] !== null) - (a[sortKey] !== null) || (b[sortKey] ?? b.y12) - (a[sortKey] ?? a.y12)).slice(0, 5);
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
-    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets });
+    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets });
+    const verdict = trackVerdict({ me, peers, sortKey, balance: gr.balance, myFee: gr.myFee, peersFee: feeAvg(peers, 'fee'), isPension: gr.isPension });
     out.push({
-      found: true, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
+      found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
       me: { ...pick(me), ytd: me.ytd, classification: me.classification, sub: me.sub, key: me.key, period: me.period },
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
@@ -169,4 +170,90 @@ export function compareTracks(data, items) {
     });
   }
   return { period: Math.max(g.latest, p.latest) || null, groups: out };
+}
+
+// ---------- plain answers: the rules are fixed and shown in the app ("איך החלטנו") ----------
+const median = (v) => { const a = v.filter((x) => x !== null).sort((x, y) => x - y); if (!a.length) return null; const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+/** average yearly return of a fund: the ministry's 5 / 3 year average, else from the cumulative */
+export const yearly = (f) => f.avg5 ?? (f.y5 !== null && f.y5 !== undefined ? ((1 + f.y5 / 100) ** (1 / 5) - 1) * 100 : null)
+  ?? f.avg3 ?? (f.y3 !== null && f.y3 !== undefined ? ((1 + f.y3 / 100) ** (1 / 3) - 1) * 100 : null);
+
+/**
+ * One track, in plain words:
+ * earning – is it making money (average a year over the longest period there is);
+ * standing – top / middle / bottom third of the same kind of tracks (over that period);
+ * gap – how far from the leader, and roughly what that is in ₪ on today's balance;
+ * move – 'no' | 'check' | 'yes' | 'early': 'yes' only when it's in the bottom third over 3 AND 5 years and
+ *        more than 10 points behind the middle over 5 years (or the fees are clearly higher too);
+ * fees – 'good' | 'ok' | 'high' against the same kind of tracks.
+ */
+export function trackVerdict({ me, peers, sortKey, balance, myFee, peersFee, isPension }) {
+  const period = sortKey === 'y5' ? 5 : sortKey === 'y3' ? 3 : 1;
+  const mine = me[sortKey];
+  const vals = peers.map((f) => f[sortKey]).filter((x) => x !== null);
+  const leader = vals.length ? Math.max(...vals) : null;
+  const mid = median(vals);
+  const place = vals.length && mine !== null ? [...vals].sort((a, b) => b - a).indexOf(mine) + 1 : null;
+  const third = place && vals.length >= 3 ? (place <= Math.ceil(vals.length / 3) ? 'top' : place > vals.length - Math.ceil(vals.length / 3) ? 'bottom' : 'middle') : null;
+  const third3 = (() => { // the same over 3 years, for the "move" rule
+    const v3 = peers.map((f) => f.y3).filter((x) => x !== null);
+    if (me.y3 === null || v3.length < 3) return null;
+    const pl = [...v3].sort((a, b) => b - a).indexOf(me.y3) + 1;
+    return pl > v3.length - Math.ceil(v3.length / 3) ? 'bottom' : 'other';
+  })();
+  const perYear = yearly(me);
+  const gapLeader = leader !== null && mine !== null ? Math.round((leader - mine) * 10) / 10 : null;
+  const gapMid = mid !== null && mine !== null ? Math.round((mid - mine) * 10) / 10 : null;
+  // what the money would be had it been in the leader all that time (roughly, on today's balance)
+  const money = gapLeader !== null && balance ? Math.round(balance * ((1 + leader / 100) / (1 + mine / 100) - 1)) : null;
+  const feeRef = myFee ?? me.fee;
+  const fees = feeRef === null || peersFee === null ? null : feeRef <= peersFee - 0.05 ? 'good' : feeRef > peersFee + 0.1 ? 'high' : 'ok';
+  let move = 'no';
+  if (period < 3) move = 'early';
+  else if (third === 'bottom' && (period < 5 || third3 === 'bottom') && ((period === 5 && gapMid > 10) || fees === 'high')) move = 'yes';
+  else if (third === 'bottom' || fees === 'high') move = 'check';
+  return {
+    period, mine, leader, mid: mid === null ? null : Math.round(mid * 10) / 10, place, of: vals.length, third,
+    perYear: perYear === null ? null : Math.round(perYear * 10) / 10, earning: perYear === null ? (me.y12 ?? 0) >= 0 : perYear > 0,
+    gapLeader, gapMid, money, fees, feeRef, peersFee, move, isPension,
+  };
+}
+
+/** The company: how its tracks stand in their kinds (0 = last, 100 = first), and a plain answer */
+export function companyVerdict(groups) {
+  const scored = groups.filter((g) => g.found && g.verdict?.place && g.verdict.of >= 3);
+  if (!scored.length) return null;
+  const score = Math.round(scored.reduce((a, g) => a + (1 - (g.verdict.place - 1) / (g.verdict.of - 1)), 0) / scored.length * 100);
+  const company = String(scored[0].me.company || '').trim().split(/\s+/)[0] || 'החברה'; // "כלל פנסיה וגמל בע"מ" → כלל
+  return { company, score, tracks: scored.length, answer: score >= 60 ? 'good' : score >= 35 ? 'middle' : 'weak' };
+}
+
+/**
+ * Close the mortgage with the study funds? Their average yearly return vs the mortgage rate (both a year).
+ * The study fund's gains are tax free; the mortgage's interest is certain and the returns aren't – so only a
+ * clear gap gives a clear answer.
+ */
+export function mortgageVerdict(groups, rate) {
+  const study = groups.filter((g) => g.found && (g.kind === 'study' || g.kind === 'gemel'));
+  if (!study.length) return null;
+  let w = 0; let sum = 0; let proxy = false;
+  for (const g of study) {
+    let y = g.verdict.perYear;
+    if (y === null || g.verdict.period < 3) { // a new track: what the same kind of tracks did
+      const v = g.leaders.map((f) => yearly(f)).filter((x) => x !== null);
+      y = median(v); proxy = true;
+    }
+    if (y === null) continue;
+    sum += y * g.balance; w += g.balance;
+  }
+  const expected = w ? Math.round((sum / w) * 10) / 10 : null;
+  const balance = study.reduce((a, g) => a + g.balance, 0);
+  if (expected === null) return { balance, expected: null };
+  if (rate === null || rate === undefined || !(rate > 0)) return { balance, expected, proxy, rate: null };
+  const gap = Math.round((expected - rate) * 10) / 10;
+  return {
+    balance, expected, proxy, rate, gap,
+    earnYear: Math.round((balance * expected) / 100), costYear: Math.round((balance * rate) / 100),
+    answer: gap >= 2 ? 'keep' : gap <= 0 ? 'close' : 'close-call',
+  };
 }

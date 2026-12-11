@@ -1112,10 +1112,19 @@ async function api(req, res, url, user) {
     if (!items.length) return send(res, 200, { period: null, groups: [], empty: true });
     try {
       const data = await mofData({ fresh: url.searchParams.get('fresh') === '1' });
-      return send(res, 200, { ...compareTracks(data, items), fetched_at: data.at });
+      const { companyVerdict, mortgageVerdict } = await import('../mof.js');
+      const c = compareTracks(data, items);
+      const rate = Number((await pool.query(`SELECT value FROM app_meta WHERE key='mortgage_rate'`)).rows[0]?.value) || null;
+      return send(res, 200, { ...c, company: companyVerdict(c.groups), mortgage: mortgageVerdict(c.groups, rate), fetched_at: data.at });
     } catch (e) {
       return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message}). נסו שוב בעוד כמה דקות.` });
     }
+  }
+  if (p === '/api/funds/mortgage-rate' && m === 'POST') {
+    const r = Number(String((await readJson(req)).rate ?? '').replace(',', '.'));
+    if (!(r > 0 && r < 20)) return send(res, 400, { error: 'ריבית לא תקינה (למשל 4.5)' });
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('mortgage_rate', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [String(r)]);
+    return send(res, 200, { ok: true });
   }
   if (p === '/api/funds/logins' && m === 'POST') {
     const { addSavingsLogin } = await import('../clal.js');

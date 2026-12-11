@@ -640,6 +640,9 @@ function depositsBlock(x) {
 const pct = (x, d = 1) => (x === null || x === undefined ? '—' : `${x > 0 ? '+' : ''}${Number(x).toFixed(d)}%`);
 const feeTxt = (x) => (x === null || x === undefined ? '—' : `${Number(x).toFixed(2)}%`);
 const periodTxt = (p) => (p ? `${String(p).slice(4)}/${String(p).slice(0, 4)}` : '');
+const KIND_WORD = { pension: 'פנסיה', study: 'קרן השתלמות', gemel: 'קופת גמל', life: 'ביטוח' };
+const chip = (tone, text) => `<span class="vchip ${tone}">${text}</span>`;
+const shortName = (name) => String(name || '').replace(/\s*[-–]\s*/g, ' ');
 async function screenCompare() {
   $app.innerHTML = '<div class="loading">טוען את נתוני משרד האוצר… (בפעם הראשונה עד חצי דקה)</div>';
   let v;
@@ -648,48 +651,124 @@ async function screenCompare() {
     $app.innerHTML = `<div class="card"><a href="#savings" class="muted">‹ חסכונות</a><div class="empty"><span class="big">📡</span>${esc(e.message)}</div></div>`;
     return;
   }
-  const head = `<div class="card cmp-head"><a href="#savings" class="muted">‹ חסכונות</a>
-      <h2>השוואת המסלולים שלכם</h2>
-      <div class="muted">מול כל המסלולים מאותו סוג בחברות האחרות · נתוני משרד האוצר (גמל־נט, פנסיה־נט) נכון ל־${periodTxt(v.period)}</div></div>`;
-  if (v.empty || !v.groups.length) { $app.innerHTML = `${head}<div class="empty">עדיין אין נתונים מכלל – עדכנו קודם בלשונית החסכונות.</div>`; return; }
-  const row = (f, mine, k) => `<tr class="${mine ? 'me' : ''}"><td>${esc(f.name)}${mine ? ' <b class="tag">שלכם</b>' : ''}</td>
-      <td class="num ${k === 'y12' ? 'k' : ''}">${pct(f.y12)}</td><td class="num ${k === 'y3' ? 'k' : ''}">${pct(f.y3, 0)}</td><td class="num ${k === 'y5' ? 'k' : ''}">${pct(f.y5, 0)}</td>
-      <td class="num">${feeTxt(f.fee)}</td></tr>`;
-  const table = (list, me, k) => {
-    const rows = list.some((f) => f.id === me.id) ? list : [...list, me];
-    return `<div class="cmp-scroll"><table class="cmp"><thead><tr><th>מסלול</th><th>12 ח׳</th><th>3 ש׳</th><th>5 ש׳</th><th>ד״נ</th></tr></thead>
-      <tbody>${rows.map((f) => row(f, f.id === me.id, k)).join('')}</tbody></table></div>`;
+  const back = '<a href="#savings" class="muted">‹ חסכונות</a>';
+  if (v.empty || !v.groups.length) { $app.innerHTML = `<div class="card cmp-head">${back}<div class="empty">עדיין אין נתונים מכלל – עדכנו קודם בלשונית החסכונות.</div></div>`; return; }
+  const G = v.groups.filter((g) => g.found);
+  const name = (g) => `${KIND_WORD[g.kind] || ''} · ${shortName(g.me.name)}`;
+  const yrs = (n) => (n === 5 ? '5 השנים האחרונות' : n === 3 ? '3 השנים האחרונות' : 'השנה האחרונה');
+  const inYrs = (n) => (n === 1 ? 'בשנה האחרונה' : `ב־${yrs(n)}`);
+
+  // ---- the short answers ----
+  const urgent = G.filter((g) => g.verdict.move === 'yes');
+  const check = G.filter((g) => g.verdict.move === 'check');
+  const qMove = urgent.length
+    ? { tone: 'bad', a: 'כן, שווה לשקול', why: `${urgent.map((g) => shortName(g.me.name)).join(', ')} – לאורך זמן בשליש התחתון` }
+    : check.length ? { tone: 'warn', a: 'לא דחוף', why: `שווה להציץ ב${check.map((g) => shortName(g.me.name)).join(', ')}` }
+      : { tone: 'good', a: 'לא', why: 'אף מסלול לא מפגר לאורך זמן' };
+  const co = v.company;
+  const qCo = co ? { tone: co.answer === 'good' ? 'good' : co.answer === 'middle' ? 'warn' : 'bad', a: co.answer === 'good' ? 'כן' : co.answer === 'middle' ? 'בינונית' : 'חלשה', why: `המסלולים שלכם ב${esc(co.company)} בממוצע ${co.score >= 60 ? 'בצד הטוב' : co.score >= 35 ? 'באמצע' : 'בצד החלש'} מול החברות האחרות` } : null;
+  const mg = v.mortgage;
+  const qMort = !mg ? null : mg.rate === null || mg.rate === undefined
+    ? { tone: 'muted', a: 'צריך את הריבית', why: 'הזינו את ריבית המשכנתא למטה' }
+    : mg.answer === 'keep' ? { tone: 'good', a: 'לא, להשאיר', why: `הקרנות מרוויחות בממוצע ${mg.expected}% בשנה, המשכנתא עולה ${mg.rate}%` }
+      : mg.answer === 'close' ? { tone: 'warn', a: 'שווה לשקול', why: `המשכנתא (${mg.rate}%) עולה יותר ממה שהקרנות הרוויחו בממוצע (${mg.expected}%)` }
+        : { tone: 'warn', a: 'על הגבול', why: `${mg.expected}% מול ${mg.rate}% – הפער קטן` };
+  const high = G.filter((g) => g.verdict.fees === 'high');
+  const qFee = { tone: high.length ? 'warn' : 'good', a: high.length ? 'יש מה לשפר' : 'בסדר', why: high.length ? `גבוהים מהממוצע ב${high.map((g) => shortName(g.me.name)).join(', ')}` : 'לא גבוהים מהממוצע של מסלולים דומים' };
+  const qa = (icon, q, x, href) => (x ? `<a class="qa" href="${href}"><span class="qi">${icon}</span><span class="qq"><b>${q}</b><small>${x.why}</small></span>${chip(x.tone, x.a)}</a>` : '');
+
+  // ---- a track, in plain words ----
+  const race = (g) => {
+    const k = g.sortKey;
+    const list = (g.leaders.some((f) => f.id === g.me.id) ? g.leaders : [...g.leaders, g.me]).filter((f) => f[k] !== null).slice(0, 7);
+    const max = Math.max(...list.map((f) => f[k]), 1);
+    return `<div class="race">${list.map((f) => `<div class="rrow ${f.id === g.me.id ? 'me' : ''}">
+        <span class="rname">${f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name))}</span>
+        <span class="rbar"><i style="width:${Math.max(4, (Math.max(0, f[k]) / max) * 100).toFixed(0)}%"></i></span>
+        <b class="num">${pct(f[k], k === 'y12' ? 1 : 0)}</b></div>`).join('')}</div>`;
   };
-  const rankTxt = (r, label) => (r ? `<span class="rk"><b>${r.place}</b>/${r.of} <small>${label}</small></span>` : '');
-  const cards = v.groups.map((g) => {
-    if (!g.found) {
-      return `<div class="card cmp-card"><div class="cmp-title">${esc(g.track || g.kind)}</div>
-        <div class="muted">לא מצאתי את המסלול הזה בנתוני משרד האוצר${g.kind === 'pension' ? ' (בפנסיה המסלול מזוהה לפי השם)' : ''}.</div></div>`;
-    }
-    const m = g.me;
-    const yearly = g.fees.mineYearly;
-    const feeLine = g.kind === 'pension'
-      ? `דמי ניהול ממוצעים בקרן: ${feeTxt(m.fee)} מהצבירה, ${feeTxt(m.depositFee)} מההפקדה · ממוצע המסלולים מאותו סוג: ${feeTxt(g.fees.peersAvg)} ו־${feeTxt(g.fees.peersDepositAvg)} · קרנות ברירת המחדל (מכרז 2026): כ־0.22% מהצבירה וכ־1% מההפקדה`
-      : `${g.fees.mine ? `אתם משלמים ${feeTxt(g.fees.mine)} מהצבירה${yearly ? ` – כ־${ils(yearly)} בשנה` : ''} · ` : ''}ממוצע בקרן: ${feeTxt(m.fee)} · ממוצע המסלולים מאותו סוג: ${feeTxt(g.fees.peersAvg)}`;
-    return `<div class="card cmp-card">
-      <div class="cmp-title">${esc(m.name)} <small class="muted">(${esc(m.id)})</small></div>
-      <div class="muted cmp-sub">${esc(g.holders.join(', '))} · ${ils(g.balance)} · מסלול ${esc(g.peerKind)}, ${g.peers} מסלולים בהשוואה</div>
-      <div class="cmp-mine">
-        <div><small>מתחילת השנה</small><b class="num">${pct(m.ytd)}</b></div>
-        <div><small>12 חודשים</small><b class="num">${pct(m.y12)}</b></div>
-        <div><small>3 שנים</small><b class="num">${pct(m.y3, 0)}</b></div>
-        <div><small>5 שנים</small><b class="num">${pct(m.y5, 0)}</b></div>
-      </div>
-      <div class="cmp-ranks">${rankTxt(g.rank.y12, '12 ח׳')}${rankTxt(g.rank.y3, '3 ש׳')}${rankTxt(g.rank.y5, '5 ש׳')}${m.sd !== null ? `<span class="rk"><small>סטיית תקן</small> ${Number(m.sd).toFixed(1)}</span>` : ''}</div>
-      ${m.y5 === null && m.y3 === null ? '<div class="muted dep-note">מסלול חדש – אין לו עדיין תשואה ל־3 ול־5 שנים, ההשוואה לפי 12 חודשים.</div>' : ''}
-      <div class="sav-title">המובילים במסלולי ${esc(g.peerKind)} <small class="muted">(לפי ${g.sortKey === 'y5' ? '5 שנים' : g.sortKey === 'y3' ? '3 שנים' : '12 חודשים'})</small></div>
-      ${table(g.leaders, m, g.sortKey)}
-      ${g.sp500.length ? `<div class="sav-title">ולהשוואה – מסלולי S&amp;P 500</div>${table(g.sp500, m, g.sortKey)}` : ''}
-      <div class="muted cmp-fee">💸 ${feeLine}</div>
+  const card = (g, idx) => {
+    const t = g.verdict;
+    const earn = t.perYear !== null
+      ? `${t.earning ? 'מרוויח 👍' : 'מפסיד 👎'} – בממוצע <b>${pct(t.perYear)}</b> בשנה ${inYrs(t.period)}`
+      : `${inYrs(1)}: <b>${pct(g.me.y12)}</b>`;
+    const stand = t.third === 'top' ? `בין הטובים 🥇 – מקום ${t.place} מתוך ${t.of}` : t.third === 'middle' ? `באמצע – מקום ${t.place} מתוך ${t.of}` : t.third === 'bottom' ? `בתחתית – מקום ${t.place} מתוך ${t.of}` : '—';
+    const leaderName = g.leaders[0] && g.leaders[0].id !== g.me.id ? shortName(g.leaders[0].name) : null;
+    const money = t.money > 0 && leaderName ? `אם הכסף היה אצל ${esc(leaderName)} ${inYrs(t.period)} – בערך <b>${ils(t.money)}</b> יותר היום` : t.place === 1 ? 'אתם המובילים 🎉' : '—';
+    const move = t.move === 'yes' ? '🔴 כן, שווה לשקול מעבר – מפגר לאורך זמן'
+      : t.move === 'check' ? `🟡 לא דחוף. ${t.third === 'bottom' ? 'בתחתית כרגע – שווה לעקוב' : 'דמי הניהול גבוהים – שווה לבקש הנחה'}`
+        : t.move === 'early' ? '⚪ מוקדם לשפוט – מסלול חדש, אין עדיין 3 שנים' : '🟢 לא – אין סיבה לעבור';
+    const fee = t.feeRef === null ? '—' : `${feeTxt(t.feeRef)} ${t.fees === 'good' ? '– נמוכים 👍' : t.fees === 'high' ? `– גבוהים (הממוצע ${feeTxt(t.peersFee)})` : `– סבירים (הממוצע ${feeTxt(t.peersFee)})`}${g.fees.mineYearly ? ` · כ־${ils(g.fees.mineYearly)} בשנה` : ''}`;
+    return `<div class="card tcard" id="t${idx}">
+      <div class="ttitle">${name(g)}</div>
+      <div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}</div>
+      <div class="sav-title">${inYrs(t.period)}, מול מסלולי ${esc(g.peerKind)} אחרים</div>
+      ${race(g)}
+      <dl class="tqa">
+        <dt>מרוויח או מפסיד?</dt><dd>${earn}</dd>
+        <dt>איך זה מול אחרים?</dt><dd>${stand}</dd>
+        <dt>כמה זה בכסף?</dt><dd>${money}</dd>
+        <dt>להעביר?</dt><dd>${move}</dd>
+        <dt>דמי ניהול?</dt><dd>${fee}</dd>
+      </dl>
+      <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
     </div>`;
-  }).join('');
-  $app.innerHTML = `${head}${cards}
-    <div class="muted sav-note">תשואות העבר לא מבטיחות תשואות בעתיד. התשואות לפני דמי הניהול האישיים שלכם (כמו שמשרד האוצר מפרסם), ודמי הניהול בטבלה הם הממוצע בכל קרן – אצלכם הם יכולים להיות אחרים. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי. זה מידע להחלטה, לא ייעוץ.</div>`;
+  };
+  const detailsTable = (g) => {
+    const k = g.sortKey;
+    const row = (f) => `<tr class="${f.id === g.me.id ? 'me' : ''}"><td>${esc(shortName(f.name))}</td><td class="num">${pct(f.y12)}</td><td class="num">${pct(f.y3, 0)}</td><td class="num">${pct(f.y5, 0)}</td><td class="num">${feeTxt(f.fee)}</td></tr>`;
+    const rows = (list) => (list.some((f) => f.id === g.me.id) ? list : [...list, g.me]).map(row).join('');
+    const head = '<thead><tr><th>מסלול</th><th>12 ח׳</th><th>3 ש׳</th><th>5 ש׳</th><th>ד״נ</th></tr></thead>';
+    return `<div class="cmp-scroll"><table class="cmp">${head}<tbody>${rows(g.leaders)}</tbody></table></div>
+      ${g.sp500.length ? `<div class="sav-title">מסלולי S&amp;P 500, להשוואה</div><div class="cmp-scroll"><table class="cmp">${head}<tbody>${rows(g.sp500)}</tbody></table></div>` : ''}
+      <div class="muted cmp-fee">קוד במשרד האוצר: ${esc(g.me.id)} · סטיית תקן ${g.me.sd ?? '—'} · ${g.peers} מסלולים בהשוואה${k === 'y12' ? ' · לפי 12 חודשים' : ''}</div>`;
+  };
+
+  // ---- the mortgage ----
+  const mortCard = !mg ? '' : `<div class="card tcard" id="mort">
+    <div class="ttitle">🏠 לסגור את המשכנתא עם קרנות ההשתלמות?</div>
+    <div class="muted tsub">כל קרנות ההשתלמות: ${ils(mg.balance)}${mg.proxy ? ' · למסלול החדש לקחנו את הממוצע של מסלולים דומים' : ''}</div>
+    <form class="mrate" id="mrate"><label>ריבית המשכנתא שלכם (ממוצעת, בשנה)<span><input name="rate" inputmode="decimal" value="${mg.rate ?? ''}" placeholder="למשל 4.5"> %</span></label><button class="btn ghost small" type="submit">חישוב</button></form>
+    ${mg.rate ? `<div class="mbars">
+        <div><span>הקרנות מרוויחות בשנה (בממוצע)</span><span class="rbar"><i class="g" style="width:${Math.min(100, (mg.earnYear / Math.max(mg.earnYear, mg.costYear)) * 100).toFixed(0)}%"></i></span><b class="num">${ils(mg.earnYear)}</b></div>
+        <div><span>אותו סכום במשכנתא עולה בשנה</span><span class="rbar"><i class="r" style="width:${Math.min(100, (mg.costYear / Math.max(mg.earnYear, mg.costYear)) * 100).toFixed(0)}%"></i></span><b class="num">${ils(mg.costYear)}</b></div>
+      </div>
+      <div class="mans">${mg.answer === 'keep' ? `🟢 <b>עדיף להשאיר.</b> בממוצע הקרנות הרוויחו ${mg.expected}% בשנה – יותר מה־${mg.rate}% שהמשכנתא עולה, והרווח בהשתלמות פטור ממס.`
+        : mg.answer === 'close' ? `🟡 <b>שווה לשקול לסגור חלק.</b> המשכנתא עולה ${mg.rate}% בשנה בוודאות, והקרנות הרוויחו בממוצע רק ${mg.expected}%.`
+          : `🟡 <b>על הגבול.</b> ${mg.expected}% מול ${mg.rate}% – הפער קטן. המשכנתא עולה בוודאות, התשואה לא מובטחת.`}</div>` : ''}
+    <div class="muted cmp-fee">לפני שמחליטים: רק כסף שכבר נזיל (6 שנים) · בפירעון מוקדם יכולה להיות עמלה · זו ממוצע של העבר, לא הבטחה. כדאי לבדוק עם יועץ.</div>
+  </div>`;
+
+  $app.innerHTML = `
+    <div class="card cmp-head">${back}
+      <h2>מה כדאי לעשות עם הכסף?</h2>
+      <div class="muted">תשובות קצרות על הנתונים שלכם · משרד האוצר, ${periodTxt(v.period)}</div>
+      <div class="qas">
+        ${qa('🧭', 'להעביר משהו דחוף?', qMove, `#compare/t${Math.max(0, G.indexOf(urgent[0] || check[0]))}`)}
+        ${qa('🏢', `${co ? esc(co.company) : 'החברה'} טובה בשבילנו?`, qCo, '#compare/t0')}
+        ${qa('🏠', 'לסגור משכנתא עם ההשתלמות?', qMort, '#compare/mort')}
+        ${qa('💸', 'דמי הניהול בסדר?', qFee, `#compare/t${Math.max(0, G.indexOf(high[0]))}`)}
+      </div>
+    </div>
+    ${G.map(card).join('')}
+    ${mortCard}
+    ${v.groups.filter((g) => !g.found).map((g) => `<div class="card tcard"><div class="ttitle">${esc(g.track || g.kind)}</div><div class="muted">לא מצאתי את המסלול הזה בנתוני משרד האוצר.</div></div>`).join('')}
+    <details class="card tcard how"><summary><b>איך החלטנו?</b> ‹</summary>
+      <ul>
+        <li><b>מרוויח או מפסיד</b> – התשואה הממוצעת לשנה בתקופה הארוכה ביותר שיש (5 שנים, אחרת 3).</li>
+        <li><b>מול אחרים</b> – מול כל המסלולים מאותו סוג (למשל מניות מול מניות) בכל החברות, לפי משרד האוצר. שליש עליון / אמצע / שליש תחתון.</li>
+        <li><b>להעביר "כן"</b> – רק אם המסלול בשליש התחתון גם ב־3 וגם ב־5 שנים, ומפגר ביותר מ־10% אחרי האמצע ב־5 שנים (או שגם דמי הניהול גבוהים). שנה אחת רעה לא מספיקה.</li>
+        <li><b>דמי ניהול</b> – מה שאתם משלמים (לפי כלל) מול הממוצע של מסלולים דומים.</li>
+        <li><b>משכנתא</b> – התשואה הממוצעת של הקרנות מול הריבית. "להשאיר" רק בפער של 2% ומעלה, כי הריבית ודאית והתשואה לא.</li>
+      </ul>
+      <div class="muted">תשואות העבר לא מבטיחות תשואות בעתיד. זה מידע להחלטה, לא ייעוץ השקעות. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי.</div>
+    </details>`;
+  document.getElementById('mrate')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('/api/funds/mortgage-rate', { method: 'POST', body: { rate: new FormData(e.target).get('rate') } }); location.hash = '#compare/mort'; screenCompare(); } catch (er) { toast(er.message); }
+  });
+  const to = location.hash.split('/')[1];
+  if (to) setTimeout(() => document.getElementById(to)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
 }
 
 async function screenSavings() {
@@ -709,7 +788,7 @@ async function screenSavings() {
       <div class="sav-total num">${any ? ils(v.total) : '—'}</div>
       ${savingsChart(v.history)}
       ${v.people.length ? `<button class="btn brand block" id="savUpdate" type="button">🔄 עדכון מכלל</button>` : ''}
-      ${any ? '<a class="btn ghost block" href="#compare">📊 השוואה למסלולים בחברות אחרות</a>' : ''}
+      ${any ? '<a class="btn ghost block" href="#compare">📊 מה כדאי לעשות עם הכסף?</a>' : ''}
       <div id="savJob"></div>
     </div>
     ${v.people.map((p) => `<div class="card sav-person">

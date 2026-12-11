@@ -1447,3 +1447,30 @@ test('Ministry data: track kinds, 12 months from monthly returns, a pension foun
   assert.equal(s.fees.mineYearly, Math.round(261855 * 0.0026));
   assert.equal(c.groups.find((g) => g.kind === 'pension').me.id, '3');
 });
+
+test('plain answers: move only when behind for long, fees, the company, the mortgage', async () => {
+  const { trackVerdict, companyVerdict, mortgageVerdict } = await import('../src/mof.js');
+  const f = (id, y3, y5, fee = 0.5) => ({ id, y12: 10, y3, y5, avg3: null, avg5: null, fee });
+  const peers = [f('a', 70, 100), f('b', 65, 90), f('c', 60, 80), f('d', 55, 75), f('e', 50, 70), f('me', 30, 50)];
+  const bad = trackVerdict({ me: peers[5], peers, sortKey: 'y5', balance: 100000, myFee: null, peersFee: 0.5 });
+  assert.equal(bad.third, 'bottom');
+  assert.equal(bad.move, 'yes'); // bottom over 3 and 5 years, 27.5 behind the middle
+  assert.equal(bad.money, Math.round(100000 * (2 / 1.5 - 1)));
+  const mid = trackVerdict({ me: peers[2], peers, sortKey: 'y5', balance: 1, myFee: 0.26, peersFee: 0.5 });
+  assert.deepEqual([mid.third, mid.move, mid.fees], ['middle', 'no', 'good']);
+  // one bad stretch isn't enough: bottom over 5 years but fine over 3
+  const recent = [...peers.slice(0, 5), { ...peers[5], y3: 68 }];
+  assert.equal(trackVerdict({ me: recent[5], peers: recent, sortKey: 'y5', balance: 1, myFee: null, peersFee: 0.5 }).move, 'check');
+  // a new track: too early
+  assert.equal(trackVerdict({ me: { ...f('n', null, null), y12: 7 }, peers, sortKey: 'y12', balance: 1, myFee: null, peersFee: 0.5 }).move, 'early');
+  // fees clearly higher
+  assert.equal(trackVerdict({ me: peers[1], peers, sortKey: 'y5', balance: 1, myFee: 0.8, peersFee: 0.5 }).fees, 'high');
+  const groups = [{ found: true, me: { company: 'כלל פנסיה וגמל בע"מ' }, verdict: { place: 1, of: 5 } }, { found: true, me: { company: 'כלל' }, verdict: { place: 5, of: 5 } }];
+  assert.deepEqual(companyVerdict(groups), { company: 'כלל', score: 50, tracks: 2, answer: 'middle' });
+  const study = [{ found: true, kind: 'study', balance: 200000, verdict: { perYear: 10, period: 5 }, leaders: [] }];
+  assert.equal(mortgageVerdict(study, 4.5).answer, 'keep');
+  assert.equal(mortgageVerdict(study, 9).answer, 'close-call');
+  assert.equal(mortgageVerdict(study, 11).answer, 'close');
+  assert.equal(mortgageVerdict(study, null).rate, null);
+  assert.equal(mortgageVerdict(study, 4.5).earnYear, 20000);
+});
