@@ -1474,3 +1474,11 @@ test('plain answers: move only when behind for long, fees, the company, the mort
   assert.equal(mortgageVerdict(study, null).rate, null);
   assert.equal(mortgageVerdict(study, 4.5).earnYear, 20000);
 });
+
+test('a failed login: the bank page\'s own words become a clear error (Leumi\'s new wording)', async () => {
+  const { readPageText } = await import('../src/scrape.js');
+  assert.equal(readPageText('⚠ אחד או יותר מפרטי ההזדהות שהוקלדו שגויים').errorType, 'INVALID_PASSWORD');
+  assert.equal(readPageText('אחד או יותר מפרטי ההזדהות שמסרת שגויים. ניתן לנסות שוב').errorType, 'INVALID_PASSWORD');
+  assert.equal(readPageText('יש להחליף את הסיסמה').errorType, 'CHANGE_PASSWORD');
+  assert.equal(readPageText('ברוכים הבאים · יתרה 1,234'), null);
+});

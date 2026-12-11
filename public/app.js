@@ -388,6 +388,7 @@ async function screenAccounts(arg) {
     return r.success ? `<span class="ok">✓ סונכרן ${when(r.started_at)}</span>${String(r.engine || '').startsWith('new') ? ' <span class="muted">· מנוע חדש</span>' : ''}`
       : `<span class="bad">✗ ${esc(syncErrorText(r))}</span>${r.last_ok_at ? `<br><span class="muted">סנכרון מוצלח אחרון: ${when(r.last_ok_at)}</span>` : ''}
         <br><a class="muted shot-link" href="/api/accounts/${esc(a.id)}/shot" target="_blank" rel="noopener">📸 מה האתר של הבנק הראה</a>
+        ${a.source === 'app' && ['INVALID_PASSWORD', 'CHANGE_PASSWORD'].includes(r.error_type) && !busy ? `<br><button class="btn small" type="button" data-creds="${esc(a.id)}">🔑 עדכון סיסמה</button>` : ''}
         ${busy ? '' : `<br><button class="btn small retry-one" data-syncone="${esc(a.id)}" data-name="${esc(a.label)}">🔄 לנסות שוב רק את ${esc(a.label)}</button>`}`;
   };
   const times = (st.syncTimes || '').split(',').filter(Boolean);
@@ -441,6 +442,22 @@ async function screenAccounts(arg) {
     };
   });
   document.getElementById('syncTimes').onclick = () => syncTimesSheet(times, () => render());
+  $app.querySelectorAll('[data-creds]').forEach((b) => {
+    b.onclick = () => {
+      const a = acc.accounts.find((x) => x.id === b.dataset.creds);
+      const c = acc.companies.find((x) => x.company === a?.company);
+      if (!c) return;
+      formSheet({
+        title: `🔑 פרטי כניסה – ${a.label}`,
+        // a bank password can be short – 'secret' (hidden, no length rule)
+        fields: c.fields.map((f) => ({ name: f.name, label: `${f.label}${f.secret ? '' : ' (להשאיר ריק אם לא השתנה)'}`, type: f.secret ? 'secret' : 'text', required: f.secret, placeholder: f.secret ? 'הסיסמה החדשה' : '' })),
+        onSubmit: async (v) => {
+          await api(`/api/accounts/${a.id}/credentials`, { method: 'POST', body: { fields: v } });
+          toast(`🔄 נשמר – מתחבר ל${a.label}…`); render();
+        },
+      });
+    };
+  });
   $app.querySelectorAll('[data-rename]').forEach((b) => {
     b.onclick = async () => {
       formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'label', label: 'איך לקרוא לו באפליקציה', value: b.dataset.cur, placeholder: 'למשל: כאל של דנה' }],
@@ -1410,7 +1427,7 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
     if (f.type === 'select') {
       return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
     }
-    const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : f.type === 'date' ? 'date' : 'text';
+    const type = f.type === 'number' ? 'number' : f.type === 'password' || f.type === 'secret' ? 'password' : f.type === 'date' ? 'date' : 'text';
     return `<label>${esc(f.label)}<input name="${f.name}" type="${type}" ${type === 'number' ? 'inputmode="decimal" min="0" step="any"' : ''} ${f.required ? 'required' : ''}
       ${f.type === 'password' ? 'autocomplete="new-password" minlength="8"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(f.value ?? '')}"></label>
       ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}
@@ -2838,8 +2855,8 @@ async function screenSettings(arg) {
 function syncErrorText(p) {
   const msg = p.error_message || '';
   if (/pair\.js|SMS/i.test(msg)) return 'הבנק מבקש שוב קוד SMS – הגדרות ← 🏦 בנק ואשראי ← 📱 חיבור';
-  if (p.error_type === 'INVALID_PASSWORD') return 'הסיסמה לא התקבלה – אולי הוחלפה? מוחקים את החשבון ב־🏦 בנק ואשראי ומוסיפים שוב עם הסיסמה החדשה';
-  if (p.error_type === 'CHANGE_PASSWORD') return 'האתר מבקש להחליף סיסמה – מחליפים באתר, ואז מוחקים ומוסיפים את החשבון מחדש';
+  if (p.error_type === 'INVALID_PASSWORD') return 'שם המשתמש או הסיסמה שגויים – מעדכנים בעיפרון ✏️ ליד החשבון ולוחצים לנסות שוב';
+  if (p.error_type === 'CHANGE_PASSWORD') return 'האתר מבקש להחליף סיסמה – מחליפים באתר, ואז מעדכנים בעיפרון ✏️ ליד החשבון';
   if (p.error_type === 'ACCOUNT_BLOCKED') return 'החשבון חסום באתר – צריך לפתוח אותו באתר';
   if (/timeout/i.test(`${p.error_type} ${msg}`)) return 'האתר לא ענה בזמן (קורה מדי פעם). ננסה שוב בסנכרון הבא';
   if (/ERR_|net::|ENOTFOUND|ECONN/i.test(msg)) return 'אין חיבור לאתר כרגע. ננסה שוב בסנכרון הבא';

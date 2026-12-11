@@ -44,6 +44,31 @@ async function runScraperOld(providerCfg, startDate) {
   return first;
 }
 
+// What the bank's page says after a failed login – only clear messages, in the banks' own words
+export const PAGE_SAYS = [
+  [/פרטי\s*ה?הזדהות[^.\n]{0,30}שגויים|שם\s*ה?משתמש\s*(או|ו\/או)\s*ה?סיסמה\s*(אינם\s*נכונים|שגויים)|סיסמה\s*שגויה|הסיסמה\s*שהוזנה\s*שגויה/, 'INVALID_PASSWORD'],
+  [/החלפת\s*סיסמה|יש\s*להחליף\s*(את\s*)?ה?סיסמה|תוקף\s*ה?סיסמה\s*(פג|הסתיים)/, 'CHANGE_PASSWORD'],
+  [/החשבון\s*(נחסם|חסום)|המשתמש\s*(נחסם|חסום)/, 'ACCOUNT_BLOCKED'],
+];
+export function readPageText(text) {
+  for (const [re, type] of PAGE_SAYS) {
+    const m = String(text || '').match(re);
+    if (m) return { errorType: type, errorMessage: m[0].replace(/\s+/g, ' ').trim() };
+  }
+  return null;
+}
+export async function pageSays(browser) {
+  try {
+    const pages = await browser.pages();
+    for (const pg of pages.reverse()) {
+      const text = await pg.evaluate(() => document.body?.innerText || '').catch(() => '');
+      const r = readPageText(text);
+      if (r) return r;
+    }
+  } catch { /* browser gone */ }
+  return null;
+}
+
 async function runOnce(providerCfg, startDate) {
   let browser;
   try {
@@ -66,6 +91,12 @@ async function runOnce(providerCfg, startDate) {
       ...rest,
     });
     const result = await scraper.scrape(providerCfg.credentials);
+    // a wrong password the scraper didn't recognise (banks change the wording – Leumi now says
+    // "אחד או יותר מפרטי ההזדהות שהוקלדו שגויים"): read what the page says
+    if (!result.success && !['INVALID_PASSWORD', 'CHANGE_PASSWORD', 'ACCOUNT_BLOCKED'].includes(result.errorType)) {
+      const seen = await pageSays(browser);
+      if (seen) Object.assign(result, seen);
+    }
     if (!result.success && providerCfg.company === 'hapoalim' && /waiting for redirect/i.test(result.errorMessage || '')) {
       result.hint = 'Probably an SMS code is required for this device. Run: node src/cli/pair.js ' + providerCfg.id;
     }

@@ -11,7 +11,7 @@ import { monthIncome, savingsOverview } from '../income.js';
 import crypto from 'node:crypto';
 import { getSyncTimes, setSyncTimes } from '../syncTimes.js';
 import { BANK_SQL_RE, configuredProviders, accountLabels, defaultLabel, isBankId, providerConfigs, COMPANIES, FIELD_LABELS, nextAccountId, appAccounts } from '../providers.js';
-import { encrypt } from '../credentials.js';
+import { encrypt, decrypt } from '../credentials.js';
 import { syncAll } from '../runner.js';
 import { cleanupPendings } from '../sync.js';
 import { pairHapoalim } from '../pairing.js';
@@ -1067,6 +1067,26 @@ async function api(req, res, url, user) {
     // Hapoalim needs an SMS code first (the app starts pairing); the others sync right away.
     if (c.company !== 'hapoalim') startSync(id);
     return send(res, 200, { ok: true, id, needsPairing: c.company === 'hapoalim' });
+  }
+  // a new password (or user name) for a login added in the app – no need to delete and add it again
+  const cm = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)\/credentials$/);
+  if (cm && m === 'POST') {
+    const row = (await pool.query('SELECT company, creds FROM accounts WHERE id=$1', [cm[1]])).rows[0];
+    if (!row) return send(res, 400, { error: 'את החשבון הזה מגדירים בשרת (.env)' });
+    const c = COMPANIES.find((x) => x.company === row.company);
+    let creds = {};
+    try { creds = decrypt(row.creds) || {}; } catch { /* broken – the new fields replace it */ }
+    const b = await readJson(req);
+    let changed = 0;
+    for (const f of Object.keys(c?.fields || {})) {
+      const v = String(b.fields?.[f] ?? '').trim();
+      if (v) { creds[f] = v.slice(0, 100); changed++; }
+    }
+    if (!changed) return send(res, 400, { error: 'לא הוזן שום פרט חדש' });
+    if (Object.keys(c.fields).some((f) => !creds[f])) return send(res, 400, { error: 'חסרים פרטים – מלאו את כל השדות' });
+    await pool.query('UPDATE accounts SET creds=$2 WHERE id=$1', [cm[1], encrypt(creds)]);
+    if (row.company !== 'hapoalim') startSync(cm[1]);
+    return send(res, 200, { ok: true });
   }
   let am = p.match(/^\/api\/accounts\/([A-Za-z]+(?:_\d+)?)$/);
   if (am && m === 'DELETE') {
