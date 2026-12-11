@@ -17,11 +17,28 @@ for (const r of rows) {
     const moves = [];
     for (const g of f?.TransactionsTab?.TransactionsList || []) {
       for (const t of g?.TransactionsData?.GetFundTransPerYearList || []) {
-        if (/מסלול/.test(String(t?.TransactionDescription || ''))) moves.push(`${t.TransactionDate} | ${String(t.TransactionDescription).trim()} | ${t.TotalSum}`);
+        if (/מסלול/.test(String(t?.TransactionDescription || ''))) moves.push(`${t.TransactionDate} | ${String(t.TransactionDescription).trim()} | ${t.TotalSum} | מסלול בשורה: ${String(t.Maslul || '').trim() || '—'}`);
       }
     }
     console.log(`קרן ${i + 1} (יתרה ${f?.TransactionsTab?.BalanceSum ?? '?'}): ${moves.length ? '' : 'אין שורות מעבר מסלול'}`);
     for (const m of moves) console.log(`   ${m}`);
+    // the tracks list of the fund (what it is in now, maybe with dates / shares)
+    for (const ml of f?.MaslulimTab?.Maslulim || []) {
+      const plain = Object.entries(ml || {}).filter(([, v]) => v !== null && typeof v !== 'object' && String(v).trim() !== '' && !ID_LIKE.test(String(v).trim()));
+      console.log(`   מסלול נוכחי: ${plain.map(([k, v]) => `${k}=${short(v)}`).join(' · ')}`);
+    }
+    // every distinct track name on its transactions, with the first and last date it shows
+    const names = new Map();
+    for (const g of f?.TransactionsTab?.TransactionsList || []) {
+      for (const t of g?.TransactionsData?.GetFundTransPerYearList || []) {
+        const nm = String(t?.Maslul || '').trim();
+        if (!nm) continue;
+        const d = String(t.TransactionDate || '');
+        const x = names.get(nm) || { n: 0, dates: [] };
+        x.n += 1; x.dates.push(d); names.set(nm, x);
+      }
+    }
+    for (const [nm, x] of names) console.log(`   בתנועות: "${nm}" – ${x.n} שורות (${x.dates.slice(0, 2).join(', ')}${x.n > 2 ? ' …' : ''})`);
   });
   // 2) every field about tracks / history / changes, anywhere in the answers
   const seen = new Map();
