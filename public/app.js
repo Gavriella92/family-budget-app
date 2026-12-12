@@ -778,6 +778,43 @@ async function screenCompare() {
     <div class="muted cmp-fee">לפני שמחליטים: רק כסף שכבר נזיל (6 שנים) · בפירעון מוקדם יכולה להיות עמלה · זו ממוצע של העבר, לא הבטחה. כדאי לבדוק עם יועץ.</div>
   </div>`;
 
+  // ---- what lower fees are worth: today a year, and after N years (the saving stays in and grows) ----
+  const feeRows = G.map((g, i) => {
+    const f = g.fees || {};
+    const est = f.mine === null || f.mine === undefined;
+    const cur = est ? f.fundAvg : f.mine;
+    if (cur === null || cur === undefined || !g.balance) return null;
+    const low = f.peersLow ?? f.peersAvg;
+    const tgt = low !== null && low !== undefined && low < cur ? low : Math.max(0, Math.round((cur - 0.1) * 100) / 100);
+    const dep = g.isPension || g.kind === 'pension';
+    const dCur = dep ? f.fundDeposit : null;
+    const dLow = dep ? f.peersDepositLow ?? f.peersDepositAvg : null;
+    const dTgt = dCur !== null && dCur !== undefined ? (dLow !== null && dLow !== undefined && dLow < dCur ? dLow : dCur) : null;
+    return { i, g, est, cur, tgt, dCur, dTgt, yearly: f.yearly || 0 };
+  }).filter(Boolean);
+  const feeCard = !feeRows.length ? '' : `<div class="card tcard" id="fees">
+    <div class="ttitle">💸 כמה שווה להוריד דמי ניהול?</div>
+    <div class="muted">מה שנחסך נשאר בקרן וממשיך להרוויח – לכן הפער גדל עם השנים</div>
+    <div class="fee-total"><small>בעוד <span data-fy>20</span> שנה יהיה לכם בערך</small><b class="num" id="feeSum">—</b><small id="feeNow"></small></div>
+    <div class="fee-ctl">
+      <label>שנים <select id="feeYears">${[10, 15, 20, 25, 30, 35].map((y) => `<option ${y === 20 ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+      <label>תשואה בשנה <select id="feeRet">${[3, 4, 5, 6, 7].map((r) => `<option value="${r}" ${r === 5 ? 'selected' : ''}>${r}%</option>`).join('')}</select></label>
+    </div>
+    ${feeRows.map((r) => `<div class="fee-row" data-i="${r.i}">
+      <div class="fee-name"><b>${esc(shortName(r.g.me.name))}</b> <small class="muted">${esc(r.g.holders.join(' + '))} · ${ils(r.g.balance)}${r.yearly ? ` · מפקידים ~${ils(r.yearly)} בשנה` : ''}</small></div>
+      <div class="fee-in">
+        <label>מהצבירה עכשיו<input type="number" step="0.01" min="0" max="3" data-k="cur" value="${r.cur}"><small>%${r.est ? ' · ממוצע הקרן' : ''}</small></label>
+        <label>אפשר לבקש<input type="number" step="0.01" min="0" max="3" data-k="tgt" value="${r.tgt}"><small>%</small></label>
+      </div>
+      ${r.dCur !== null && r.dCur !== undefined ? `<div class="fee-in">
+        <label>מההפקדה עכשיו<input type="number" step="0.1" min="0" max="6" data-k="dcur" value="${r.dCur}"><small>% · ממוצע הקרן</small></label>
+        <label>אפשר לבקש<input type="number" step="0.1" min="0" max="6" data-k="dtgt" value="${r.dTgt}"><small>%</small></label>
+      </div>` : ''}
+      <div class="fee-out" data-out></div>
+    </div>`).join('')}
+    <div class="muted cmp-fee">"אפשר לבקש" = מה שרבע המסלולים הזולים מבין הדומים גובים בממוצע (משרד האוצר). אפשר לשנות כל מספר. חישוב משוער: תשואה קבועה, הפקדות כמו בשנה האחרונה, בלי עליות שכר. כדאי לבקש את ההנחה מהחברה – לא פעם מספיק לבקש.</div>
+  </div>`;
+
   $app.innerHTML = `
     <div class="card cmp-head">${back}
       <h2>מה כדאי לעשות עם הכסף?</h2>
@@ -788,9 +825,10 @@ async function screenCompare() {
         ${qa('🧭', 'להעביר משהו דחוף?', qMove, `#compare/t${Math.max(0, G.indexOf(urgent[0] || check[0]))}`)}
         ${qa('🏢', `${co ? esc(co.company) : 'החברה'} טובה בשבילנו?`, qCo, '#compare/t0')}
         ${qa('🏠', 'לסגור משכנתא עם ההשתלמות?', qMort, '#compare/mort')}
-        ${qa('💸', 'דמי הניהול בסדר?', qFee, `#compare/t${Math.max(0, G.indexOf(high[0]))}`)}
+        ${qa('💸', 'דמי הניהול בסדר?', qFee, feeRows.length ? '#compare/fees' : `#compare/t${Math.max(0, G.indexOf(high[0]))}`)}
       </div>
     </div>
+    ${feeCard}
     ${G.map(card).join('')}
     ${mortCard}
     ${v.groups.filter((g) => !g.found).map((g) => `<div class="card tcard"><div class="ttitle">${esc(g.track || g.kind)}</div><div class="muted">לא מצאתי את המסלול הזה בנתוני משרד האוצר.</div></div>`).join('')}
@@ -807,6 +845,31 @@ async function screenCompare() {
       </ul>
       <div class="muted">תשואות העבר לא מבטיחות תשואות בעתיד. זה מידע להחלטה, לא ייעוץ השקעות. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי.</div>
     </details>`;
+  // the fee sums: a year at a time – the balance grows by the return less the fee, the deposits less the deposit fee
+  const feeCalc = () => {
+    const box = document.getElementById('fees');
+    if (!box) return;
+    const years = Number(document.getElementById('feeYears').value) || 20;
+    const ret = (Number(document.getElementById('feeRet').value) || 5) / 100;
+    box.querySelectorAll('[data-fy]').forEach((e) => { e.textContent = years; });
+    let total = 0; let now = 0;
+    box.querySelectorAll('.fee-row').forEach((row) => {
+      const r = feeRows.find((x) => String(x.i) === row.dataset.i);
+      const val = (k, d) => { const e = row.querySelector(`[data-k="${k}"]`); const n = e ? parseFloat(e.value) : NaN; return Number.isFinite(n) ? n / 100 : d; };
+      const fc = val('cur', 0); const ft = val('tgt', fc); const dc = val('dcur', 0); const dt = val('dtgt', dc);
+      const grow = (f, df) => { let b = r.g.balance; for (let y = 0; y < years; y++) b = b * (1 + ret - f) + r.yearly * (1 - df); return b; };
+      const gain = Math.round(grow(ft, dt) - grow(fc, dc));
+      const first = Math.round(r.g.balance * (fc - ft) + r.yearly * (dc - dt));
+      total += gain; now += first;
+      row.querySelector('[data-out]').innerHTML = gain > 0
+        ? `<span>בשנה הראשונה <b class="num">${ils(first)}</b></span><span>אחרי ${years} שנה <b class="num good">+${ils(gain)}</b></span>`
+        : '<span class="muted">דמי הניהול כבר נמוכים – אין כאן הרבה לחסוך</span>';
+    });
+    document.getElementById('feeSum').textContent = total > 0 ? `+${ils(total)} יותר` : 'אין הבדל';
+    document.getElementById('feeNow').textContent = total > 0 ? `כ־${ils(now)} בשנה הראשונה, וזה גדל` : '';
+  };
+  document.getElementById('fees')?.addEventListener('input', feeCalc);
+  feeCalc();
   document.getElementById('reviewNow')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     try { const r = await api('/api/funds/review', { method: 'POST' }); toast(r.ok ? `נשלח: ${r.title}` : 'אין עדיין נתונים לבדיקה'); screenCompare(); } catch (er) { toast(er.message); e.target.disabled = false; }

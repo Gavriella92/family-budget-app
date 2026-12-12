@@ -1132,12 +1132,12 @@ async function api(req, res, url, user) {
   }
   if (p === '/api/funds/compare' && m === 'GET') {
     // the family's tracks next to the market (Ministry of Finance data, cached for a day)
-    const { savingsView } = await import('../clal.js');
+    const { savingsView, yearlyDeposit } = await import('../clal.js');
     const { mofData, compareTracks } = await import('../mof.js');
     const v = await savingsView(pool);
     const items = v.people.flatMap((pp) => pp.items.map((x) => ({
       kind: x.kind, track: x.track, fund: x.fund, balance: x.balance, whose: pp.label,
-      myFee: x.deposits?.fees?.find((f) => f.percent)?.percent ?? null,
+      myFee: x.deposits?.fees?.find((f) => f.percent)?.percent ?? null, yearly: yearlyDeposit(x.deposits),
     })));
     if (!items.length) return send(res, 200, { period: null, groups: [], empty: true });
     const { nextReview } = await import('../fundsReview.js');

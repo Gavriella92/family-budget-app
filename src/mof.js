@@ -227,10 +227,11 @@ export function compareTracks(data, items) {
     const src = isPension ? p : g;
     const me = isPension ? findPension(src.funds, it.track) : src.funds.get(String(it.fund || ''));
     const k = me ? `${isPension ? 'p' : 'g'}${me.id}` : `?${it.kind}|${it.track}`;
-    if (!groups.has(k)) groups.set(k, { me, isPension, src, track: it.track, kind: it.kind, holders: [], balance: 0, myFee: null, feeBalance: 0 });
+    if (!groups.has(k)) groups.set(k, { me, isPension, src, track: it.track, kind: it.kind, holders: [], balance: 0, myFee: null, feeBalance: 0, yearly: 0 });
     const gr = groups.get(k);
     gr.holders.push(it.whose);
     gr.balance += it.balance || 0;
+    gr.yearly += it.yearly || 0;
     if (it.myFee !== null && it.myFee !== undefined) { gr.myFee = it.myFee; gr.feeBalance += it.balance || 0; }
   }
   const out = [];
@@ -246,6 +247,8 @@ export function compareTracks(data, items) {
     // S&P 500 tracks are mostly new: they count with whatever they have (5 / 3 years, else 12 months)
     const sp = me.key === 'sp500' ? [] : all.filter((f) => f.key === 'sp500' && (f[sortKey] !== null || f.y12 !== null))
       .sort((a, b) => (b[sortKey] !== null) - (a[sortKey] !== null) || (b[sortKey] ?? b.y12) - (a[sortKey] ?? a.y12)).slice(0, 5);
+    // what the cheaper quarter of the similar tracks charge – a fee that can be asked for
+    const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
     const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
       profile: profileOf(f), ...prosCons(f, peers) });
@@ -273,7 +276,8 @@ export function compareTracks(data, items) {
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
       leaders: leaders.map(pick), sp500: sp.map(pick), others,
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
-      fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null },
+      fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
+        peersLow: feeLow(peers, 'fee'), peersDepositLow: gr.isPension ? feeLow(peers, 'depositFee') : null, fundDeposit: me.depositFee, yearly: Math.round(gr.yearly) },
     });
   }
   return { period: Math.max(g.latest, p.latest) || null, groups: out };

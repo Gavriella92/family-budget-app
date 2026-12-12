@@ -120,6 +120,19 @@ export function pensionDeposits(p) {
   };
 }
 
+/** About how much goes into a product in a year: the last full year's deposits (else this year's, for a whole year). */
+export function yearlyDeposit(d, today = new Date()) {
+  const years = (d?.years || []).filter((y) => y.deposits > 0);
+  if (!years.length) return 0;
+  const now = Number(today.toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }).slice(0, 4));
+  const full = years.filter((y) => Number(y.year) < now).at(-1);
+  if (full && Number(full.year) >= now - 2) return Math.round(full.deposits);
+  const cur = years.find((y) => Number(y.year) === now);
+  if (!cur) return 0;
+  const months = cur.months || Math.max(1, today.getMonth()); // deposits come for the month before
+  return Math.round((cur.deposits / months) * 12);
+}
+
 /** Money in vs growth: deposits + transfers in − transfers out, and what the balance has beyond it. */
 export function depositsSummary(d, balance) {
   if (!d || !d.years.length) return null;
