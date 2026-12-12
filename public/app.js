@@ -2570,6 +2570,7 @@ const ils2 = (x) => `${Number(x) < 0 ? '−' : ''}₪${Math.abs(Number(x)).toLoc
 const billDate = (iso) => (iso ? new Date(`${String(iso).slice(0, 10)}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '');
 /** a bill's lines: what each part is for, with its amount */
 function billLines(b) {
+  if (b.format === 'payslip') return payslipLines(b);
   return `<div class="bill-lines">
     ${(b.items || []).map((i) => `<div class="bl"><span class="t">${esc(i.label)}${i.detail ? `<small>${esc(i.detail)}</small>` : ''}</span><b class="num ${Number(i.amount) < 0 ? 'pos' : ''}">${ils2(i.amount)}</b></div>`).join('')}
     ${b.total !== null && b.total !== undefined ? `<div class="bl total"><span class="t">סה״כ לחשבון</span><b class="num">${ils2(b.total)}</b></div>` : ''}
@@ -2578,23 +2579,40 @@ function billLines(b) {
   ${b.info?.debt ? `<div class="hint" style="color:var(--red)">יתרת חוב: ${ils2(b.info.debt)}</div>` : ''}
   ${b.info?.partial || b.info?.unread ? '<div class="hint">⚠️ לא כל השורות נקראו מהקובץ – הסכומים המלאים בחשבון עצמו.</div>' : ''}`;
 }
+/** a payslip: what was paid, what was deducted, net – and the employer's deposits and days left */
+function payslipLines(b) {
+  const row = (i, cls = '') => `<div class="bl ${cls}"><span class="t">${esc(i.label)}</span><b class="num">${ils2(i.amount)}</b></div>`;
+  const earn = (b.items || []).filter((i) => i.kind === 'earn');
+  const ded = (b.items || []).filter((i) => i.kind === 'deduct');
+  const dep = b.info?.employer_deposits || [];
+  return `<div class="bill-lines">
+    ${earn.map((i) => row(i)).join('')}
+    ${b.info?.gross ? row({ label: 'ברוטו', amount: b.info.gross }, 'sub') : ''}
+    ${ded.map((i) => row(i, 'ded')).join('')}
+    ${b.total !== null && b.total !== undefined ? row({ label: 'נטו לתשלום', amount: b.total }, 'total') : ''}
+  </div>
+  ${dep.length ? `<div class="hint">🏦 המעסיק הפקיד בנוסף: ${dep.map((d) => `${esc(d.label)} ${ils2(d.amount)}`).join(' · ')}</div>` : ''}
+  ${b.info?.days ? `<div class="hint">🏖️ ${esc(b.info.days)}</div>` : ''}
+  ${b.info?.partial || b.info?.unread ? '<div class="hint">⚠️ לא כל השורות נקראו מהקובץ – הסכומים המלאים בתלוש עצמו.</div>' : ''}`;
+}
 /** under a charge: the bill it paid */
 function billCard(b) {
   const part = b.payment_count > 1 && b.payment_index
     ? `<div class="hint" style="margin-top:8px">החיוב הזה הוא <b>תשלום ${b.payment_index} מתוך ${b.payment_count}</b> של החשבון (${ils2(b.this_amount)})</div>` : '';
-  return `<div class="section-title">📄 החשבון</div>
+  const slip = b.format === 'payslip';
+  return `<div class="section-title">${slip ? '💼 תלוש השכר' : '📄 החשבון'}</div>
     <div class="card bill">
-      <div class="bill-head"><span class="e">${esc(b.icon)}</span><span class="t"><b>${esc(b.source)}</b><small>${b.period ? `לתקופה ${esc(b.period)} · ` : ''}התקבל ${billDate(b.received_at)}</small></span></div>
+      <div class="bill-head"><span class="e">${esc(b.icon)}</span><span class="t"><b>${esc(b.source)}</b><small>${b.period ? `${slip ? 'לחודש' : 'לתקופה'} ${esc(b.period)} · ` : ''}התקבל ${billDate(b.received_at)}</small></span></div>
       ${billLines(b)}
       ${part}
-      ${b.pages ? `<button class="btn ghost block" type="button" data-bill="${b.id}" style="margin-top:10px">👁️ לצפייה בחשבון</button>` : ''}
+      ${b.pages ? `<button class="btn ghost block" type="button" data-bill="${b.id}" style="margin-top:10px">👁️ ${slip ? 'לצפייה בתלוש' : 'לצפייה בחשבון'}</button>` : ''}
     </div>`;
 }
 /** the bill itself: its pages as pictures (a phone can't show a PDF inside the app), and the PDF to download */
 async function billSheet(id) {
   const { bill: b } = await api(`/api/bills/${id}`);
   const pays = (b.payments || []).map((p, i) => `<div class="bl"><span class="t">${b.payments.length > 1 ? `תשלום ${i + 1} · ` : ''}${p.approx ? 'בערך ' : ''}${billDate(p.date)}${p.via ? `<small>${esc(p.via)}</small>` : ''}</span>
-      ${p.tx_id ? `<a class="num" href="#tx/${p.tx_id}" data-close>${ils2(p.amount)} · לחיוב ‹</a>` : `<span class="num muted">${ils2(p.amount)} · עוד לא ירד</span>`}</div>`).join('');
+      ${p.tx_id ? `<a class="num" href="#tx/${p.tx_id}" data-close>${ils2(p.amount)} · ${p.income ? 'להפקדה' : 'לחיוב'} ‹</a>` : `<span class="num muted">${ils2(p.amount)} · ${p.income ? 'עוד לא נכנס' : 'עוד לא ירד'}</span>`}</div>`).join('');
   openSheet(`
     <h3>${esc(b.icon)} ${esc(b.source)}${b.period ? ` · ${esc(b.period)}` : ''}</h3>
     ${billLines(b)}
@@ -2933,7 +2951,7 @@ async function screenSettings(arg) {
       <button class="set-head" type="button"><span class="t">📄 חשבונות מהמייל</span><small>${bl.configured ? `${bl.bills.length} חשבונות` : 'לא מחובר'}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('bills') ? '' : 'hidden'}>
     <div class="card form">
-      <div class="hint" style="font-size:14px;line-height:1.6">חשבונות שמגיעים במייל – הוועד המקומי (תקציבית), המועצה (שובר תקופתי) והחשמל של אמישראגז – נקראים לבד מ-Gmail. כל חשבון מופיע מתחת לחיוב ששילם אותו: ממה הוא מורכב, והקובץ עצמו. שובר של חודשיים מתחלק לשני החיובים החודשיים.</div>
+      <div class="hint" style="font-size:14px;line-height:1.6">חשבונות שמגיעים במייל – הוועד המקומי (תקציבית), המועצה (שובר תקופתי) והחשמל של אמישראגז – נקראים לבד מ-Gmail. כל חשבון מופיע מתחת לחיוב ששילם אותו: ממה הוא מורכב, והקובץ עצמו. שובר של חודשיים מתחלק לשני החיובים החודשיים. גם תלושי שכר שמגיעים במייל (מיכפל) מופיעים מתחת להפקדת המשכורת.</div>
       ${bl.configured ? `
       <div>✅ מחובר ל-<b dir="ltr">${esc(bl.user)}</b></div>
       <div class="hint">${bl.last_fetch ? `נבדק לאחרונה ${new Date(bl.last_fetch).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })} · נבדק שוב בכל סנכרון` : '⏳ הבדיקה הראשונה רצה עכשיו – עוד רגע יופיעו כאן החשבונות'}</div>
@@ -2948,7 +2966,7 @@ async function screenSettings(arg) {
     </div>
     ${bl.bills.length ? `<div class="card list">${bl.bills.map((b) => `
       <button class="lrow billrow" type="button" data-bill="${b.id}" style="width:100%;text-align:start">
-        <span class="n">${esc(b.icon)} ${esc(b.source)}<small class="muted" style="display:block;font-size:12px;font-weight:400">${b.period ? `${esc(b.period)} · ` : ''}${b.payments.length && b.payments.every((p) => p.tx_id) ? '✓ מקושר לחיוב' : b.payments.some((p) => p.tx_id) ? `מקושר ${b.payments.filter((p) => p.tx_id).length} מתוך ${b.payments.length}` : 'עוד לא נמצא החיוב'}</small></span>
+        <span class="n">${esc(b.icon)} ${esc(b.source)}<small class="muted" style="display:block;font-size:12px;font-weight:400">${b.period ? `${esc(b.period)} · ` : ''}${b.payments.length && b.payments.every((p) => p.tx_id) ? (b.format === 'payslip' ? '✓ מקושר להפקדה' : '✓ מקושר לחיוב') : b.payments.some((p) => p.tx_id) ? `מקושר ${b.payments.filter((p) => p.tx_id).length} מתוך ${b.payments.length}` : 'עוד לא נמצא החיוב'}</small></span>
         <span class="num" style="font-weight:700">${b.total !== null ? ils2(b.total) : '—'} ‹</span></button>`).join('')}</div>` : ''}
       </div>
     </div>
@@ -2982,7 +3000,7 @@ async function screenSettings(arg) {
       ${row('#settings/income', '💼', '#eaf0ff', 'הכנסות', 'משכורות וקצבאות', secValue('income'))}
       ${row('#settings/rules', '🧠', '#fde8f1', 'בתי עסק שלימדתם', 'איזה בית עסק נספר באיזו קטגוריה', secValue('rules'))}
       ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
-      ${row('#settings/bills', '📄', '#eef6ff', 'חשבונות מהמייל', 'ועד, מועצה וחשמל – מתחת לכל חיוב', secValue('bills'))}
+      ${row('#settings/bills', '📄', '#eef6ff', 'חשבונות מהמייל', 'ועד, מועצה, חשמל ותלושי שכר', secValue('bills'))}
       ${biz.length ? row('#business', '💼', '#e9f1ff', 'העסק', 'החשבון העסקי – מחוץ לתקציב', biz.some((b) => b.balance != null) ? ils(biz.reduce((a, b) => a + (b.balance || 0), 0)) : '') : ''}
     </div>
     <div class="sgroup-t">⚙️ האפליקציה</div>

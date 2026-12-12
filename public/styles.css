@@ -895,3 +895,5 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .bill-lines .bl a.num { text-decoration: none; color: var(--brand, inherit); font-weight: 700; }
 .bill-pages { display: grid; gap: 8px; margin: 12px 0; }
 .bill-pages img { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+.bill-lines .bl.sub { font-weight: 700; border-top: 1px dashed var(--ink2); }
+.bill-lines .bl.ded .num { color: var(--ink2); font-weight: 600; }

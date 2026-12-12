@@ -161,20 +161,79 @@ export function parseAmisragas(text, { received = null } = {}) {
   return out;
 }
 
+/**
+ * Payslip made with מיכפל (most Israeli accountants' payroll software): what was paid, what was
+ * deducted, net; the employer's pension deposits and the vacation / sick days left as extra info.
+ * The table's columns are found by the header's words (a number belongs to the header it sits under).
+ */
+export function parsePayslip(text, { received = null } = {}) {
+  const raw = cleanText(text).split('\n');
+  const t = raw.join('\n');
+  const out = { period: t.match(/תלוש שכר לחודש\s+(\d{1,2}\/\d{4})/)?.[1] || null, items: [], payments: [], info: {}, total: null };
+  out.info.employer = t.match(/חברה\s*-\s*\d+\s*:\s*([^\n]+?)\s*$/m)?.[1]?.trim() || null;
+  const toks = (l) => [...l.matchAll(/\S+(?: \S+)*/g)].map((m) => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
+  const headIdx = raw.findIndex((l) => /תאור התשלום/.test(l) && /הניכוי/.test(l));
+  const totIdx = raw.findIndex((l) => /סה"כ תשלומים/.test(l));
+  const head = headIdx >= 0 ? toks(raw[headIdx]) : [];
+  const col = (name) => head.find((h) => h.text.includes(name))?.end ?? null;
+  const cDed = col('הניכוי'); const cPay = col('התשלום');
+  const others = ['שווי למס', 'גילום', 'תעריף', 'כמות'].map(col).filter((x) => x !== null);
+  const nearest = (end) => [['ded', cDed], ['pay', cPay], ...others.map((x) => ['other', x])]
+    .filter(([, x]) => x !== null).sort((a, b) => Math.abs(a[1] - end) - Math.abs(b[1] - end))[0]?.[0];
+  const clean = (n) => n.replace(/^\d{3}/, '').trim();
+  const earn = []; const ded = [];
+  if (headIdx >= 0 && totIdx > headIdx) {
+    for (const l of raw.slice(headIdx + 1, totIdx)) {
+      const tk = toks(l);
+      if (!tk.length || /כל הזכויות שמורות/.test(l)) continue;
+      // the deduction: a number under "הניכוי" and the name next to it
+      if (isMoney(tk[0].text) && nearest(tk[0].end) === 'ded' && tk[1] && hasHebrew(tk[1].text)) ded.push({ label: clean(tk[1].text), amount: -num(tk[0].text) });
+      // the payment: a number under "התשלום", its name is the last column
+      const pay = tk.find((x) => isMoney(x.text) && nearest(x.end) === 'pay');
+      const name = tk.at(-1);
+      if (pay && name && hasHebrew(name.text) && name.start > pay.end) earn.push({ label: clean(name.text), amount: num(pay.text) });
+    }
+  }
+  // voluntary deductions (נכויי רשות): under their own header, in the deduction column
+  const volIdx = raw.findIndex((l, i) => i > totIdx && /נכויי רשות/.test(l) && /הניכוי/.test(l));
+  if (volIdx >= 0 && cDed !== null) {
+    for (const l of raw.slice(volIdx + 1)) {
+      const tk = toks(l);
+      if (tk.length >= 2 && isMoney(tk[0].text) && Math.abs(tk[0].end - cDed) <= 6 && hasHebrew(tk[1].text) && !/נכויי רשות|לתשלום/.test(tk[1].text)) ded.push({ label: clean(tk[1].text), amount: -num(tk[0].text) });
+    }
+  }
+  const gross = totIdx >= 0 ? toks(raw[totIdx]).find((x, i) => i > 0 && isMoney(x.text) && nearest(x.end) === 'pay') : null;
+  const net = num(t.match(/([\d,.]+)\s+לתשלום\s*$/m)?.[1] ?? t.match(/([\d,.]+)\s+שכר נטו/)?.[1]);
+  out.items = [...earn.map((i) => ({ ...i, kind: 'earn', detail: null })), ...ded.map((i) => ({ ...i, kind: 'deduct', detail: null }))];
+  out.info.gross = gross ? num(gross.text) : r2(earn.reduce((a, i) => a + i.amount, 0));
+  out.total = Number.isFinite(net) ? net : null;
+  const val = (re) => { const m = t.match(re); return m ? num(m[1]) : null; };
+  const emp = [['פנסיה', val(/([\d,.]+)\s+גמל מעסיק/)], ['פיצויים', val(/([\d,.]+)\s+לפיצ/)], ['קרן השתלמות', val(/([\d,.]+)\s+קרה"ש מעסיק/)]].filter(([, v]) => v);
+  if (emp.length) out.info.employer_deposits = emp.map(([k, v]) => ({ label: k, amount: v }));
+  const left = [...t.matchAll(/([\d.]+)\s+יתרה חדשה/g)].map((m) => num(m[1]));
+  if (left.length >= 2) out.info.days = `יתרת ימי חופשה ${left[0]} · ימי מחלה ${left[1]}`;
+  const workDays = val(/([\d.]+)\s+ימי עבודה/);
+  if (workDays) out.info.work_days = workDays;
+  // the net salary comes into the bank around the day the slip is sent
+  if (out.total) out.payments.push({ date: received, amount: out.total, via: 'משכורת', income: true, approx: true });
+  return out;
+}
+
 /** Which format an email is, by its sender and subject (null = not a bill we read) */
 export function formatOf(from, subject = '') {
   const a = String(from || '').toLowerCase();
   if (/tak\.co\.il$/.test(a) && /חיוב/.test(subject)) return 'taktzivit';
   if (/eprsys\.co\.il$/.test(a) && /שובר/.test(subject)) return 'epr';
   if (/amisragas\.co\.il$/.test(a) && /חשבון חשמל/.test(subject)) return 'amisragas';
+  if (/תלוש/.test(subject) && !/^(re|השב|תשובה)\s*:/i.test(subject.trim())) return 'payslip';
   return null;
 }
-const DEFAULT_NAMES = { taktzivit: 'ועד מקומי', epr: 'מועצה', amisragas: 'חשמל – אמישראגז' };
-export const ICONS = { taktzivit: '🏘️', epr: '🏛️', amisragas: '⚡' };
+const DEFAULT_NAMES = { taktzivit: 'ועד מקומי', epr: 'מועצה', amisragas: 'חשמל – אמישראגז', payslip: 'תלוש שכר' };
+export const ICONS = { taktzivit: '🏘️', epr: '🏛️', amisragas: '⚡', payslip: '💼' };
 /** the sender's own name ("ועד מקומי צופים", "מחלקת הגביה מועצה אזורית שומרון" → "מועצה אזורית שומרון") */
 export function sourceName(format, displayName) {
   const n = String(displayName || '').replace(/^מחלקת ה?גבי[יה]+\s*/, '').trim();
-  if (format === 'amisragas') return DEFAULT_NAMES.amisragas;
+  if (format === 'amisragas' || format === 'payslip') return DEFAULT_NAMES[format];
   return n && hasHebrew(n) ? n : DEFAULT_NAMES[format];
 }
 
@@ -182,6 +241,7 @@ export function parseBill(format, text, opts = {}) {
   if (format === 'taktzivit') return parseTaktzivit(text);
   if (format === 'epr') return parseEpr(text);
   if (format === 'amisragas') return parseAmisragas(text, opts);
+  if (format === 'payslip') return parsePayslip(text, opts);
   return null;
 }
 
@@ -200,6 +260,12 @@ async function pdfPages(file, base) {
   let n = 0;
   for (const f of pngs) await fs.rename(path.join(dir, f), path.join(dir, `${pre}-p${++n}.png`));
   return n;
+}
+/** deletes a bill's files; with keepRow its row stays (empty), so the same mail isn't read again */
+async function removeBillFiles(pool, id, { keepRow = false } = {}) {
+  for (const f of await fs.readdir(BILLS_DIR).catch(() => [])) if (new RegExp(`^${Number(id)}(-p\\d+\\.png|\\.pdf)$`).test(f)) await fs.rm(path.join(BILLS_DIR, f), { force: true });
+  if (keepRow) await pool.query(`UPDATE bills SET format='duplicate', payments='[]', pages=0 WHERE id=$1`, [id]);
+  else await pool.query('DELETE FROM bills WHERE id=$1', [id]);
 }
 export const pdfFile = (id) => path.join(BILLS_DIR, `${Number(id)}.pdf`);
 export const pageFile = (id, n) => path.join(BILLS_DIR, `${Number(id)}-p${Number(n)}.png`);
@@ -258,7 +324,7 @@ async function doFetch(pool, { log = () => {} } = {}) {
     const all = boxes.find((b) => b.specialUse === '\\All')?.path || 'INBOX';
     const lock = await client.getMailboxLock(all);
     try {
-      const uids = await client.search({ gmraw: `from:(tak.co.il OR eprsys.co.il OR amisragas.co.il) has:attachment newer_than:${days}d` }, { uid: true }) || [];
+      const uids = await client.search({ gmraw: `(from:(tak.co.il OR eprsys.co.il OR amisragas.co.il) OR subject:תלוש) has:attachment newer_than:${days}d` }, { uid: true }) || [];
       log(`📄 bills: ${uids.length} mails to check`);
       for (const uid of uids) {
         const msg = await client.fetchOne(uid, { envelope: true, emailId: true }, { uid: true });
@@ -319,9 +385,15 @@ export async function readBill(pool, billId) {
   if (parsed.total === null) parsed.info.unread = true;
   // payments without a date: the day the mail came
   const payments = parsed.payments.map((p) => ({ ...p, date: p.date || received, tx_id: null }));
+  const source = b.format === 'payslip' && parsed.info.employer ? `תלוש שכר · ${parsed.info.employer}` : b.source;
   await pool.query(
-    `UPDATE bills SET period=$2, total=$3, items=$4, info=$5, payments=$6, pages=$7 WHERE id=$1`,
-    [billId, parsed.period, parsed.total, JSON.stringify(parsed.items), JSON.stringify(parsed.info), JSON.stringify(payments), pages]);
+    `UPDATE bills SET period=$2, total=$3, items=$4, info=$5, payments=$6, pages=$7, source=$8 WHERE id=$1`,
+    [billId, parsed.period, parsed.total, JSON.stringify(parsed.items), JSON.stringify(parsed.info), JSON.stringify(payments), pages, source]);
+  // the same bill sent twice (forwarded, sent again): keep the first one
+  if (parsed.period && parsed.total !== null) {
+    const dup = await pool.query(`SELECT id FROM bills WHERE id <> $1 AND format=$2 AND source=$3 AND period=$4 AND total=$5 LIMIT 1`, [billId, b.format, source, parsed.period, parsed.total]);
+    if (dup.rowCount) await removeBillFiles(pool, billId, { keepRow: true });
+  }
   return parsed;
 }
 
@@ -347,12 +419,12 @@ export async function linkBills(pool) {
       const tol = Math.max(1, Math.abs(p.amount) * 0.005);
       const { rows } = await pool.query(
         `SELECT id FROM transactions
-          WHERE charged_amount < 0 AND abs(abs(charged_amount) - $1) <= $2
+          WHERE (CASE WHEN $5 THEN charged_amount > 0 ELSE charged_amount < 0 END) AND abs(abs(charged_amount) - $1) <= $2
             AND COALESCE(exclude_reason, '') <> 'card_settlement'
-            AND txn_date BETWEEN ($3::date - 10) AND ($3::date + 25)
+            AND txn_date BETWEEN ($3::date - $6::int) AND ($3::date + $7::int)
             AND NOT (id = ANY($4::bigint[]))
           ORDER BY abs(extract(epoch FROM (txn_date - $3::date::timestamptz))), status = 'completed' DESC
-          LIMIT 1`, [Math.abs(p.amount), tol, p.date, [...used]]);
+          LIMIT 1`, [Math.abs(p.amount), tol, p.date, [...used], Boolean(p.income), p.income ? 15 : 10, p.income ? 15 : 25]);
       if (rows[0]) { p.tx_id = Number(rows[0].id); used.add(String(rows[0].id)); linked += 1; }
       changed = true;
     }
@@ -380,7 +452,7 @@ export async function billsOfTx(pool, txId) {
 export async function billsStatus(pool) {
   const login = await getLogin(pool);
   const meta = Object.fromEntries((await pool.query(`SELECT key, value FROM app_meta WHERE key IN ('bills_last_fetch', 'bills_last_error')`)).rows.map((r) => [r.key, r.value]));
-  const { rows } = await pool.query('SELECT * FROM bills ORDER BY received_at DESC LIMIT 40');
+  const { rows } = await pool.query(`SELECT * FROM bills WHERE format <> 'duplicate' ORDER BY received_at DESC LIMIT 60`);
   let error = null;
   try { error = meta.bills_last_error ? JSON.parse(meta.bills_last_error) : null; } catch { /* old value */ }
   return {
