@@ -96,7 +96,7 @@ export function fundsOf(rows) {
     const y12 = consecutive && months.every((m) => n(m.MONTHLY_YIELD) !== null)
       ? (months.reduce((a, m) => a * (1 + n(m.MONTHLY_YIELD) / 100), 1) - 1) * 100 : null;
     out.set(id, {
-      id, name: String(last.FUND_NAME || '').trim(), classification: last.FUND_CLASSIFICATION, company: last.MANAGING_CORPORATION,
+      id, name: cleanName(last.FUND_NAME), classification: last.FUND_CLASSIFICATION, company: last.MANAGING_CORPORATION,
       parent: last.PARENT_COMPANY_NAME || null, sub: last.SUB_SPECIALIZATION || null,
       period: Number(last.REPORT_PERIOD), active: Number(last.REPORT_PERIOD) === latestAll,
       assets: n(last.TOTAL_ASSETS), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
@@ -110,6 +110,11 @@ export function fundsOf(rows) {
     });
   }
   return { funds: out, latest: latestAll };
+}
+/** A fund name as people know it: HTML entities decoded, "S&P 500" whole however the data spelled it ("s1;p 500") */
+export function cleanName(v) {
+  return String(v || '').replace(/&amp;/gi, '&').replace(/&#(\d+);/g, (m, c) => String.fromCharCode(Number(c)))
+    .replace(/\bs[^a-zA-Zא-ת\s]{0,4}p(?=\s*500)/i, 'S&P').replace(/\s+/g, ' ').trim();
 }
 const periodDiff = (a, b) => { const x = Number(a); const y = Number(b); return (Math.floor(y / 100) - Math.floor(x / 100)) * 12 + (y % 100) - (x % 100); };
 
@@ -177,7 +182,15 @@ export function prosCons(f, peers) {
     if (pf.foreign >= 60) pros.push(`פיזור עולמי – ${Math.round(pf.foreign)}% בחו״ל${est}`);
     else if (pf.foreign < 35) cons.push(`מרוכז בישראל – רק ${Math.round(pf.foreign)}% בחו״ל${est}, פחות פיזור`);
   }
-  if (pf.fx !== null && pf.fx >= 40) cons.push(`חשוף לשער הדולר (${Math.round(pf.fx)}% מט״ח) – כשהשקל מתחזק, זה מוריד`);
+  // the dollar: money abroad is not the same as money in foreign currency – the fund can hedge most of it
+  if (pf.fx !== null) {
+    const fx = Math.round(pf.fx);
+    const abroad = pf.foreign ?? 0;
+    if (fx >= 40) cons.push(`חשוף לשער הדולר (${fx}% מט״ח${abroad >= 20 ? `, מתוך ${Math.round(abroad)}% בחו״ל` : ''}) – כשהשקל מתחזק זה מוריד, כשהדולר מתחזק זה מעלה`);
+    else if (abroad >= 20 && fx <= abroad / 2) pros.push(`רוב החשיפה לחו״ל מגודרת – רק ${fx}% חשופים לדולר מתוך ${Math.round(abroad)}% בחו״ל, שער הדולר משפיע מעט`);
+    else if (abroad >= 20) cons.push(`חשיפה בינונית לדולר (${fx}% מט״ח מתוך ${Math.round(abroad)}% בחו״ל) – שער הדולר משפיע חלקית`);
+    else pros.push(`חשיפה נמוכה לדולר (${fx}% מט״ח)`);
+  }
   const rank = (k, hiGood = true) => {
     const v = peers.map((x) => x[k]).filter((x) => x !== null && x !== undefined).sort((a, b) => (hiGood ? b - a : a - b));
     if (f[k] === null || f[k] === undefined || v.length < 4) return null;

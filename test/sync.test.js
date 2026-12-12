@@ -1545,3 +1545,14 @@ test('compare: exposures given in ₪ millions become a share of the track', asy
   const pctRows = fundsOf([{ ...r, STOCK_MARKET_EXPOSURE: 92, FOREIGN_EXPOSURE: 28, FOREIGN_CURRENCY_EXPOSURE: 20 }]).funds.get('1');
   assert.equal(pctRows.stock, 92); // already % – kept
 });
+
+test('compare: the dollar line – hedged, partly, exposed; "S&P" names cleaned', async () => {
+  const { prosCons, cleanName } = await import('../src/mof.js');
+  const t = (stock, foreign, fx) => prosCons({ stock, foreign, fx, y3: null, y5: null }, []);
+  assert.ok(t(73, 49, 22).pros.some((x) => /מגודרת/.test(x)));
+  assert.ok(t(72, 79, 72).cons.some((x) => /חשוף לשער הדולר/.test(x)));
+  assert.ok(t(90, 40, 30).cons.some((x) => /חשיפה בינונית/.test(x)));
+  assert.ok(t(90, 10, 5).pros.some((x) => /חשיפה נמוכה/.test(x)));
+  assert.equal(cleanName('הראל פנסיה עוקב מדד s1;p 500'), 'הראל פנסיה עוקב מדד S&P 500');
+  assert.equal(cleanName('מסלול S&amp;P 500'), 'מסלול S&P 500');
+});
