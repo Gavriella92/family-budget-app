@@ -267,3 +267,23 @@ CREATE TABLE IF NOT EXISTS savings_snapshots (
   raw        JSONB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS savings_snapshots_login ON savings_snapshots (login_id, taken_at);
+
+-- Bills that come by email (ועד, council, electricity): the PDF is kept in data/bills/<id>.pdf,
+-- its lines are read from it, and each payment of the bill is linked to the charge that paid it.
+CREATE TABLE IF NOT EXISTS bills (
+  id          SERIAL PRIMARY KEY,
+  message_id  TEXT NOT NULL UNIQUE,          -- Gmail's id of the mail
+  format      TEXT NOT NULL,                 -- taktzivit | epr | amisragas
+  source      TEXT NOT NULL,                 -- the sender's name ("ועד מקומי צופים")
+  received_at TIMESTAMPTZ NOT NULL,
+  subject     TEXT,
+  filename    TEXT,
+  pages       INT NOT NULL DEFAULT 0,        -- page images data/bills/<id>-p<n>.png
+  period      TEXT,                          -- as written on the bill ("11-12/26")
+  total       NUMERIC(12,2),
+  items       JSONB NOT NULL DEFAULT '[]',   -- [{ label, amount, detail }]
+  info        JSONB NOT NULL DEFAULT '{}',
+  payments    JSONB NOT NULL DEFAULT '[]',   -- [{ date, amount, via, tx_id }]
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bills_payments ON bills USING gin (payments jsonb_path_ops);

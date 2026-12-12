@@ -1,0 +1,2 @@
+android/signing/** export-ignore
+.github/workflows/android.yml export-ignore

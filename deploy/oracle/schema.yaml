@@ -1,7 +1,7 @@
-title: "Family budget app"
+title: "התקציב שלנו – Family budget app"
 description: "Creates a free Ubuntu server in your account that installs the family budget app by itself. When the job finishes, open app_url from the Outputs (about 15 minutes later)."
 schemaVersion: 1.1.0
-version: "20261129"
+version: "20261127"
 locale: "en"
 
 variableGroups:

@@ -2565,8 +2565,52 @@ function dealCard(d) {
   </div>`;
 }
 
+// ---------- bills from email (ועד, council, electricity) ----------
+const ils2 = (x) => `${Number(x) < 0 ? '−' : ''}₪${Math.abs(Number(x)).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const billDate = (iso) => (iso ? new Date(`${String(iso).slice(0, 10)}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '');
+/** a bill's lines: what each part is for, with its amount */
+function billLines(b) {
+  return `<div class="bill-lines">
+    ${(b.items || []).map((i) => `<div class="bl"><span class="t">${esc(i.label)}${i.detail ? `<small>${esc(i.detail)}</small>` : ''}</span><b class="num ${Number(i.amount) < 0 ? 'pos' : ''}">${ils2(i.amount)}</b></div>`).join('')}
+    ${b.total !== null && b.total !== undefined ? `<div class="bl total"><span class="t">סה״כ לחשבון</span><b class="num">${ils2(b.total)}</b></div>` : ''}
+  </div>
+  ${b.info?.water ? `<div class="hint">💧 ${esc(b.info.water)}</div>` : ''}
+  ${b.info?.debt ? `<div class="hint" style="color:var(--red)">יתרת חוב: ${ils2(b.info.debt)}</div>` : ''}
+  ${b.info?.partial || b.info?.unread ? '<div class="hint">⚠️ לא כל השורות נקראו מהקובץ – הסכומים המלאים בחשבון עצמו.</div>' : ''}`;
+}
+/** under a charge: the bill it paid */
+function billCard(b) {
+  const part = b.payment_count > 1 && b.payment_index
+    ? `<div class="hint" style="margin-top:8px">החיוב הזה הוא <b>תשלום ${b.payment_index} מתוך ${b.payment_count}</b> של החשבון (${ils2(b.this_amount)})</div>` : '';
+  return `<div class="section-title">📄 החשבון</div>
+    <div class="card bill">
+      <div class="bill-head"><span class="e">${esc(b.icon)}</span><span class="t"><b>${esc(b.source)}</b><small>${b.period ? `לתקופה ${esc(b.period)} · ` : ''}התקבל ${billDate(b.received_at)}</small></span></div>
+      ${billLines(b)}
+      ${part}
+      ${b.pages ? `<button class="btn ghost block" type="button" data-bill="${b.id}" style="margin-top:10px">👁️ לצפייה בחשבון</button>` : ''}
+    </div>`;
+}
+/** the bill itself: its pages as pictures (a phone can't show a PDF inside the app), and the PDF to download */
+async function billSheet(id) {
+  const { bill: b } = await api(`/api/bills/${id}`);
+  const pays = (b.payments || []).map((p, i) => `<div class="bl"><span class="t">${b.payments.length > 1 ? `תשלום ${i + 1} · ` : ''}${p.approx ? 'בערך ' : ''}${billDate(p.date)}${p.via ? `<small>${esc(p.via)}</small>` : ''}</span>
+      ${p.tx_id ? `<a class="num" href="#tx/${p.tx_id}" data-close>${ils2(p.amount)} · לחיוב ‹</a>` : `<span class="num muted">${ils2(p.amount)} · עוד לא ירד</span>`}</div>`).join('');
+  openSheet(`
+    <h3>${esc(b.icon)} ${esc(b.source)}${b.period ? ` · ${esc(b.period)}` : ''}</h3>
+    ${billLines(b)}
+    ${pays ? `<div class="lbl" style="font-weight:700;margin-top:12px">תשלומים</div><div class="bill-lines">${pays}</div>` : ''}
+    <div class="bill-pages">${Array.from({ length: b.pages || 0 }, (_, i) => `<img src="/api/bills/${b.id}/page/${i + 1}" alt="עמוד ${i + 1}" loading="lazy">`).join('')}</div>
+    <a class="btn ghost block" href="/api/bills/${b.id}/pdf" target="_blank" rel="noopener">⬇️ פתיחת ה-PDF</a>
+    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bill]');
+  if (b) { e.preventDefault(); billSheet(b.dataset.bill).catch((err) => toast(err.message)); }
+});
+
 async function screenTx(id) {
-  const { transaction: t, details, deal, canRemember, p2p, fixed, similar = [], plan, openPlans = [] } = await api(`/api/transactions/${id}`);
+  const [{ transaction: t, details, deal, canRemember, p2p, fixed, similar = [], plan, openPlans = [] }, { bills = [] }] = await Promise.all([
+    api(`/api/transactions/${id}`), api(`/api/transactions/${id}/bills`).catch(() => ({ bills: [] }))]);
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && (isBank(t.provider) || t.exclude_reason === 'income');
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
@@ -2590,6 +2634,7 @@ async function screenTx(id) {
       </div>
     </div>
     ${deal ? dealCard(deal) : ''}
+    ${bills.map(billCard).join('')}
     <button class="card linkrow" type="button" id="noteBtn"><span class="ic">📝</span><span class="lr-t">${t.note ? `<b>${esc(t.note)}</b><small>הערה – לחיצה לעריכה</small>` : '<b>להוסיף הערה</b><small>על מה זה היה? תופיע ליד התשלום</small>'}</span><span class="chev">‹</span></button>
     ${!isCredit ? (fixed
       ? `<button class="card linkrow" type="button" id="openFixed"><span class="ic">📌</span><span class="lr-t"><b>תשלום קבוע: ${esc(fixed.name)}</b><small>סכום צפוי, יום בחודש, תת־נושא – לחיצה לעריכה</small></span><span class="chev">‹</span></button>`
@@ -2746,6 +2791,7 @@ const openSec = new Set(); // settings sections are closed by default
 async function screenSettings(arg) {
   const [st, rules, inc, cfg, fx, us, wd, bk] = await Promise.all([api('/api/status'), api('/api/rules'), api('/api/income-sources'), api('/api/settings'), api('/api/fixed'), api('/api/users'),
     api('/api/widget-tokens').catch(() => ({ count: 0, apk: false })), api('/api/bank-accounts').catch(() => ({ accounts: [] }))]);
+  const bl = await api('/api/bills').catch(() => ({ configured: false, bills: [] }));
   const biz = bk.accounts.filter((b) => b.business);
   const pushOn = await pushState();
   const tops = topLevel().filter((c) => !c.is_fallback);
@@ -2883,6 +2929,29 @@ async function screenSettings(arg) {
     </div>
       </div>
     </div>
+    <div class="card set-sec ${openSec.has('bills') ? 'open' : ''}" data-sec="bills">
+      <button class="set-head" type="button"><span class="t">📄 חשבונות מהמייל</span><small>${bl.configured ? `${bl.bills.length} חשבונות` : 'לא מחובר'}</small><span class="chev">‹</span></button>
+      <div class="set-body" ${openSec.has('bills') ? '' : 'hidden'}>
+    <div class="card form">
+      <div class="hint" style="font-size:14px;line-height:1.6">חשבונות שמגיעים במייל – הוועד המקומי (תקציבית), המועצה (שובר תקופתי) והחשמל של אמישראגז – נקראים לבד מ-Gmail. כל חשבון מופיע מתחת לחיוב ששילם אותו: ממה הוא מורכב, והקובץ עצמו. שובר של חודשיים מתחלק לשני החיובים החודשיים.</div>
+      ${bl.configured ? `
+      <div>✅ מחובר ל-<b dir="ltr">${esc(bl.user)}</b></div>
+      <div class="hint">${bl.last_fetch ? `נבדק לאחרונה ${new Date(bl.last_fetch).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })} · נבדק שוב בכל סנכרון` : '⏳ הבדיקה הראשונה רצה עכשיו – עוד רגע יופיעו כאן החשבונות'}</div>
+      ${bl.error ? `<div class="error">${esc(bl.error.message)}</div>` : ''}
+      <button class="btn brand block" type="button" id="billsFetch">🔄 לבדוק עכשיו</button>
+      ${bl.from_env ? '' : '<button class="btn ghost block" type="button" id="billsOff">ניתוק</button>'}` : `
+      <div class="hint">צריך <b>סיסמת אפליקציה</b> של Google (לא הסיסמה הרגילה): בחשבון Google ← אבטחה ← אימות דו-שלבי (חייב להיות פעיל) ← <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">סיסמאות לאפליקציות</a> ← שם: „התקציב שלנו” ← יצירה. מעתיקים את 16 האותיות לכאן. הסיסמה נשמרת מוצפנת בשרת שלכם, והאפליקציה רק קוראת מיילים של החשבונות – לא שולחת ולא מוחקת.</div>
+      <label>כתובת Gmail<input id="billsUser" type="text" inputmode="email" dir="ltr" placeholder="name@gmail.com" autocomplete="off"></label>
+      <label>סיסמת אפליקציה<input id="billsPass" type="password" dir="ltr" placeholder="xxxx xxxx xxxx xxxx" autocomplete="new-password"></label>
+      <div class="error" id="billsErr"></div>
+      <button class="btn brand block" type="button" id="billsSave">חיבור</button>`}
+    </div>
+    ${bl.bills.length ? `<div class="card list">${bl.bills.map((b) => `
+      <button class="lrow billrow" type="button" data-bill="${b.id}" style="width:100%;text-align:start">
+        <span class="n">${esc(b.icon)} ${esc(b.source)}<small class="muted" style="display:block;font-size:12px;font-weight:400">${b.period ? `${esc(b.period)} · ` : ''}${b.payments.length && b.payments.every((p) => p.tx_id) ? '✓ מקושר לחיוב' : b.payments.some((p) => p.tx_id) ? `מקושר ${b.payments.filter((p) => p.tx_id).length} מתוך ${b.payments.length}` : 'עוד לא נמצא החיוב'}</small></span>
+        <span class="num" style="font-weight:700">${b.total !== null ? ils2(b.total) : '—'} ‹</span></button>`).join('')}</div>` : ''}
+      </div>
+    </div>
     <div class="card set-sec ${openSec.has('rules') ? 'open' : ''}" data-sec="rules">
       <button class="set-head" type="button"><span class="t">🧠 בתי עסק שלימדתם</span><small>${rules.rules.filter((r) => !isFixedRule(r)).length}</small><span class="chev">‹</span></button>
       <div class="set-body" ${openSec.has('rules') ? '' : 'hidden'}>
@@ -2913,6 +2982,7 @@ async function screenSettings(arg) {
       ${row('#settings/income', '💼', '#eaf0ff', 'הכנסות', 'משכורות וקצבאות', secValue('income'))}
       ${row('#settings/rules', '🧠', '#fde8f1', 'בתי עסק שלימדתם', 'איזה בית עסק נספר באיזו קטגוריה', secValue('rules'))}
       ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
+      ${row('#settings/bills', '📄', '#eef6ff', 'חשבונות מהמייל', 'ועד, מועצה וחשמל – מתחת לכל חיוב', secValue('bills'))}
       ${biz.length ? row('#business', '💼', '#e9f1ff', 'העסק', 'החשבון העסקי – מחוץ לתקציב', biz.some((b) => b.balance != null) ? ils(biz.reduce((a, b) => a + (b.balance || 0), 0)) : '') : ''}
     </div>
     <div class="sgroup-t">⚙️ האפליקציה</div>
@@ -2941,7 +3011,26 @@ async function screenSettings(arg) {
     document.getElementById('setBack').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
   }
   document.getElementById('enablePush')?.addEventListener('click', async () => { await enablePush(); render(); });
-  document.querySelectorAll('.billrow').forEach((btn) => btn.addEventListener('click', () => {
+  document.getElementById('billsSave')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      await api('/api/bills/settings', { method: 'PUT', body: { user: document.getElementById('billsUser').value, pass: document.getElementById('billsPass').value } });
+      toast('📄 מחובר – מחפש חשבונות…'); render();
+    } catch (err) { document.getElementById('billsErr').textContent = err.message; e.target.disabled = false; }
+  });
+  document.getElementById('billsFetch')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = '🔄 בודק…';
+    try {
+      const r = await api('/api/bills/fetch', { method: 'POST' });
+      toast(r.running ? '⏳ עדיין בודק – אפשר לחזור לכאן עוד מעט' : r.added ? `📄 ${r.added} חשבונות חדשים` : 'אין חשבונות חדשים');
+    } catch (err) { toast(err.message); }
+    render();
+  });
+  document.getElementById('billsOff')?.addEventListener('click', async () => {
+    if (!(await confirmSheet({ title: 'לנתק את Gmail?', text: 'חשבונות חדשים כבר לא ייקראו. החשבונות שכבר נשמרו נשארים.', ok: 'ניתוק', danger: true }))) return;
+    await api('/api/bills/settings', { method: 'DELETE' }); toast('נותק'); render();
+  });
+  document.querySelectorAll('.billrow[data-key]').forEach((btn) => btn.addEventListener('click', () => {
     const auto = btn.dataset.auto;
     formSheet({ title: 'יום החיוב של הכרטיס', intro: `${btn.querySelector('.n').firstChild.textContent.trim()}${auto !== '' ? ` · זוהה אוטומטית: ${auto === '0' ? 'חיוב מיידי' : `ב־${auto}`}` : ''}`,
       fields: [{ name: 'day', label: 'מתי הכרטיס יורד מהבנק?', type: 'select', value: btn.dataset.day,

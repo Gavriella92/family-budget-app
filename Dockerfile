@@ -9,7 +9,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true \
     NODE_ENV=production
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends chromium fonts-noto-core fonts-dejavu-core ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends chromium fonts-noto-core fonts-dejavu-core ca-certificates tzdata poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

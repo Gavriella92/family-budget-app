@@ -64,6 +64,12 @@ async function tick() {
     running = false;
     log('Sync finished');
   }
+  // bills from email (if a Gmail login was saved): new ones, and their payments linked to the new charges
+  try {
+    const { fetchBills } = await import('../bills.js');
+    const r = await fetchBills(pool, { log });
+    if (r.configured) log(`📄 bills: ${r.added} new, ${r.linked} payments linked`);
+  } catch (e) { log(`📄 bills failed: ${e.message}`); }
 }
 
 setInterval(() => { tick().catch((e) => log(e)); }, 20 * 1000);

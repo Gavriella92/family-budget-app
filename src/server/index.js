@@ -1302,6 +1302,45 @@ async function api(req, res, url, user) {
     return send(res, 200, r);
   }
 
+  // ---- bills from email (ועד, council, electricity) ----
+  if (p.startsWith('/api/bills') || /^\/api\/transactions\/\d+\/bills$/.test(p)) {
+    const B = await import('../bills.js');
+    const tm = p.match(/^\/api\/transactions\/(\d+)\/bills$/);
+    if (tm && m === 'GET') return send(res, 200, { bills: await B.billsOfTx(pool, Number(tm[1])) });
+    if (p === '/api/bills' && m === 'GET') return send(res, 200, await B.billsStatus(pool));
+    if (p === '/api/bills/settings' && m === 'PUT') {
+      const b = await readJson(req);
+      const login = { user: String(b.user || '').trim().toLowerCase(), pass: String(b.pass || '').replace(/\s+/g, '') };
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(login.user)) return send(res, 400, { error: 'כתובת מייל לא תקינה' });
+      if (login.pass.length < 8) return send(res, 400, { error: 'צריך את סיסמת האפליקציה (16 אותיות) מחשבון Google' });
+      await B.testLogin(login);
+      await B.saveLogin(pool, login);
+      B.fetchBills(pool, { log: (x) => console.log(x) }).catch((e) => console.error('bills fetch:', e.message));
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/bills/settings' && m === 'DELETE') { await B.removeLogin(pool); return send(res, 200, { ok: true }); }
+    if (p === '/api/bills/fetch' && m === 'POST') {
+      const job = B.fetchBills(pool, { log: (x) => console.log(x) });
+      const r = await Promise.race([job, new Promise((ok) => setTimeout(() => ok({ running: true }), 25000))]);
+      job.catch(() => {});
+      return send(res, 200, r);
+    }
+    const bm = p.match(/^\/api\/bills\/(\d+)(?:\/(pdf|page\/(\d+)|reread))?$/);
+    if (bm) {
+      const bill = (await pool.query('SELECT * FROM bills WHERE id=$1', [Number(bm[1])])).rows[0];
+      if (!bill) return send(res, 404, { error: 'not found' });
+      if (!bm[2] && m === 'GET') return send(res, 200, { bill: B.billView(bill) });
+      if (bm[2] === 'reread' && m === 'POST') { await B.readBill(pool, bill.id); await B.linkBills(pool); return send(res, 200, { ok: true }); }
+      if (m !== 'GET') return send(res, 405, { error: 'method' });
+      const file = bm[2] === 'pdf' ? B.pdfFile(bill.id) : B.pageFile(bill.id, Number(bm[3]));
+      const data = await fs.readFile(file).catch(() => null);
+      if (!data) return send(res, 404, { error: 'not found' });
+      return send(res, 200, data, bm[2] === 'pdf'
+        ? { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(bill.filename || `bill-${bill.id}.pdf`)}`, 'Cache-Control': 'private, max-age=3600' }
+        : { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' });
+    }
+  }
+
   return send(res, 404, { error: 'not found' });
 }
 
