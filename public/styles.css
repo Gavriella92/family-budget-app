@@ -949,3 +949,11 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .race .rdet > .rrow .rbar { grid-area: bar; }
 .race .rdet > .rrow > b { grid-area: num; }
 .race .rdet > .rrow .chev { grid-area: chev; }
+/* the compare screen: a fund on the main page, a fund's page */
+a.card.fsum { display: block; text-decoration: none; color: inherit; padding: 14px; }
+.fsum .tc-stats { margin: 10px 0 6px; }
+.fsum-l { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--ink2); }
+.ftabs { margin: 12px 0 10px; }
+.ftabs button { font-size: 13.5px; }
+.cmp-scope button, .cmp-per button { font-size: 12.5px; padding: 8px 3px; }
+.cmp-scope, .cmp-per { margin: 4px 0 8px; }

@@ -286,7 +286,7 @@ export function compareTracks(data, items) {
       best[k] = {
         mine: has ? me[k] : null, of: pool.length, ofCompany: sameCo.length,
         place: has ? pool.findIndex((f) => f.id === me.id) + 1 : null, placeCompany: has ? sameCo.findIndex((f) => f.id === me.id) + 1 : null,
-        company: sameCo.slice(0, 3).map(monthPick), all: pool.slice(0, 3).map(monthPick),
+        company: sameCo.slice(0, 30).map(monthPick), all: pool.slice(0, 30).map(monthPick),
       };
     }
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };

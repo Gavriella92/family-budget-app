@@ -699,6 +699,7 @@ async function screenCompare() {
   const raceDg = (k) => (k === 'y3' || k === 'y5' ? 0 : 1);
   // the whole name, on its own line above the bar (names differ in their last words – those must show)
   const raceName = (f, g) => (f.id === g.me.id ? `אתם <small class="muted">· ${esc(shortName(f.name))}</small>` : esc(shortName(f.name)));
+  const BEST_P = [['m1', 'החודש'], ['y12', '12 חודשים'], ['y3', '3 שנים'], ['y5', '5 שנים']];
   const raceList = (list, g, k, { medals = false } = {}) => {
     const meFull = { ...g.me, ...g.mine };
     const max = Math.max(...list.map((f) => Math.abs(f.v)), 0.1);
@@ -711,38 +712,6 @@ async function screenCompare() {
           <div class="mt-body"><div style="font-weight:700;font-size:14px">${esc(shortName(d.name))}</div><div class="muted" style="font-size:12.5px">${esc(coName(d.company))}${d.sub ? ` · ${esc(d.sub)}` : ''}</div>
             ${profileBar(d.profile)}${stats(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}</div></details>`;
     }).join('')}</div>`;
-  };
-  // ---- the similar tracks, by the period picked (the month / 12 months / 3 / 5 years) ----
-  const racePeriods = (g, idx, verdictLine = '') => {
-    const R = g.raceBy || {};
-    const keys = BEST_P.filter(([k]) => R[k]);
-    if (!keys.length) return race(g) + verdictLine;
-    const per = String(g.me.period || '');
-    const mLabel = per.length === 6 ? MONTHS[Number(per.slice(4)) - 1] : 'החודש';
-    const dg = (k) => (k === 'y3' || k === 'y5' ? 0 : 1);
-    const nm = (f) => (f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name)));
-    const one = (k) => {
-      const r = R[k];
-      const list = r.top.some((f) => f.id === g.me.id) || r.mine === null || r.mine === undefined ? r.top : [...r.top, { ...g.me, ...g.mine, v: r.mine }];
-      return `<div data-best="${k}" ${k === (R[g.sortKey] ? g.sortKey : keys[0][0]) ? '' : 'hidden'}>${raceList(list, g, k)}
-      <div class="muted" style="font-size:12px;margin:2px 0 6px">לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם</div>
-        ${k === g.sortKey && verdictLine ? verdictLine : r.place ? `<div class="tc-stand">מקום ${r.place} מתוך ${r.of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : ''}</div>` : ''}</div>`;
-    };
-    const on = R[g.sortKey] ? g.sortKey : keys[0][0];
-    return `<div class="seg best-seg">${keys.map(([k, t]) => `<button type="button" data-k="${k}" class="${k === on ? 'on' : ''}">${k === 'm1' ? esc(mLabel) : t}</button>`).join('')}</div>
-      ${keys.map(([k]) => one(k)).join('')}`;
-  };
-  // ---- a track, in plain words ----
-  const race = (g) => {
-    const k = g.sortKey;
-    // the leaders – and always the family's own, even when it is far down
-    const top = g.leaders.filter((f) => f[k] !== null);
-    const list = top.slice(0, 7).some((f) => f.id === g.me.id) ? top.slice(0, 7) : [...top.filter((f) => f.id !== g.me.id).slice(0, 6), g.me].filter((f) => f[k] !== null);
-    const max = Math.max(...list.map((f) => f[k]), 1);
-    return `<div class="race">${list.map((f) => `<div class="rrow ${f.id === g.me.id ? 'me' : ''}">
-        <span class="rname">${f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name))}</span>
-        <span class="rbar"><i style="width:${Math.max(4, (Math.max(0, f[k]) / max) * 100).toFixed(0)}%"></i></span>
-        <b class="num">${pct(f[k], k === 'y12' ? 1 : 0)}</b></div>`).join('')}</div>`;
   };
   // ---- a track: what it holds, its numbers, pros and cons, the similar ones and other ways ----
   const profileBar = (pr) => {
@@ -789,37 +758,9 @@ async function screenCompare() {
   };
   // ---- the last month: who earned the most, in this company and in all of them (same kind of fund) ----
   const coName = (c) => String(c || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim();
-  // the top 3 of the same kind of fund – in this company and in all of them – over a period the family picks
-  const BEST_P = [['m1', 'החודש'], ['y12', '12 חודשים'], ['y3', '3 שנים'], ['y5', '5 שנים']];
-  const monthTop = (g, idx) => {
-    const B = g.best || (g.month ? { m1: g.month } : {});
-    const keys = BEST_P.filter(([k]) => B[k] && (B[k].company.length || B[k].all.length));
-    if (!keys.length) return '';
-    const per = String(g.month?.period || '');
-    const mLabel = per.length === 6 ? monthLabel(`${per.slice(0, 4)}-${per.slice(4)}`) : 'החודש';
-    const label = (k) => (k === 'm1' ? `ב${mLabel}` : `ב־${BEST_P.find(([x]) => x === k)[1]} האחרונים`.replace('12 חודשים האחרונים', '12 החודשים האחרונים').replace('3 שנים האחרונים', '3 השנים האחרונות').replace('5 שנים האחרונים', '5 השנים האחרונות'));
-    const row = (f, i, showCo, k) => `<details class="mt-det"><summary class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
-        <span class="mt-n"><b>${f.mine ? 'המסלול שלכם' : esc(shortName(f.name))}</b>${showCo ? `<small>${esc(coName(f.company))}</small>` : ''}<small>${BEST_P.filter(([x]) => x !== k && f[x] !== null && f[x] !== undefined).map(([x, t]) => `<span style="white-space:nowrap">${t} ${pct(f[x], x === 'y3' || x === 'y5' ? 0 : 1)}</span>`).join(' · ')}</small></span>
-        <b class="num ${f[k] >= 0 ? 'pos' : 'neg'}">${pct(f[k], k === 'y3' || k === 'y5' ? 0 : 1)}</b><span class="chev small">‹</span></summary>
-        <div class="mt-body">
-          ${f.sub ? `<div class="muted" style="font-size:12.5px">התמחות: ${esc(f.sub)}${f.assets ? ` · מנהל ${ils(f.assets * 1e6)}` : ''}</div>` : ''}
-          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine(f, g)}${pcList(f)}
-        </div></details>`;
-    const body = (k) => {
-      const m = B[k];
-      const mine = m.mine === null ? '' : `<div class="tc-stand">המסלול שלכם: <b class="num">${pct(m.mine, k === 'y3' || k === 'y5' ? 0 : 1)}</b> · מקום ${m.placeCompany} מתוך ${m.ofCompany} ב${esc(coName(g.me.company))} · מקום ${m.place} מתוך ${m.of} בכל החברות</div>`;
-      return `<div data-best="${k}" ${k === keys[0][0] ? '' : 'hidden'}>${mine}
-        <div class="tc-sub">ב${esc(coName(g.me.company))}</div>${raceList(m.company.map((f) => ({ ...f, v: f[k] })), g, k, { medals: true })}
-        <div class="tc-sub">בכל החברות</div>${raceList(m.all.map((f) => ({ ...f, v: f[k] })), g, k, { medals: true })}
-        ${k === 'm1' ? '<div class="muted cmp-fee">חודש אחד הוא בעיקר מזל של השוק – מי שהוביל החודש יכול להיות בתחתית בחודש הבא. להחלטה על מעבר מסתכלים על 3–5 שנים.</div>' : ''}</div>`;
-    };
-    return `<div class="tc-sec">🏆 מי הרוויח הכי הרבה <small>מסלולי ${esc(g.me.classification || 'אותו סוג קרן')} בלבד · לחיצה על מסלול לכל הפרטים</small></div>
-      <div class="seg best-seg" data-bestseg="${idx}">${keys.map(([k, t], i) => `<button type="button" data-k="${k}" class="${i ? '' : 'on'}" title="${esc(label(k))}">${k === 'm1' ? esc(mLabel.split(' ')[0]) : t}</button>`).join('')}</div>
-      ${keys.map(([k]) => body(k)).join('')}`;
-  };
   // ---- if you changed the kind of investment: the best track of each other kind, average a year, next to yours ----
   const yrTxt = (y) => (y ? `${pct(y.v)}<small>לשנה · ${y.years === 1 ? '12 ח׳' : `${y.years} ש׳`}</small>` : '—');
-  const otherWays = (g) => {
+  const otherWays = (g, open = false) => {
     if (!g.others?.length) return '';
     const mine = g.myYearly;
     const rows = g.others.map((o) => {
@@ -831,49 +772,15 @@ async function screenCompare() {
         <div class="mt-body"><div class="muted" style="font-size:12.5px">${esc(o.title)} · ${o.count} מסלולים מהסוג הזה בכל החברות · נבחר הטוב ביותר ביחס לתנודות</div>
           ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine({ ...f, mine: false }, g)}${pcList(f)}</div></details>`;
     }).join('');
+    if (open) {
+      return `<div class="tc-sec">אם הייתם משנים את סוג ההשקעה <small>המסלול שלכם: <b>${esc(g.myKind || g.peerKind || 'סוג אחר')}</b>${mine ? ` · <span class="num" dir="ltr">${pct(mine.v)}</span> לשנה (${mine.years === 1 ? '12 ח׳' : `${mine.years} ש׳`})` : ''}</small></div>
+        <div class="muted" style="font-size:12.5px;margin:4px 0 8px">לכל סוג השקעה – המסלול הכי טוב שלו (ביחס לתנודות), עם התשואה הממוצעת לשנה, ולידו כמה זה יותר או פחות מכם. להשוואה, לא המלצה: סוג עם יותר מניות מרוויח יותר לאורך זמן אבל גם יורד יותר בשנים רעות.</div>${rows}`;
+    }
     return `<details class="ways"><summary class="tc-sec">🔀 אם הייתם משנים את סוג ההשקעה <span class="chev small">‹</span>
         <small>המסלול שלכם: <b>${esc(g.myKind || g.peerKind || 'סוג אחר')}</b>${mine ? ` · <span class="num" dir="ltr">${pct(mine.v)}</span> לשנה (${mine.years === 1 ? '12 ח׳' : `${mine.years} ש׳`})` : ''}</small></summary>
       <div class="muted" style="font-size:12.5px;margin:4px 0 8px">לכל סוג השקעה – המסלול הכי טוב שלו (ביחס לתנודות), עם התשואה הממוצעת לשנה, ולידו כמה זה יותר או פחות מכם. להשוואה, לא המלצה: סוג עם יותר מניות מרוויח יותר לאורך זמן אבל גם יורד יותר בשנים רעות.</div>
       ${rows}</details>`;
   };
-  const card = (g, idx) => {
-    const t = g.verdict;
-    const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר', 'מפגר לאורך זמן מול מסלולים דומים']
-      : t.move === 'check' ? ['warn', 'לא דחוף', t.third === 'bottom' ? 'בתחתית כרגע – שווה לעקוב' : 'דמי הניהול גבוהים – שווה לבקש הנחה']
-        : t.move === 'early' ? ['muted', 'מוקדם לשפוט', 'מסלול חדש, אין עדיין 3 שנים'] : ['good', 'אין סיבה לעבור', 'לא מפגר מול מסלולים דומים'];
-    const stand = t.third === 'top' ? `🥇 בין הטובים – מקום ${t.place} מתוך ${t.of}` : t.third === 'middle' ? `באמצע – מקום ${t.place} מתוך ${t.of}` : t.third === 'bottom' ? `בתחתית – מקום ${t.place} מתוך ${t.of}` : '';
-    const leaderName = g.leaders[0] && g.leaders[0].id !== g.me.id ? shortName(g.leaders[0].name) : null;
-    const money = t.money > 0 && leaderName ? `אם הכסף היה אצל ${esc(leaderName)} ${inYrs(t.period)} – בערך <b>${ils(t.money)}</b> יותר היום.` : t.place === 1 ? 'אתם המובילים בקבוצה 🎉' : '';
-    const meFull = { ...g.me, ...g.mine };
-    const similar = g.leaders.filter((f) => f.id !== g.me.id).slice(0, 6);
-    return `<div class="card tcard" id="t${idx}">
-      <div class="tc-head">
-        <div><div class="ttitle">${name(g)}</div><div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}</div></div>
-        ${chip(move[0], move[1])}
-      </div>
-      <div class="tc-why muted">${move[2]}</div>
-      <div class="tc-sec">מה יש במסלול${g.myKind ? ` <small>סוג ההשקעה: <b>${esc(g.myKind)}</b></small>` : ''}</div>
-      ${profileBar(g.mine?.profile)}
-      ${stats(g.me)}
-      ${pcList(g.mine)}
-      <div class="tc-sec">מול ${g.peers} מסלולים דומים <small>${g.similarBy === 'mix' ? 'לפי מה שהם מחזיקים (אחוז מניות וחו״ל), בכל החברות – גם אם קוראים להם אחרת' : `מסוג ${esc(g.peerKind)}, בכל החברות`}</small></div>
-      ${racePeriods(g, idx, stand || money ? `<div class="tc-stand">${stand}${stand && money ? ' · ' : ''}${money}</div>` : '')}
-      ${g.raceBy && Object.keys(g.raceBy).length ? '' : similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f, '', g)).join('')}` : ''}
-      ${monthTop(g, idx)}
-      ${otherWays(g)}
-      <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
-    </div>`;
-  };
-  const detailsTable = (g) => {
-    const k = g.sortKey;
-    const row = (f) => `<tr class="${f.id === g.me.id ? 'me' : ''}"><td>${esc(shortName(f.name))}</td><td class="num">${pct(f.y12)}</td><td class="num">${pct(f.y3, 0)}</td><td class="num">${pct(f.y5, 0)}</td><td class="num">${feeTxt(f.fee)}</td></tr>`;
-    const rows = (list) => (list.some((f) => f.id === g.me.id) ? list : [...list, g.me]).map(row).join('');
-    const head = '<thead><tr><th>מסלול</th><th>12 ח׳</th><th>3 ש׳</th><th>5 ש׳</th><th>ד״נ</th></tr></thead>';
-    return `<div class="cmp-scroll"><table class="cmp">${head}<tbody>${rows(g.leaders)}</tbody></table></div>
-      ${g.sp500.length ? `<div class="sav-title">מסלולי S&amp;P 500, להשוואה</div><div class="cmp-scroll"><table class="cmp">${head}<tbody>${rows(g.sp500)}</tbody></table></div>` : ''}
-      <div class="muted cmp-fee">קוד במשרד האוצר: ${esc(g.me.id)} · סטיית תקן ${g.me.sd ?? '—'} · ${g.peers} מסלולים בהשוואה${k === 'y12' ? ' · לפי 12 חודשים' : ''}</div>`;
-  };
-
   // ---- the mortgage ----
   const mortCard = !mg ? '' : `<div class="card tcard" id="mort">
     <div class="ttitle">🏠 לסגור את המשכנתא עם קרנות ההשתלמות?</div>
@@ -926,7 +833,83 @@ async function screenCompare() {
     <div class="muted cmp-fee"><b>היעד שלכם</b> – כמה הייתם רוצים לשלם. מה שמולא מראש הוא רק הצעה: דמי הניהול הממוצעים של רבע המסלולים הזולים מבין המסלולים הדומים (משרד האוצר). דמי ניהול נקבעים לכל עמית בנפרד, אז אחרי שיחה עם החברה או עם יועץ – הזינו את מה שקיבלתם בפועל.<br>בפנסיה כלל לא מוסרת את דמי הניהול שלכם – הם בדוח השנתי או באזור האישי באתר.<br>חישוב משוער: תשואה קבועה, הפקדות כמו בשנה האחרונה, בלי עליות שכר.</div>
   </div>`;
 
-  $app.innerHTML = `
+  // ---- where we are: the main page, a fund's page (#compare/t0[/cmp|alt]), the fees or the mortgage ----
+  const [, to, sub] = location.hash.split('/');
+  const backMain = '<a href="#compare" class="muted">‹ כל הקרנות</a>';
+  // a fund on the main page: name, money, the answer, its numbers, its place – a tap opens its page
+  const fundSummary = (g, i) => {
+    const t = g.verdict;
+    const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר'] : t.move === 'check' ? ['warn', 'לא דחוף'] : t.move === 'early' ? ['muted', 'מוקדם לשפוט'] : ['good', 'אין סיבה לעבור'];
+    const stand = t.place ? `${t.third === 'top' ? '🥇 בין הטובים' : t.third === 'bottom' ? 'בתחתית' : 'באמצע'} – מקום ${t.place} מתוך ${t.of} מסלולים דומים, ${yrs(t.period)}` : '';
+    return `<a class="card fsum" href="#compare/t${i}">
+      <div class="tc-head"><div><div class="ttitle">${name(g)}</div><div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}${g.myKind ? ` · ${esc(g.myKind)}` : ''}</div></div>${chip(move[0], move[1])}</div>
+      <div class="tc-stats">${stat('12 חודשים', g.me.y12 ?? '—')}${stat('3 שנים', g.me.y3 ?? '—')}${stat('5 שנים', g.me.y5 ?? '—')}</div>
+      ${stand ? `<div class="fsum-l">${stand}<span class="chev small">‹</span></div>` : ''}
+    </a>`;
+  };
+  // ---- a fund's page: three tabs ----
+  const SCOPES = (g) => [['sim', 'דומים לשלכם'], ['all', `כל ${esc(g.me.classification || 'הקרנות')}`], ['co', `רק ב${esc(coName(g.me.company))}`]];
+  const cmpList = (g, scope, k) => {
+    // similar: by what they hold; all / company: the same kind of fund
+    const R = scope === 'sim' ? g.raceBy?.[k] : null;
+    const B = scope !== 'sim' ? g.best?.[k] : null;
+    if (!R && !B) return { list: [], of: 0, place: null };
+    const top = R ? R.top : scope === 'all' ? B.all : B.company;
+    const mineV = R ? R.mine : B.mine;
+    const list = top.some((f) => f.id === g.me.id) || mineV === null || mineV === undefined ? top.map((f) => ({ ...f, v: f.v ?? f[k] })) : [...top.map((f) => ({ ...f, v: f.v ?? f[k] })), { ...g.me, ...g.mine, v: mineV }];
+    return { list, of: R ? R.of : scope === 'all' ? B.of : B.ofCompany, place: R ? R.place : scope === 'all' ? B.place : B.placeCompany };
+  };
+  const fundPage = (g, i, tab) => {
+    const t = g.verdict;
+    const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר', 'מפגר לאורך זמן מול מסלולים דומים']
+      : t.move === 'check' ? ['warn', 'לא דחוף', t.third === 'bottom' ? 'בתחתית כרגע – שווה לעקוב' : 'דמי הניהול גבוהים – שווה לבקש הנחה']
+        : t.move === 'early' ? ['muted', 'מוקדם לשפוט', 'מסלול חדש, אין עדיין 3 שנים'] : ['good', 'אין סיבה לעבור', 'לא מפגר מול מסלולים דומים'];
+    const stand = t.third === 'top' ? `🥇 בין הטובים – מקום ${t.place} מתוך ${t.of}` : t.third === 'middle' ? `באמצע – מקום ${t.place} מתוך ${t.of}` : t.third === 'bottom' ? `בתחתית – מקום ${t.place} מתוך ${t.of}` : '';
+    const leaderName = g.leaders[0] && g.leaders[0].id !== g.me.id ? shortName(g.leaders[0].name) : null;
+    const money = t.money > 0 && leaderName ? `אם הכסף היה אצל ${esc(leaderName)} ${inYrs(t.period)} – בערך <b>${ils(t.money)}</b> יותר היום.` : t.place === 1 ? 'אתם המובילים בקבוצה 🎉' : '';
+    const tabs = [['mine', 'המסלול שלכם'], ['cmp', 'השוואה'], ...(g.others?.length ? [['alt', 'חלופות']] : [])];
+    const on = tabs.some(([k]) => k === tab) ? tab : 'mine';
+    const per = String(g.me.period || '');
+    const mLabel = per.length === 6 ? MONTHS[Number(per.slice(4)) - 1] : 'החודש';
+    const periods = BEST_P.filter(([k]) => g.raceBy?.[k] || g.best?.[k]);
+    const defPer = periods.some(([k]) => k === g.sortKey) ? g.sortKey : periods[0]?.[0];
+    return `<div class="card tcard">
+      ${backMain}
+      <div class="tc-head" style="margin-top:8px"><div><div class="ttitle">${name(g)}</div><div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}</div></div>${chip(move[0], move[1])}</div>
+      <div class="tc-why muted">${move[2]}${stand ? ` · ${stand} (${yrs(t.period)})` : ''}</div>
+      <div class="seg ftabs">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" class="${k === on ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div data-panel="mine" ${on === 'mine' ? '' : 'hidden'}>
+        <div class="tc-sec">מה יש במסלול${g.myKind ? ` <small>סוג ההשקעה: <b>${esc(g.myKind)}</b></small>` : ''}</div>
+        ${profileBar(g.mine?.profile)}${stats(g.me)}${spark(g.me.months)}${pcList(g.mine)}
+        ${money ? `<div class="tc-stand">${money}</div>` : ''}
+      </div>
+      <div data-panel="cmp" ${on === 'cmp' ? '' : 'hidden'}>
+        <div class="tc-sub">מול מי</div>
+        <div class="seg cmp-scope">${SCOPES(g).map(([k, l], j) => `<button type="button" data-scope="${k}" class="${j ? '' : 'on'}">${l}</button>`).join('')}</div>
+        <div class="tc-sub">באיזו תקופה</div>
+        <div class="seg cmp-per">${periods.map(([k, l]) => `<button type="button" data-per="${k}" class="${k === defPer ? 'on' : ''}">${k === 'm1' ? esc(mLabel) : l}</button>`).join('')}</div>
+        <div class="cmp-out"></div>
+      </div>
+      ${g.others?.length ? `<div data-panel="alt" ${on === 'alt' ? '' : 'hidden'}>${otherWays(g, true)}</div>` : ''}
+    </div>`;
+  };
+  const drawCmp = (box, g) => {
+    const scope = box.querySelector('.cmp-scope .on')?.dataset.scope || 'sim';
+    const k = box.querySelector('.cmp-per .on')?.dataset.per || g.sortKey;
+    const { list, of, place } = cmpList(g, scope, k);
+    const note = scope === 'sim' ? (g.similarBy === 'mix' ? 'מסלולים שמחזיקים בערך כמו שלכם (אחוז מניות וחו״ל), בכל החברות' : `מסלולים מסוג ${esc(g.peerKind)}, בכל החברות`)
+      : scope === 'all' ? `כל המסלולים ב${esc(g.me.classification || 'סוג הקרן הזה')}, בכל החברות – גם כאלה שמשקיעים אחרת (יותר או פחות מניות)` : `כל המסלולים של ${esc(coName(g.me.company))} מאותו סוג קרן`;
+    box.querySelector('.cmp-out').innerHTML = list.length ? `<div class="muted" style="font-size:12.5px;margin:6px 0">${note}</div>
+      ${place ? `<div class="tc-stand" style="margin:4px 0 8px">אתם במקום <b>${place}</b> מתוך ${of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : ''}</div>` : ''}
+      ${raceList(list, g, k, { medals: true })}<div class="muted" style="font-size:12px;margin:4px 0">לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם${list.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`
+      : '<div class="muted" style="padding:10px 0">אין נתונים לתקופה הזו</div>';
+  };
+
+  let body;
+  if (to === 'fees') body = `<div class="card cmp-head">${backMain}</div>${feeCard || '<div class="card empty">אין נתונים על דמי ניהול</div>'}`;
+  else if (to === 'mort') body = `<div class="card cmp-head">${backMain}</div>${mortCard || '<div class="card empty">אין נתונים</div>'}`;
+  else if (/^t\d+$/.test(to || '') && G[Number(to.slice(1))]) body = fundPage(G[Number(to.slice(1))], Number(to.slice(1)), sub);
+  else body = `
     <div class="card cmp-head">${back}
       <h2>מה כדאי לעשות עם הכסף?</h2>
       <div class="muted">תשובות קצרות על הנתונים שלכם · משרד האוצר, ${periodTxt(v.period)}</div>
@@ -934,14 +917,13 @@ async function screenCompare() {
         <button type="button" class="quiet-link" id="reviewNow">לשלוח עכשיו</button></div>
       <div class="qas">
         ${qa('🧭', 'להעביר משהו דחוף?', qMove, `#compare/t${Math.max(0, G.indexOf(urgent[0] || check[0]))}`)}
-        ${qa('🏢', `${co ? esc(co.company) : 'החברה'} טובה בשבילנו?`, qCo, '#compare/t0')}
+        ${qa('🏢', `${co ? esc(co.company) : 'החברה'} טובה בשבילנו?`, qCo, '#compare/t0/cmp')}
         ${qa('🏠', 'לסגור משכנתא עם ההשתלמות?', qMort, '#compare/mort')}
         ${qa('💸', 'דמי הניהול בסדר?', qFee, feeRows.length ? '#compare/fees' : `#compare/t${Math.max(0, G.indexOf(high[0]))}`)}
       </div>
     </div>
-    ${feeCard}
-    ${G.map(card).join('')}
-    ${mortCard}
+    <div class="sgroup-t">הקרנות שלכם – לחיצה לפירוט והשוואה</div>
+    ${G.map(fundSummary).join('')}
     ${v.groups.filter((g) => !g.found).map((g) => `<div class="card tcard"><div class="ttitle">${esc(g.track || g.kind)}</div><div class="muted">לא מצאתי את המסלול הזה בנתוני משרד האוצר.</div></div>`).join('')}
     <details class="card tcard how"><summary><b>איך החלטנו?</b> ‹</summary>
       <ul>
@@ -956,6 +938,23 @@ async function screenCompare() {
       </ul>
       <div class="muted">תשואות העבר לא מבטיחות תשואות בעתיד. זה מידע להחלטה, לא ייעוץ השקעות. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי.</div>
     </details>`;
+  $app.innerHTML = body;
+  // a fund's page: its tabs (kept in the address, so Back goes to the main page), the two switches of the comparison
+  if (/^t\d+$/.test(to || '') && G[Number(to.slice(1))]) {
+    const g = G[Number(to.slice(1))];
+    const box = $app.querySelector('[data-panel="cmp"]');
+    if (box) drawCmp(box, g);
+    $app.querySelectorAll('.ftabs button').forEach((b) => {
+      b.onclick = () => {
+        $app.querySelectorAll('.ftabs button').forEach((x) => x.classList.toggle('on', x === b));
+        $app.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+        history.replaceState(history.state, '', `#compare/${to}${b.dataset.tab === 'mine' ? '' : `/${b.dataset.tab}`}`);
+      };
+    });
+    box?.querySelectorAll('.cmp-scope button, .cmp-per button').forEach((b) => {
+      b.onclick = () => { b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); drawCmp(box, g); };
+    });
+  }
   // the fee sums: a year at a time – the balance grows by the return less the fee, the deposits less the deposit fee
   const feeCalc = () => {
     const box = document.getElementById('fees');
@@ -1004,8 +1003,7 @@ async function screenCompare() {
     e.preventDefault();
     try { await api('/api/funds/mortgage-rate', { method: 'POST', body: { rate: new FormData(e.target).get('rate') } }); location.hash = '#compare/mort'; screenCompare(); } catch (er) { toast(er.message); }
   });
-  const to = location.hash.split('/')[1];
-  if (to) setTimeout(() => document.getElementById(to)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  window.scrollTo(0, 0);
 }
 
 async function screenSavings() {
