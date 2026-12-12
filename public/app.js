@@ -731,7 +731,14 @@ async function screenCompare() {
     const v = ms.filter((x) => x.y !== null);
     if (v.length < 3) return '';
     const max = Math.max(...v.map((x) => Math.abs(x.y)), 0.1);
-    return `<div class="tc-sub">12 החודשים האחרונים</div><div class="spark">${v.map((x) => `<span title="${String(x.p).slice(4)}/${String(x.p).slice(2, 4)}: ${pct(x.y)}"><b class="u">${x.y >= 0 ? `<i style="height:${Math.max(4, (x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><b class="d">${x.y < 0 ? `<i style="height:${Math.max(4, (-x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><small>${Number(String(x.p).slice(4))}</small></span>`).join('')}</div>`;
+    const SHORT = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
+    const mo = (p) => Number(String(p).slice(4));
+    const yy = (p) => String(p).slice(2, 4);
+    // names only at the two ends; a new year starts at the dashed line
+    const lbl = (x, i) => (i === 0 || i === v.length - 1 ? `${SHORT[mo(x.p) - 1]} ${yy(x.p)}` : '');
+    const first = v[0].p; const last = v.at(-1).p;
+    return `<div class="tc-sub">חודש אחרי חודש <small>מ${MONTHS[mo(first) - 1]} ${String(first).slice(0, 4)} (מימין) עד ${MONTHS[mo(last) - 1]} ${String(last).slice(0, 4)} (משמאל)</small></div>
+      <div class="spark">${v.map((x, i) => `<span class="${i > 0 && mo(x.p) === 1 ? 'ny' : ''}" title="${MONTHS[mo(x.p) - 1]} ${String(x.p).slice(0, 4)}: ${pct(x.y)}"><b class="u">${x.y >= 0 ? `<i style="height:${Math.max(4, (x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><b class="d">${x.y < 0 ? `<i style="height:${Math.max(4, (-x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b>${lbl(x, i) ? `<small>${lbl(x, i)}</small>` : ''}</span>`).join('')}</div>`;
   };
   const vsMine = (f, g) => {
     if (f.mine) return '';
