@@ -1590,6 +1590,24 @@ function groupLoanItems(items) {
   }
   return out;
 }
+/** a loan payment still to come: its parts (each opens its own fixed payment) and the loan's details */
+function loanPlanSheet(i) {
+  if (!i) return;
+  const l = LOANS.get(String(i.loan_sn));
+  const date = (x) => (x ? new Date(`${x}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '—');
+  const amt = (x) => (x.status === 'paid' ? x.paid : x.expected);
+  const facts = l ? [['יתרה לפירעון', ils2(l.balance)], ['ריבית', Number(l.rate) === 0 ? 'ללא ריבית' : `${l.rate}%`], ['מסתיימת', date(l.end)], ['תשלומים שנשארו', l.left ?? '—'],
+    ['התשלום הבא לפי הבנק', l.next_date ? `${date(l.next_date)} · ${ils2(l.next_amount)}` : '—']] : [];
+  openSheet(`
+    <h3>🏦 ${esc(i.name)}</h3>
+    <div class="hint" style="margin-top:-4px">${fixedWhenText(i, false)}</div>
+    <div class="bill-lines">
+      ${(i.parts || []).map((x) => `<a class="bl" href="#fixed/${x.id}" data-close style="text-decoration:none;color:inherit"><span class="t">${esc(x.name)}<small>${x.status === 'paid' ? 'ירד' : 'צפוי'}</small></span><b class="num">${amt(x) ? ils2(amt(x)) : '—'} ‹</b></a>`).join('')}
+      <div class="bl total"><span class="t">סה״כ</span><b class="num">${ils2(i.status === 'paid' ? i.paid : i.expected || 0)}</b></div>
+    </div>
+    ${facts.length ? `<div class="bill-lines" style="margin-top:10px">${facts.map(([k, v]) => `<div class="bl"><span class="t">${esc(k)}</span><b class="num">${esc(String(v))}</b></div>`).join('')}</div>` : ''}
+    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
+}
 /** under a loan line: the loan itself and this month's payment, principal + interest */
 function loanCard(d) {
   const l = d.loan;
@@ -2037,6 +2055,8 @@ function bindAccordions(root) {
   root.querySelectorAll('[data-fixitem]').forEach((r) => {
     r.onclick = (e) => {
       e.stopPropagation();
+      // a loan's payment that hasn't come yet (principal + interest together): its own sheet
+      if (r.dataset.fixitem.startsWith('loan-')) return loanPlanSheet(fixedRegistry.get(r.dataset.fixitem));
       location.hash = `#fixed/${r.dataset.fixitem}`;
     };
   });
