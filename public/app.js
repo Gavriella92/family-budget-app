@@ -741,12 +741,13 @@ async function screenCompare() {
     };
     const vsMine = (f) => {
       if (f.mine) return '';
+      // both numbers side by side: this track, then yours – green when this one earned more
       const d = (k, lbl, dg = 1) => (f[k] === null || f[k] === undefined || g.me[k] === null || g.me[k] === undefined ? ''
-        : `<div class="bl"><span class="t">${lbl}</span><b class="num ${f[k] - g.me[k] >= 0 ? 'pos' : 'neg'}">${f[k] - g.me[k] >= 0 ? '+' : ''}${(f[k] - g.me[k]).toFixed(dg)} נק׳</b></div>`);
+        : `<div class="bl"><span class="t">${lbl}</span><span class="vs"><b class="num ${f[k] >= g.me[k] ? 'pos' : 'neg'}">${pct(f[k], dg)}</b><small>מול</small><b class="num">${pct(g.me[k], dg)}</b><small>אצלכם</small></span></div>`);
       const fee = f.fee !== null && f.fee !== undefined && g.me.fee !== null && g.me.fee !== undefined
-        ? `<div class="bl"><span class="t">דמי ניהול (ממוצע בקרן)</span><b class="num">${f.fee}% מול ${g.me.fee}%</b></div>` : '';
+        ? `<div class="bl"><span class="t">דמי ניהול (ממוצע בקרן)</span><span class="vs"><b class="num">${f.fee}%</b><small>מול</small><b class="num">${g.me.fee}%</b><small>אצלכם</small></span></div>` : '';
       const rows = d('y12', '12 חודשים') + d('y3', '3 שנים', 0) + d('y5', '5 שנים', 0) + fee;
-      return rows ? `<div class="tc-sub">לעומת המסלול שלכם</div><div class="bill-lines">${rows}</div>` : '';
+      return rows ? `<div class="tc-sub">המסלול הזה מול שלכם <small>ירוק – הוא הרוויח יותר, אדום – פחות</small></div><div class="bill-lines">${rows}</div>` : '';
     };
     const row = (f, i, showCo) => `<details class="mt-det"><summary class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
         <span class="mt-n"><b>${f.mine ? 'המסלול שלכם' : esc(shortName(f.name))}</b>${showCo ? `<small>${esc(coName(f.company))}</small>` : ''}<small>12 חודשים ${pct(f.y12)} · 3 שנים ${pct(f.y3, 0)}</small></span>

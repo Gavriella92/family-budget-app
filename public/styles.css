@@ -920,3 +920,6 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .spark b.u i { background: var(--green); }
 .spark b.d i { background: var(--red); }
 .spark small { font-size: 9px; color: var(--muted); position: absolute; bottom: -14px; left: 0; right: 0; text-align: center; }
+.bill-lines .vs { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.bill-lines .vs small { font-size: 11.5px; color: var(--muted); }
+.bill-lines .vs .pos { color: var(--green); } .bill-lines .vs .neg { color: var(--red); }
