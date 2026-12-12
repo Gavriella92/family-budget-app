@@ -1590,50 +1590,68 @@ function groupLoanItems(items) {
   }
   return out;
 }
-/** a loan payment still to come: its parts (each opens its own fixed payment) and the loan's details */
-function loanPlanSheet(i) {
-  if (!i) return;
-  const l = LOANS.get(String(i.loan_sn));
-  const date = (x) => (x ? new Date(`${x}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '—');
-  const amt = (x) => (x.status === 'paid' ? x.paid : x.expected);
-  const facts = l ? [['יתרה לפירעון', ils2(l.balance)], ['ריבית', Number(l.rate) === 0 ? 'ללא ריבית' : `${l.rate}%`], ['מסתיימת', date(l.end)], ['תשלומים שנשארו', l.left ?? '—'],
-    ['התשלום הבא לפי הבנק', l.next_date ? `${date(l.next_date)} · ${ils2(l.next_amount)}` : '—']] : [];
-  openSheet(`
-    <h3>🏦 ${esc(i.name)}</h3>
-    <div class="hint" style="margin-top:-4px">${fixedWhenText(i, false)}</div>
-    <div class="bill-lines">
-      ${(i.parts || []).map((x) => `<a class="bl" href="#fixed/${x.id}" data-close style="text-decoration:none;color:inherit"><span class="t">${esc(x.name)}<small>${x.status === 'paid' ? 'ירד' : 'צפוי'}</small></span><b class="num">${amt(x) ? ils2(amt(x)) : '—'} ‹</b></a>`).join('')}
-      <div class="bl total"><span class="t">סה״כ</span><b class="num">${ils2(i.status === 'paid' ? i.paid : i.expected || 0)}</b></div>
-    </div>
-    ${facts.length ? `<div class="bill-lines" style="margin-top:10px">${facts.map(([k, v]) => `<div class="bl"><span class="t">${esc(k)}</span><b class="num">${esc(String(v))}</b></div>`).join('')}</div>` : ''}
-    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
+const loanDate = (x) => (x ? new Date(`${x}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '—');
+/** the bank's details of a loan: how much is paid, balance, rate, end, payments left */
+function loanFactsHtml(l, updatedAt) {
+  const paid = Math.max(0, l.taken - l.balance);
+  const facts = [
+    ['יתרה לפירעון', ils2(l.balance)], ['סכום ההלוואה', ils2(l.taken)],
+    ['ריבית', Number(l.rate) === 0 ? 'ללא ריבית' : `${l.rate}%${l.rate_type ? ` · ${l.rate_type.replace(/^מ\. /, '')}` : ''}`],
+    ['נלקחה', loanDate(l.start)], ['מסתיימת', loanDate(l.end)], ['תשלומים שנשארו', l.left ?? '—'],
+    ['התשלום הבא לפי הבנק', l.next_date ? `${loanDate(l.next_date)} · ${ils2(l.next_amount)}` : '—'],
+    ...(l.payoff_fee ? [['עמלת פירעון מוקדם', l.payoff_fee]] : []), ...(l.arrears ? [['פיגור', ils2(l.arrears)]] : []),
+  ];
+  return `${l.taken ? `<div class="bar thin" style="margin:10px 0 4px"><i style="width:${Math.min(100, (paid / l.taken) * 100)}%"></i></div><div class="hint">שולמו ${ils2(paid)} מתוך ${ils2(l.taken)}</div>` : ''}
+    <div class="bill-lines">${facts.map(([k, v]) => `<div class="bl"><span class="t">${esc(k)}</span><b class="num">${esc(String(v))}</b></div>`).join('')}</div>
+    ${updatedAt ? `<div class="hint">לפי מסך ההלוואות של הבנק · עודכן ${new Date(updatedAt).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>` : ''}`;
 }
+/** every payment so far, principal and interest by month – each month opens its lines */
+function loanHistoryHtml(history, { open = false } = {}) {
+  if (!history.length) return '';
+  const rows = history.map((h) => `<a class="bl" href="#tx/${h.ids[0]}" style="text-decoration:none;color:inherit"><span class="t">${monthLabel(h.month)}<small>קרן ${ils2(h.principal)}${h.interest ? ` · ריבית ${ils2(h.interest)}` : ''}</small></span><b class="num">${ils2(h.principal + h.interest)} ‹</b></a>`).join('');
+  return open ? `<div class="bill-lines">${rows}</div>` : `<details class="details" style="margin-top:8px"><summary>כל התשלומים (${history.length})</summary><div class="bill-lines">${rows}</div></details>`;
+}
+/** A loan's own page (from its row in the fixed payments): this month's payment and its parts, the loan, its payments */
+async function screenLoan(sn) {
+  const [{ items }, d] = await Promise.all([api(`/api/fixed?month=${month}`), api(`/api/loans/${sn}`)]);
+  const parts = items.filter((x) => String(x.loan_sn) === String(sn));
+  const it = groupLoanItems(parts).find((x) => String(x.loan_sn) === String(sn)) || null;
+  const l = d.loan;
+  const amount = it ? (it.status === 'paid' ? it.paid : it.expected) : null;
+  const partRow = (x) => {
+    const href = x.lines.length === 1 ? `#tx/${x.lines[0]}` : `#fixed/${x.id}`;
+    return `<a class="bl" href="${href}" style="text-decoration:none;color:inherit"><span class="t">${esc(x.name)}<small>${x.status === 'paid' ? 'ירד' : 'צפוי'}</small></span><b class="num">${ils2(x.status === 'paid' ? x.paid : x.expected || 0)} ‹</b></a>`;
+  };
+  $app.innerHTML = `
+    <div class="month-pick"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>הלוואה</h2><span style="width:40px"></span></div>
+    <div class="card detail">
+      <div class="tile" style="background:#e9f1ff">🏦</div>
+      <div class="desc">${esc(l?.name || it?.name || 'הלוואה')}</div>
+      <div class="amount num">${amount ? ils(amount) : '—'}${it && it.status !== 'paid' ? ' <span class="pill gray">צפוי</span>' : ''}</div>
+      <div class="info">${it ? `${FI_ICON[it.status] || ''} ${fixedWhenText(it, false)}<br>` : ''}מספר הלוואה ${esc(String(sn))}${l ? ` · ${esc(rateText(l))}` : ''}<br>נספר בחודש <b>${monthLabel(month)}</b></div>
+    </div>
+    ${parts.length ? `<div class="section-title">💳 התשלום ב${monthLabel(month)}</div><div class="card bill"><div class="bill-lines">
+      ${parts.map(partRow).join('')}${parts.length > 1 ? `<div class="bl total"><span class="t">סה״כ</span><b class="num">${ils2(amount || 0)}</b></div>` : ''}</div>
+      <div class="hint">${parts.length > 1 ? 'לחיצה על חלק פותחת אותו – ההגדרות שלו או החיוב עצמו.' : 'לחיצה פותחת את הגדרות התשלום, או את החיוב אם כבר ירד.'}</div></div>` : ''}
+    <div class="section-title">🏦 ההלוואה</div>
+    <div class="card bill">${l ? loanFactsHtml(l, d.updated_at) : '<div class="hint">⏳ פרטי ההלוואה מהבנק יופיעו אחרי הקריאה הבאה של מסך ההלוואות (פעם ביום, אחרי סנכרון).</div>'}</div>
+    ${d.history.length ? `<div class="section-title">🕘 התשלומים עד היום</div><div class="card bill">${loanHistoryHtml(d.history, { open: true })}</div>` : ''}`;
+  document.getElementById('back').onclick = () => history.back();
+}
+
 /** under a loan line: the loan itself and this month's payment, principal + interest */
 function loanCard(d) {
   const l = d.loan;
   const nm = { principal: 'קרן', interest: 'ריבית', loan_in: 'כסף ההלוואה שנכנס' };
-  const date = (x) => (x ? new Date(`${x}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '—');
   const pay = d.parts.filter((p) => p.part !== 'loan_in');
-  const facts = l ? [
-    ['יתרה לפירעון', ils2(l.balance)], ['סכום ההלוואה', ils2(l.taken)],
-    ['ריבית', Number(l.rate) === 0 ? 'ללא ריבית' : `${l.rate}%${l.rate_type ? ` · ${l.rate_type.replace(/^מ\. /, '')}` : ''}`],
-    ['נלקחה', date(l.start)], ['מסתיימת', date(l.end)], ['תשלומים שנשארו', l.left ?? '—'],
-    ['התשלום הבא', l.next_date ? `${date(l.next_date)} · ${ils2(l.next_amount)}` : '—'],
-    ...(l.payoff_fee ? [['עמלת פירעון מוקדם', l.payoff_fee]] : []), ...(l.arrears ? [['פיגור', ils2(l.arrears)]] : []),
-  ] : [];
-  const paid = l ? Math.max(0, l.taken - l.balance) : 0;
   return `<div class="section-title">🏦 ההלוואה</div>
     <div class="card bill">
-      <div class="bill-head"><span class="e">🏦</span><span class="t"><b>${esc(l?.name || 'הלוואה')}</b><small>מספר הלוואה ${esc(d.sn)}${l ? ` · ${esc(rateText(l))}` : ''}</small></span></div>
+      <a class="bill-head" href="#loan/${esc(d.sn)}" style="text-decoration:none;color:inherit"><span class="e">🏦</span><span class="t"><b>${esc(l?.name || 'הלוואה')} ‹</b><small>מספר הלוואה ${esc(d.sn)}${l ? ` · ${esc(rateText(l))}` : ''}</small></span></a>
       ${pay.length > 1 ? `<div class="lbl" style="font-weight:700;margin-top:4px">התשלום הזה</div><div class="bill-lines">
         ${pay.map((p) => `<a class="bl" href="#tx/${p.id}" style="text-decoration:none;color:inherit"><span class="t">${nm[p.part]}${String(p.id) === String(d.this_id) ? '<small>השורה הזו</small>' : ''}</span><b class="num">${ils2(p.amount)} ‹</b></a>`).join('')}
         <div class="bl total"><span class="t">סה״כ לתשלום</span><b class="num">${ils2(d.total)}</b></div></div>` : ''}
-      ${l ? `${l.taken ? `<div class="bar thin" style="margin:10px 0 4px"><i style="width:${Math.min(100, (paid / l.taken) * 100)}%"></i></div><div class="hint">שולמו ${ils2(paid)} מתוך ${ils2(l.taken)}</div>` : ''}
-        <div class="bill-lines">${facts.map(([k, v]) => `<div class="bl"><span class="t">${esc(k)}</span><b class="num">${esc(String(v))}</b></div>`).join('')}</div>
-        <div class="hint">לפי מסך ההלוואות של הבנק · עודכן ${new Date(d.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>`
-        : '<div class="hint">⏳ פרטי ההלוואה מהבנק יופיעו אחרי הקריאה הבאה של מסך ההלוואות (פעם ביום, אחרי סנכרון).</div>'}
-      ${d.history.length > 1 ? `<details class="details" style="margin-top:8px"><summary>כל התשלומים (${d.history.length})</summary><div class="bill-lines">
-        ${d.history.map((h) => `<div class="bl"><span class="t">${monthLabel(h.month)}<small>קרן ${ils2(h.principal)}${h.interest ? ` · ריבית ${ils2(h.interest)}` : ''}</small></span><b class="num">${ils2(h.principal + h.interest)}</b></div>`).join('')}</div></details>` : ''}
+      ${l ? loanFactsHtml(l, d.updated_at) : '<div class="hint">⏳ פרטי ההלוואה מהבנק יופיעו אחרי הקריאה הבאה של מסך ההלוואות (פעם ביום, אחרי סנכרון).</div>'}
+      ${d.history.length > 1 ? loanHistoryHtml(d.history) : ''}
     </div>`;
 }
 
@@ -1644,7 +1662,7 @@ function fixedItemRow(i) {
   const when = fixedWhenText(i, many);
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
   const opens = !many && !i.lines[0];
-  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
+  const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.loan_sn ? `loan-${i.loan_sn}` : i.id}" role="button"` : ''}><span class="st">${icon}</span>
     <span class="nm">${esc(i.name)}${(i.installment || i.interest > 0 || i.loan_sn) ? `<span class="tg">${i.installment ? `<span class="pill gray">${i.installment}</span>` : ''}${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית ${i.parts ? ils(i.interest) : ''}</span>` : ''}${i.loan_sn && LOANS.get(i.loan_sn) ? `<span class="pill gray">${esc(rateText(LOANS.get(i.loan_sn)))}</span>` : ''}</span>` : ''}${i.note && !(i.notes || []).includes(i.note) ? `<span class="note-l">📝 ${esc(i.note)}</span>` : ''}${(i.notes || []).map((n) => `<span class="note-l">📝 ${esc(n)}</span>`).join('')}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many || opens ? '<span class="chev small">‹</span>' : ''}
@@ -2056,7 +2074,7 @@ function bindAccordions(root) {
     r.onclick = (e) => {
       e.stopPropagation();
       // a loan's payment that hasn't come yet (principal + interest together): its own sheet
-      if (r.dataset.fixitem.startsWith('loan-')) return loanPlanSheet(fixedRegistry.get(r.dataset.fixitem));
+      if (r.dataset.fixitem.startsWith('loan-')) { location.hash = `#loan/${r.dataset.fixitem.slice(5)}`; return; }
       location.hash = `#fixed/${r.dataset.fixitem}`;
     };
   });
@@ -3402,6 +3420,7 @@ async function render() {
     else if (name === 'search') await screenSearch();
     else if (name === 'tx') await screenTx(arg);
     else if (name === 'fixed') await screenFixed(arg);
+    else if (name === 'loan') await screenLoan(arg);
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
     else if (name === 'business') await screenBusiness();

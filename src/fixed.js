@@ -557,6 +557,7 @@ export async function fixedItemOfTx(pool, t) {
 export async function chargesOfItem(pool, item, { limit = 24, exceptId = null } = {}) {
   const { rows } = await pool.query(
     `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, txn_date, status, budget_amount, charged_amount, provider, account_number
-       FROM transactions WHERE txn_date > now() - interval '400 days' ORDER BY txn_date DESC, id DESC`);
+       FROM transactions WHERE txn_date > now() - interval '400 days' AND COALESCE(exclude_reason, '') NOT IN ('loan_in', 'income')
+      ORDER BY txn_date DESC, id DESC`);
   return rows.filter((t) => String(t.id) !== String(exceptId) && matches(item, t)).slice(0, limit);
 }

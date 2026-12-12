@@ -1311,6 +1311,8 @@ async function api(req, res, url, user) {
     const d = await L.getLoans(pool);
     return send(res, 200, d ? { ...d, loans: d.loans.map((l) => ({ ...l, left: L.paymentsLeft(l) })) } : { loans: [], total: 0, at: null });
   }
+  mm = p.match(/^\/api\/loans\/(\d+)$/);
+  if (mm && m === 'GET') { const L = await import('../loans.js'); return send(res, 200, await L.loanBySn(pool, mm[1])); }
   mm = p.match(/^\/api\/transactions\/(\d+)\/loan$/);
   if (mm && m === 'GET') { const L = await import('../loans.js'); return send(res, 200, { loan: await L.loanOfTx(pool, Number(mm[1])) }); }
 

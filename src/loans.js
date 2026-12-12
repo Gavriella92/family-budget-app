@@ -123,15 +123,28 @@ export async function loanOfTx(pool, txId) {
       WHERE ${LOAN_SQL} = $1 AND (txn_date AT TIME ZONE 'Asia/Jerusalem')::date = ($2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::date
       ORDER BY id`, [ll.sn, t.txn_date]);
   const parts = rows.map((r) => ({ id: r.id, part: loanLine({ description: r.description, charged_amount: r.charged_amount, raw: { referenceCatenatedNumber: ll.sn, textCode: r.code, englishActionDesc: r.en } }).part, amount: Math.abs(Number(r.charged_amount)) }));
-  // every payment so far: principal and interest per month
+  const history = await loanHistory(pool, ll.sn);
+  return {
+    sn: ll.sn, part: ll.part, loan: loan ? { ...loan, left: paymentsLeft(loan) } : null, updated_at: data?.at || null,
+    parts, total: Math.round(parts.filter((p) => p.part !== 'loan_in').reduce((a, p) => a + p.amount, 0) * 100) / 100,
+    history,
+  };
+}
+
+/** every payment of a loan so far: principal and interest per month (newest first), with the lines */
+export async function loanHistory(pool, sn) {
   const { rows: hist } = await pool.query(
     `SELECT to_char(txn_date AT TIME ZONE 'Asia/Jerusalem', 'YYYY-MM') AS month,
             sum(CASE WHEN raw->>'textCode' = '170' OR raw->>'englishActionDesc' ILIKE '%INT%' THEN -charged_amount ELSE 0 END) AS interest,
             sum(CASE WHEN charged_amount < 0 AND NOT (raw->>'textCode' = '170' OR raw->>'englishActionDesc' ILIKE '%INT%') THEN -charged_amount ELSE 0 END) AS principal
-       FROM transactions WHERE ${LOAN_SQL} = $1 GROUP BY 1 HAVING sum(CASE WHEN charged_amount < 0 THEN 1 ELSE 0 END) > 0 ORDER BY 1 DESC LIMIT 24`, [ll.sn]);
-  return {
-    sn: ll.sn, part: ll.part, loan: loan ? { ...loan, left: paymentsLeft(loan) } : null, updated_at: data?.at || null,
-    parts, total: Math.round(parts.filter((p) => p.part !== 'loan_in').reduce((a, p) => a + p.amount, 0) * 100) / 100,
-    history: hist.map((h) => ({ month: h.month, principal: Number(h.principal), interest: Number(h.interest) })),
-  };
+            , array_agg(id ORDER BY id) FILTER (WHERE charged_amount < 0) AS ids
+       FROM transactions WHERE ${LOAN_SQL} = $1 GROUP BY 1 HAVING sum(CASE WHEN charged_amount < 0 THEN 1 ELSE 0 END) > 0 ORDER BY 1 DESC LIMIT 24`, [String(sn)]);
+  return hist.map((h) => ({ month: h.month, principal: Number(h.principal), interest: Number(h.interest), ids: (h.ids || []).map(String) }));
+}
+
+/** a loan by its number: the bank's details and its payments so far */
+export async function loanBySn(pool, sn) {
+  const data = await getLoans(pool);
+  const loan = data?.loans.find((l) => l.sn === String(sn)) || null;
+  return { sn: String(sn), loan: loan ? { ...loan, left: paymentsLeft(loan) } : null, updated_at: data?.at || null, history: await loanHistory(pool, sn) };
 }
