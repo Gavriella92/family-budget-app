@@ -1,0 +1,52 @@
+name: Android app
+# Builds the Android app (TWA + widgets) and puts it on every server as public/app.apk.
+# Signing key comes from repository secrets ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD
+# (Settings → Secrets and variables → Actions). Without them the build is skipped.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: android
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: Signing key present?
+        id: key
+        run: if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::warning::No signing key secrets – skipping the Android build"; fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.ok
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.key.outputs.ok
+        with: { gradle-version: '8.9' }
+      - name: Build APK
+        if: steps.key.outputs.ok
+        run: |
+          mkdir -p android/signing
+          echo "$KS_B64" | base64 -d > android/signing/release.jks
+          printf '%s' "$KS_PASS" > android/signing/password.txt
+          gradle -p android --no-daemon assembleRelease
+          rm -f android/signing/release.jks android/signing/password.txt
+      - name: Put the APK on the server (public/app.apk)
+        if: steps.key.outputs.ok
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git checkout -q -B main origin/main
+            cp android/app/build/outputs/apk/release/app-release.apk public/app.apk
+            git add public/app.apk
+            git commit -q -m "Android app build ${GITHUB_RUN_NUMBER} [skip ci]" || exit 0
+            git push -q origin main && exit 0
+            sleep 5
+          done
+          exit 1
