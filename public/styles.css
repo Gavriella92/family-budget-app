@@ -863,3 +863,4 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .alt-n b { display: grid; text-align: left; font-size: 15px; } .alt-n b small { font-size: 10px; color: var(--muted); font-weight: 600; }
 .alt[open] { box-shadow: 0 2px 10px rgba(40,50,120,.08); }
 .alt[open] .pf { margin-top: 10px; }
+.review-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--ink2); margin: 8px 0 2px; } .review-row span { flex: 1; }

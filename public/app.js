@@ -782,6 +782,8 @@ async function screenCompare() {
     <div class="card cmp-head">${back}
       <h2>מה כדאי לעשות עם הכסף?</h2>
       <div class="muted">תשובות קצרות על הנתונים שלכם · משרד האוצר, ${periodTxt(v.period)}</div>
+      <div class="review-row">🔔 <span>בדיקה רבעונית בהתראה${v.review?.next ? ` · הבאה ב־${dmy(v.review.next.slice(0, 10))}` : ' · הראשונה בעוד 3 חודשים'}</span>
+        <button type="button" class="quiet-link" id="reviewNow">לשלוח עכשיו</button></div>
       <div class="qas">
         ${qa('🧭', 'להעביר משהו דחוף?', qMove, `#compare/t${Math.max(0, G.indexOf(urgent[0] || check[0]))}`)}
         ${qa('🏢', `${co ? esc(co.company) : 'החברה'} טובה בשבילנו?`, qCo, '#compare/t0')}
@@ -805,6 +807,10 @@ async function screenCompare() {
       </ul>
       <div class="muted">תשואות העבר לא מבטיחות תשואות בעתיד. זה מידע להחלטה, לא ייעוץ השקעות. במעבר קרן פנסיה כדאי לבדוק גם את הכיסוי הביטוחי.</div>
     </details>`;
+  document.getElementById('reviewNow')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { const r = await api('/api/funds/review', { method: 'POST' }); toast(r.ok ? `נשלח: ${r.title}` : 'אין עדיין נתונים לבדיקה'); screenCompare(); } catch (er) { toast(er.message); e.target.disabled = false; }
+  });
   document.getElementById('mrate')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api('/api/funds/mortgage-rate', { method: 'POST', body: { rate: new FormData(e.target).get('rate') } }); location.hash = '#compare/mort'; screenCompare(); } catch (er) { toast(er.message); }

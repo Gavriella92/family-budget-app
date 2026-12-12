@@ -1140,15 +1140,26 @@ async function api(req, res, url, user) {
       myFee: x.deposits?.fees?.find((f) => f.percent)?.percent ?? null,
     })));
     if (!items.length) return send(res, 200, { period: null, groups: [], empty: true });
+    const { nextReview } = await import('../fundsReview.js');
+    const reviewAt = (await pool.query(`SELECT value FROM app_meta WHERE key='funds_review_at'`)).rows[0]?.value || null;
     try {
       const data = await mofData({ fresh: url.searchParams.get('fresh') === '1' });
       const { companyVerdict, mortgageVerdict } = await import('../mof.js');
       const c = compareTracks(data, items);
       const rate = Number((await pool.query(`SELECT value FROM app_meta WHERE key='mortgage_rate'`)).rows[0]?.value) || null;
-      return send(res, 200, { ...c, company: companyVerdict(c.groups), mortgage: mortgageVerdict(c.groups, rate), fetched_at: data.at });
+      return send(res, 200, { ...c, company: companyVerdict(c.groups), mortgage: mortgageVerdict(c.groups, rate), fetched_at: data.at,
+        review: { last: reviewAt, next: nextReview(reviewAt) } });
     } catch (e) {
       return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message}). נסו שוב בעוד כמה דקות.` });
     }
+  }
+  if (p === '/api/funds/review' && m === 'POST') {
+    // the quarterly look, now (the next one counts from today)
+    try {
+      const { sendReview } = await import('../fundsReview.js');
+      const r = await sendReview(pool);
+      return send(res, 200, r ? { ok: true, title: r.title } : { ok: false });
+    } catch (e) { return send(res, 502, { error: `לא הצלחתי לבדוק עכשיו (${e.message})` }); }
   }
   if (p === '/api/funds/monthly' && m === 'GET') {
     // each track's last 12 months: the return (Ministry of Finance) and roughly what it was in ₪ – for a fund

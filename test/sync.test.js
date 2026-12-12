@@ -1556,3 +1556,13 @@ test('compare: the dollar line – hedged, partly, exposed; "S&P" names cleaned'
   assert.equal(cleanName('הראל פנסיה עוקב מדד s1;p 500'), 'הראל פנסיה עוקב מדד S&P 500');
   assert.equal(cleanName('מסלול S&amp;P 500'), 'מסלול S&P 500');
 });
+
+test('quarterly savings look: says "nothing to do" when nothing is off, names a track that is, and the spread by balance', async () => {
+  const { reviewSummary } = await import('../src/fundsReview.js');
+  const g = (name, move, fees, third, profile, balance) => ({ found: true, me: { name }, balance, verdict: { move, fees, third, place: 3, of: 9 }, mine: { profile } });
+  const ok = reviewSummary({ groups: [g('כלל פנסיה מניות', 'no', 'ok', 'middle', { stock: 90, foreign: 60, fx: 30 }, 1000), g('כלל השתלמות מניות סחיר', 'no', 'good', 'top', { stock: 90, foreign: 30, fx: 10 }, 1000)] });
+  assert.match(ok.title, /אין מה לעשות/);
+  assert.match(ok.body, /90% מניות · 45% בחו״ל · 20% בדולר/);
+  const bad = reviewSummary({ groups: [g('כלל השתלמות מניות סחיר', 'yes', 'ok', 'bottom', null, 500)] });
+  assert.match(bad.title, /כלל השתלמות מניות סחיר/);
+});

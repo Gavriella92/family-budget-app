@@ -67,6 +67,18 @@ async function tick() {
 }
 
 setInterval(() => { tick().catch((e) => log(e)); }, 20 * 1000);
+// the quarterly look at the savings – checked once a day, at 10:00
+let reviewDay = '';
+setInterval(async () => {
+  const { date, hm } = nowIL();
+  if (hm < '10:00' || reviewDay === date) return;
+  reviewDay = date;
+  try {
+    const { maybeQuarterlyReview } = await import('../fundsReview.js');
+    const r = await maybeQuarterlyReview(pool);
+    if (r) log(`Quarterly savings review sent: ${r.title}`);
+  } catch (e) { log(`Savings review failed: ${e.message}`); }
+}, 60 * 1000);
 if (process.env.SYNC_ON_START === 'true') { done.add('start'); running = true; syncAll(pool, { days, log }).finally(() => { running = false; }); }
 
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { log('Stopping'); await pool.end().catch(() => {}); process.exit(0); });
