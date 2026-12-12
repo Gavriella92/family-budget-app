@@ -79,6 +79,14 @@ export function fundsOf(rows) {
     by.get(id).push(r);
   }
   const latestAll = rows.reduce((a, r) => Math.max(a, Number(r.REPORT_PERIOD) || 0), 0);
+  // the exposures come as ₪ millions (like TOTAL_ASSETS), not as % – a share of the track's assets
+  const amounts = rows.some((r) => n(r.STOCK_MARKET_EXPOSURE) > 100 || n(r.FOREIGN_EXPOSURE) > 100);
+  const share = (v, assets) => {
+    if (v === null) return null;
+    if (!amounts) return v;
+    if (!(assets > 0)) return null;
+    return Math.round(Math.max(0, Math.min(100, (v / assets) * 100)) * 10) / 10;
+  };
   const out = new Map();
   for (const [id, list] of by) {
     list.sort((a, b) => Number(a.REPORT_PERIOD) - Number(b.REPORT_PERIOD));
@@ -97,8 +105,8 @@ export function fundsOf(rows) {
       sd: n(last.STANDARD_DEVIATION), sharpe: n(last.SHARPE_RATIO),
       fee: n(last.AVG_ANNUAL_MANAGEMENT_FEE), depositFee: n(last.AVG_DEPOSIT_FEE),
       key: trackKey(last.FUND_NAME, last.SUB_SPECIALIZATION),
-      stock: n(last.STOCK_MARKET_EXPOSURE), foreign: n(last.FOREIGN_EXPOSURE), fx: n(last.FOREIGN_CURRENCY_EXPOSURE),
-      liquid: n(last.LIQUID_ASSETS_PERCENT), alpha: n(last.ALPHA),
+      stock: share(n(last.STOCK_MARKET_EXPOSURE), n(last.TOTAL_ASSETS)), foreign: share(n(last.FOREIGN_EXPOSURE), n(last.TOTAL_ASSETS)),
+      fx: share(n(last.FOREIGN_CURRENCY_EXPOSURE), n(last.TOTAL_ASSETS)), liquid: n(last.LIQUID_ASSETS_PERCENT), alpha: n(last.ALPHA),
     });
   }
   return { funds: out, latest: latestAll };

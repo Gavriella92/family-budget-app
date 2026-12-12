@@ -1534,3 +1534,14 @@ test('compare: similar tracks by what they hold, whatever their name; pros and c
   assert.equal(profileOf({ name: 'השתלמות עוקב S&P 500', key: 'sp500' }).guessed, true);
   assert.equal(similarTracks(all, { id: 'x', name: 'בלי נתונים' }), null);
 });
+
+test('compare: exposures given in ₪ millions become a share of the track', async () => {
+  const { fundsOf } = await import('../src/mof.js');
+  const r = { FUND_ID: '1', FUND_NAME: 'כלל פנסיה מניות', REPORT_PERIOD: 202610, TOTAL_ASSETS: 16000, STOCK_MARKET_EXPOSURE: 14652, FOREIGN_EXPOSURE: 9992, FOREIGN_CURRENCY_EXPOSURE: 4706 };
+  const f = fundsOf([r]).funds.get('1');
+  assert.equal(f.stock, 91.6);
+  assert.equal(f.foreign, 62.5);
+  assert.equal(f.fx, 29.4);
+  const pctRows = fundsOf([{ ...r, STOCK_MARKET_EXPOSURE: 92, FOREIGN_EXPOSURE: 28, FOREIGN_CURRENCY_EXPOSURE: 20 }]).funds.get('1');
+  assert.equal(pctRows.stock, 92); // already % – kept
+});
