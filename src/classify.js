@@ -6,6 +6,12 @@ const ILS = new Set(['ILS', 'NIS', '₪', 'ש"ח', 'שח']);
 
 
 /** Lowercase, drop quotes/geresh/dots-in-abbreviations noise, collapse spaces. */
+/** a loan's money coming into the bank (Hapoalim: textCode 165, "LOAN/PRIN/GEN" – "הלואה קרן/כללי") */
+function isLoanMoneyIn(row) {
+  const raw = row.raw || {};
+  return Number(raw.textCode) === 165 || /^LOAN\/PRIN/i.test(String(raw.englishActionDesc || ''));
+}
+
 export function norm(s) {
   return (s ?? '').toString().toLowerCase().replace(/["'״׳`]/g, '').replace(/\s+/g, ' ').trim();
 }
@@ -378,6 +384,10 @@ export async function classify(pool, { sinceDays = 120, ids = null } = {}) {
       next.excluded = true;
       next.exclude_reason = 'income';
       next.income_source_id = drawSource;
+    } else if (isBank && charged > 0 && isLoanMoneyIn(row)) {
+      // the money of a loan the bank gave: a debt, not income (its monthly payments are the expense)
+      next.excluded = true;
+      next.exclude_reason = 'loan_in';
     } else if (isBank && charged > 0) {
       // Money into the bank: income (salary, allowances, Bit received) unless it's our own money moving.
       next.excluded = true;

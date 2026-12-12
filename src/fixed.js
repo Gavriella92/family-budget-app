@@ -1,5 +1,6 @@
 // Fixed monthly payments: what's expected, what already left, what's still to come,
 // and a forecast of what will be left at the end of the month.
+import { LOAN_SQL } from './loans.js';
 import { norm, isP2P, alignChargeDate, topBillingDay, budgetContext, nextChargeDate } from './classify.js';
 import { monthSummary } from './budget.js';
 import { monthIncome } from './income.js';
@@ -52,7 +53,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
        LEFT JOIN categories c ON c.id = f.category_id ORDER BY f.expected_day NULLS LAST, f.sort_order, f.id`)).rows;
   const { rows: txs } = await pool.query(
     `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, status, processed_date, budget_amount, txn_date, budget_date,
-            installment_number, installment_total, note, NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
+            installment_number, installment_total, note, NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest, ${LOAN_SQL} AS loan_sn FROM transactions
       WHERE NOT excluded AND budget_date >= ${MONTH} AND budget_date < ${MONTH} + interval '1 month'`, [when]);
   const month = ym(when);
   const calMonth = ym(today);
@@ -60,7 +61,7 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
   // how each item is usually paid (bank debit or card), from its latest charge
   const { rows: hist } = await pool.query(
     `SELECT id, description, memo, fixed_item_id, ${LEFT_FIXED_SQL}, provider, account_number, txn_date, budget_date,
-            NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest FROM transactions
+            NULLIF(raw->'dealData'->>'interestAmount', '')::numeric AS interest, ${LOAN_SQL} AS loan_sn FROM transactions
       WHERE NOT excluded AND txn_date > now() - interval '150 days' ORDER BY txn_date DESC`);
   const leftBank = (t) => isBankId(t.provider) || (t.status === 'completed' && t.processed_date && new Date(t.processed_date) <= today);
   const bankDateOf = (t) => ilDate(isBankId(t.provider) ? t.txn_date : (t.processed_date && new Date(t.processed_date) > today ? t.processed_date : (t.processed_date || t.budget_date)));
@@ -129,6 +130,8 @@ export async function fixedStatus(pool, when = new Date(), { today = new Date() 
       // the charge's own details, shown on the row like in the lists: 5/12, the family's note
       installment: hit.length === 1 && hit[0].installment_total ? `${hit[0].installment_number}/${hit[0].installment_total}` : null,
       notes: hit.map((t) => t.note).filter(Boolean),
+      // the bank loan it pays (principal / interest lines of one loan share its number)
+      loan_sn: (hit[0] || via)?.loan_sn || null,
     };
   });
   return out;

@@ -33,6 +33,7 @@ log(`Scheduler started. Sync times (Israel): ${times.join(', ')}`);
 
 const done = new Set();
 let running = false;
+let loansDay = '';
 
 async function tick() {
   // the family may have changed the times in the app
@@ -64,6 +65,14 @@ async function tick() {
     running = false;
     log('Sync finished');
   }
+  // the bank's loans screen: once a day, right after a sync (never next to one – same browser profile)
+  if (loansDay !== date) {
+    loansDay = date;
+    try {
+      const { refreshLoans } = await import('../loans.js');
+      await refreshLoans(pool, { log });
+    } catch (e) { log(`🏦 loans failed: ${e.message}`); }
+  }
   // bills from email (if a Gmail login was saved): new ones, and their payments linked to the new charges
   try {
     const { fetchBills } = await import('../bills.js');
@@ -72,6 +81,15 @@ async function tick() {
   } catch (e) { log(`📄 bills failed: ${e.message}`); }
 }
 
+// the loans screen right after a start (an update), when it wasn't read in the last day
+(async () => {
+  const { getLoans, refreshLoans } = await import('../loans.js');
+  const d = await getLoans(pool);
+  if (d && Date.now() - new Date(d.at).getTime() < 20 * 3600e3) return;
+  if (running) return;
+  running = true;
+  try { await refreshLoans(pool, { log }); loansDay = nowIL().date; } catch (e) { log(`🏦 loans failed: ${e.message}`); } finally { running = false; }
+})();
 setInterval(() => { tick().catch((e) => log(e)); }, 20 * 1000);
 // the quarterly look at the savings – checked once a day, at 10:00
 let reviewDay = '';

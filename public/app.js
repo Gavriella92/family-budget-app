@@ -1561,6 +1561,64 @@ function fixedWhenText(i, many = i.lines.length > 1) {
 }
 
 const fixedRegistry = new Map(); // id → item, for opening a not-yet-charged payment
+// ---------- bank loans ----------
+let LOANS = new Map(); // loan number → the bank's details (name, balance, rate…)
+const loanName = (sn) => LOANS.get(String(sn))?.name || 'הלוואה';
+const rateText = (l) => (l.rate === null || l.rate === undefined ? '' : Number(l.rate) === 0 ? 'ללא ריבית' : `ריבית ${l.rate}%`);
+/** fixed payments of one loan (principal, interest) become one row; tapping it shows each line */
+function groupLoanItems(items) {
+  const by = new Map();
+  for (const i of items) if (i.loan_sn) by.set(i.loan_sn, [...(by.get(i.loan_sn) || []), i]);
+  const out = [];
+  const done = new Set();
+  for (const i of items) {
+    const group = i.loan_sn ? by.get(i.loan_sn) : null;
+    if (!group || group.length < 2) { out.push(i); continue; }
+    if (done.has(i.loan_sn)) continue;
+    done.add(i.loan_sn);
+    const sum = (f) => Math.round(group.reduce((a, x) => a + (Number(x[f]) || 0), 0) * 100) / 100;
+    const allPaid = group.every((x) => x.status === 'paid');
+    const first = group.find((x) => x.status !== 'paid') || group[0];
+    const interestPart = group.filter((x) => /רבית|ריבית/.test(x.name)).reduce((a, x) => a + (x.status === 'paid' ? x.paid : x.expected || 0), 0);
+    out.push({
+      ...first, id: `loan-${i.loan_sn}`, name: loanName(i.loan_sn), status: allPaid ? 'paid' : first.status,
+      paid_state: allPaid ? (group.every((x) => x.paid_state === 'bank') ? 'bank' : 'card') : first.paid_state,
+      paid: sum('paid'), expected: group.some((x) => x.expected !== null) ? sum('expected') : null, diff: sum('diff'),
+      changed: Math.abs(sum('diff')) >= 1, lines: group.flatMap((x) => x.lines), interest: Math.round(interestPart * 100) / 100,
+      notes: group.flatMap((x) => x.notes || []), note: null, installment: null, parts: group,
+    });
+  }
+  return out;
+}
+/** under a loan line: the loan itself and this month's payment, principal + interest */
+function loanCard(d) {
+  const l = d.loan;
+  const nm = { principal: 'קרן', interest: 'ריבית', loan_in: 'כסף ההלוואה שנכנס' };
+  const date = (x) => (x ? new Date(`${x}T12:00:00Z`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' }) : '—');
+  const pay = d.parts.filter((p) => p.part !== 'loan_in');
+  const facts = l ? [
+    ['יתרה לפירעון', ils2(l.balance)], ['סכום ההלוואה', ils2(l.taken)],
+    ['ריבית', Number(l.rate) === 0 ? 'ללא ריבית' : `${l.rate}%${l.rate_type ? ` · ${l.rate_type.replace(/^מ\. /, '')}` : ''}`],
+    ['נלקחה', date(l.start)], ['מסתיימת', date(l.end)], ['תשלומים שנשארו', l.left ?? '—'],
+    ['התשלום הבא', l.next_date ? `${date(l.next_date)} · ${ils2(l.next_amount)}` : '—'],
+    ...(l.payoff_fee ? [['עמלת פירעון מוקדם', l.payoff_fee]] : []), ...(l.arrears ? [['פיגור', ils2(l.arrears)]] : []),
+  ] : [];
+  const paid = l ? Math.max(0, l.taken - l.balance) : 0;
+  return `<div class="section-title">🏦 ההלוואה</div>
+    <div class="card bill">
+      <div class="bill-head"><span class="e">🏦</span><span class="t"><b>${esc(l?.name || 'הלוואה')}</b><small>מספר הלוואה ${esc(d.sn)}${l ? ` · ${esc(rateText(l))}` : ''}</small></span></div>
+      ${pay.length > 1 ? `<div class="lbl" style="font-weight:700;margin-top:4px">התשלום הזה</div><div class="bill-lines">
+        ${pay.map((p) => `<a class="bl" href="#tx/${p.id}" style="text-decoration:none;color:inherit"><span class="t">${nm[p.part]}${String(p.id) === String(d.this_id) ? '<small>השורה הזו</small>' : ''}</span><b class="num">${ils2(p.amount)} ‹</b></a>`).join('')}
+        <div class="bl total"><span class="t">סה״כ לתשלום</span><b class="num">${ils2(d.total)}</b></div></div>` : ''}
+      ${l ? `${l.taken ? `<div class="bar thin" style="margin:10px 0 4px"><i style="width:${Math.min(100, (paid / l.taken) * 100)}%"></i></div><div class="hint">שולמו ${ils2(paid)} מתוך ${ils2(l.taken)}</div>` : ''}
+        <div class="bill-lines">${facts.map(([k, v]) => `<div class="bl"><span class="t">${esc(k)}</span><b class="num">${esc(String(v))}</b></div>`).join('')}</div>
+        <div class="hint">לפי מסך ההלוואות של הבנק · עודכן ${new Date(d.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>`
+        : '<div class="hint">⏳ פרטי ההלוואה מהבנק יופיעו אחרי הקריאה הבאה של מסך ההלוואות (פעם ביום, אחרי סנכרון).</div>'}
+      ${d.history.length > 1 ? `<details class="details" style="margin-top:8px"><summary>כל התשלומים (${d.history.length})</summary><div class="bill-lines">
+        ${d.history.map((h) => `<div class="bl"><span class="t">${monthLabel(h.month)}<small>קרן ${ils2(h.principal)}${h.interest ? ` · ריבית ${ils2(h.interest)}` : ''}</small></span><b class="num">${ils2(h.principal + h.interest)}</b></div>`).join('')}</div></details>` : ''}
+    </div>`;
+}
+
 function fixedItemRow(i) {
   fixedRegistry.set(String(i.id), i);
   const many = i.lines.length > 1;
@@ -1569,7 +1627,7 @@ function fixedItemRow(i) {
   const icon = i.status === 'paid' && i.paid_state === 'card' ? '💳' : FI_ICON[i.status];
   const opens = !many && !i.lines[0];
   const row = `<${tag} class="fi ${i.status} ${many ? 'many' : ''} ${opens ? 'tap' : ''}" ${many ? `data-lines="${i.lines.join(',')}"` : ''} ${opens ? `data-fixitem="${i.id}" role="button"` : ''}><span class="st">${icon}</span>
-    <span class="nm">${esc(i.name)}${(i.installment || i.interest > 0) ? `<span class="tg">${i.installment ? `<span class="pill gray">${i.installment}</span>` : ''}${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית</span>` : ''}</span>` : ''}${i.note && !(i.notes || []).includes(i.note) ? `<span class="note-l">📝 ${esc(i.note)}</span>` : ''}${(i.notes || []).map((n) => `<span class="note-l">📝 ${esc(n)}</span>`).join('')}<small>${when}</small></span>
+    <span class="nm">${esc(i.name)}${(i.installment || i.interest > 0 || i.loan_sn) ? `<span class="tg">${i.installment ? `<span class="pill gray">${i.installment}</span>` : ''}${i.interest > 0 ? `<span class="pill int" title="ריבית: ₪${Number(i.interest).toFixed(2)}">💸 ריבית ${i.parts ? ils(i.interest) : ''}</span>` : ''}${i.loan_sn && LOANS.get(i.loan_sn) ? `<span class="pill gray">${esc(rateText(LOANS.get(i.loan_sn)))}</span>` : ''}</span>` : ''}${i.note && !(i.notes || []).includes(i.note) ? `<span class="note-l">📝 ${esc(i.note)}</span>` : ''}${(i.notes || []).map((n) => `<span class="note-l">📝 ${esc(n)}</span>`).join('')}<small>${when}</small></span>
     <span class="am num ${i.changed ? 'changed' : ''}">${i.status === 'paid' ? ils(i.paid) : i.expected ? ils(i.expected) : '—'}${i.changed ? `<small>${i.diff > 0 ? '📈 +' : '📉 −'}${ils(Math.abs(i.diff))} · צפוי ${ils(i.expected)}</small>` : ''}</span>
     ${many || opens ? '<span class="chev small">‹</span>' : ''}
   </${tag.split(' ')[0]}>`;
@@ -1582,6 +1640,7 @@ function cntFlag(items) {
   return `<span class="cnt">${done.length}/${items.length} ${done.some((i) => i.paid_state === 'card') ? 'חויבו' : 'שולמו'}</span>`;
 }
 function subRow({ key, icon, name, amount, budget, query, lines, income, items = [], note = '' }) {
+  items = groupLoanItems(items);
   const p = budget ? (amount / budget) * 100 : 0;
   const open = openCats.has(key);
   const waiting = items.filter((i) => ['pending', 'late'].includes(i.status));
@@ -2629,10 +2688,12 @@ document.addEventListener('click', (e) => {
 async function screenTx(id) {
   const [{ transaction: t, details, deal, canRemember, p2p, fixed, similar = [], plan, openPlans = [] }, { bills = [] }] = await Promise.all([
     api(`/api/transactions/${id}`), api(`/api/transactions/${id}/bills`).catch(() => ({ bills: [] }))]);
+  const loanInfo = /הלו|רבית|ריבית/.test(t.description || '') ? (await api(`/api/transactions/${id}/loan`).catch(() => ({ loan: null }))).loan : null;
+  if (loanInfo) loanInfo.this_id = t.id;
   const fixedItems = p2p ? (await api('/api/fixed').catch(() => ({ items: [] }))).items : [];
   const isCredit = Number(t.charged_amount) > 0 && (isBank(t.provider) || t.exclude_reason === 'income');
   const amt = isCredit ? -Number(t.charged_amount) : Number(t.budget_amount ?? 0);
-  const reasons = { card_settlement: 'חיוב כרטיס מרוכז', income: 'הכנסה', internal_transfer: 'העברה בין החשבונות שלנו', user: 'סומן ידנית', cancelled: 'העסקה בוטלה – חברת האשראי כבר לא מציגה אותה' };
+  const reasons = { card_settlement: 'חיוב כרטיס מרוכז', income: 'הכנסה', loan_in: 'כסף של הלוואה שנכנס – חוב, לא הכנסה', internal_transfer: 'העברה בין החשבונות שלנו', user: 'סומן ידנית', cancelled: 'העסקה בוטלה – חברת האשראי כבר לא מציגה אותה' };
   const detailsHtml = details?.length ? `<details class="card details"><summary>פרטים נוספים מ${esc(providerLabel(t.provider))}</summary>
       <dl>${details.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>` : '';
   $app.innerHTML = `
@@ -2652,6 +2713,7 @@ async function screenTx(id) {
       </div>
     </div>
     ${deal ? dealCard(deal) : ''}
+    ${loanInfo ? loanCard(loanInfo) : ''}
     ${bills.map(billCard).join('')}
     <button class="card linkrow" type="button" id="noteBtn"><span class="ic">📝</span><span class="lr-t">${t.note ? `<b>${esc(t.note)}</b><small>הערה – לחיצה לעריכה</small>` : '<b>להוסיף הערה</b><small>על מה זה היה? תופיע ליד התשלום</small>'}</span><span class="chev">‹</span></button>
     ${!isCredit ? (fixed
@@ -3241,7 +3303,11 @@ async function enablePush() {
 
 // ---------- routing ----------
 let fixedOrderManual = false;
-async function loadCategories() { const r = await api('/api/categories'); categories = r.categories; fixedOrderManual = Boolean(r.fixed_order_manual); }
+async function loadCategories() {
+  const [r, ln] = await Promise.all([api('/api/categories'), api('/api/loans').catch(() => null)]);
+  categories = r.categories; fixedOrderManual = Boolean(r.fixed_order_manual);
+  if (ln) LOANS = new Map(ln.loans.map((l) => [l.sn, l]));
+}
 async function loadSettings() {
   const c = await api('/api/settings');
   monthMode = c.month_mode; openM = c.open_month;

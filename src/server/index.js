@@ -1305,6 +1305,15 @@ async function api(req, res, url, user) {
     return send(res, 200, r);
   }
 
+  // ---- bank loans (Hapoalim's loans screen, read daily after a sync) ----
+  if (p === '/api/loans' && m === 'GET') {
+    const L = await import('../loans.js');
+    const d = await L.getLoans(pool);
+    return send(res, 200, d ? { ...d, loans: d.loans.map((l) => ({ ...l, left: L.paymentsLeft(l) })) } : { loans: [], total: 0, at: null });
+  }
+  mm = p.match(/^\/api\/transactions\/(\d+)\/loan$/);
+  if (mm && m === 'GET') { const L = await import('../loans.js'); return send(res, 200, { loan: await L.loanOfTx(pool, Number(mm[1])) }); }
+
   // ---- bills from email (ועד, council, electricity) ----
   if (p.startsWith('/api/bills') || /^\/api\/transactions\/\d+\/bills$/.test(p)) {
     const B = await import('../bills.js');
