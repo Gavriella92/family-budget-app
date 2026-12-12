@@ -731,7 +731,9 @@ test('a pending line with charged amount 0 (Max) gets its real amount when it be
 });
 
 test('a pending line whose final line is written differently ("PAYBOX" → "PAYBOX TEL AVIV IL") is settled, not cancelled', { skip: !url }, async () => {
-  const day = (k) => new Date(Date.now() - k * 864e5).toISOString();
+  // k days ago at noon, Israel time – so the final line ("that day, 00:00") is the same Israeli day whatever the hour the test runs
+  // (run between midnight and 2am, "now" in UTC was still yesterday and the final line came out a day before the pending one)
+  const day = (k) => `${new Date(Date.now() - k * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' })}T10:00:00.000Z`;
   const keep = txn({ description: 'קפה קבוע 2', date: day(3), chargedAmount: -20, originalAmount: -20, status: 'completed' });
   const pend = txn({ description: 'PAYBOX', date: day(2), chargedAmount: 0, originalAmount: -132, status: 'pending' });
   const acc = (txns) => ({ accounts: [{ accountNumber: '0721', txns }] });
