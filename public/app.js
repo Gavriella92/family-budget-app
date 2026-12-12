@@ -803,16 +803,16 @@ async function screenCompare() {
     ${feeRows.map((r) => `<div class="fee-row" data-i="${r.i}">
       <div class="fee-name"><b>${esc(shortName(r.g.me.name))}</b> <small class="muted">${esc(r.g.holders.join(' + '))} · ${ils(r.g.balance)}${r.yearly ? ` · מפקידים ~${ils(r.yearly)} בשנה` : ''}</small></div>
       <div class="fee-in">
-        <label>מהצבירה עכשיו<input type="number" step="0.01" min="0" max="3" data-k="cur" value="${r.cur}"><small>%${r.est ? ' · ממוצע הקרן' : ''}</small></label>
-        <label>אפשר לבקש<input type="number" step="0.01" min="0" max="3" data-k="tgt" value="${r.tgt}"><small>%</small></label>
+        <label>מהצבירה עכשיו<input type="number" step="0.01" min="0" max="3" data-k="cur" value="${r.est ? '' : r.cur}" placeholder="לא ידוע"><small>%${r.est ? ' · הזינו מהדוח השנתי' : ' · לפי כלל'}</small></label>
+        <label>היעד שלכם<input type="number" step="0.01" min="0" max="3" data-k="tgt" value="${r.tgt}"><small>%</small></label>
       </div>
       ${r.dCur !== null && r.dCur !== undefined ? `<div class="fee-in">
-        <label>מההפקדה עכשיו<input type="number" step="0.1" min="0" max="6" data-k="dcur" value="${r.dCur}"><small>% · ממוצע הקרן</small></label>
-        <label>אפשר לבקש<input type="number" step="0.1" min="0" max="6" data-k="dtgt" value="${r.dTgt}"><small>%</small></label>
+        <label>מההפקדה עכשיו<input type="number" step="0.1" min="0" max="6" data-k="dcur" value="" placeholder="לא ידוע"><small>% · הזינו מהדוח השנתי</small></label>
+        <label>היעד שלכם<input type="number" step="0.1" min="0" max="6" data-k="dtgt" value="${r.dTgt}"><small>%</small></label>
       </div>` : ''}
       <div class="fee-out" data-out></div>
     </div>`).join('')}
-    <div class="muted cmp-fee">"אפשר לבקש" = מה שרבע המסלולים הזולים מבין הדומים גובים בממוצע (משרד האוצר). אפשר לשנות כל מספר. חישוב משוער: תשואה קבועה, הפקדות כמו בשנה האחרונה, בלי עליות שכר. כדאי לבקש את ההנחה מהחברה – לא פעם מספיק לבקש.</div>
+    <div class="muted cmp-fee"><b>היעד שלכם</b> – כמה הייתם רוצים לשלם. מה שמולא מראש הוא רק הצעה: דמי הניהול הממוצעים של רבע המסלולים הזולים מבין המסלולים הדומים (משרד האוצר). דמי ניהול נקבעים לכל עמית בנפרד, אז אחרי שיחה עם החברה או עם יועץ – הזינו את מה שקיבלתם בפועל.<br>בפנסיה כלל לא מוסרת את דמי הניהול שלכם – הם בדוח השנתי או באזור האישי באתר.<br>חישוב משוער: תשואה קבועה, הפקדות כמו בשנה האחרונה, בלי עליות שכר.</div>
   </div>`;
 
   $app.innerHTML = `
@@ -856,7 +856,12 @@ async function screenCompare() {
     box.querySelectorAll('.fee-row').forEach((row) => {
       const r = feeRows.find((x) => String(x.i) === row.dataset.i);
       const val = (k, d) => { const e = row.querySelector(`[data-k="${k}"]`); const n = e ? parseFloat(e.value) : NaN; return Number.isFinite(n) ? n / 100 : d; };
-      const fc = val('cur', 0); const ft = val('tgt', fc); const dc = val('dcur', 0); const dt = val('dtgt', dc);
+      const fc = val('cur', null); const ft = val('tgt', fc); const dc = val('dcur', null); const dt = val('dtgt', dc);
+      const hasDep = !!row.querySelector('[data-k="dcur"]');
+      if (fc === null || (hasDep && dc === null)) {
+        row.querySelector('[data-out]').innerHTML = '<span class="muted">הזינו את דמי הניהול שלכם עכשיו כדי לראות את החישוב</span>';
+        return;
+      }
       const grow = (f, df) => { let b = r.g.balance; for (let y = 0; y < years; y++) b = b * (1 + ret - f) + r.yearly * (1 - df); return b; };
       const gain = Math.round(grow(ft, dt) - grow(fc, dc));
       const first = Math.round(r.g.balance * (fc - ft) + r.yearly * (dc - dt));
@@ -868,7 +873,17 @@ async function screenCompare() {
     document.getElementById('feeSum').textContent = total > 0 ? `+${ils(total)} יותר` : 'אין הבדל';
     document.getElementById('feeNow').textContent = total > 0 ? `כ־${ils(now)} בשנה הראשונה, וזה גדל` : '';
   };
-  document.getElementById('fees')?.addEventListener('input', feeCalc);
+  // what was typed stays for next time (on this phone)
+  const feeBox = document.getElementById('fees');
+  feeBox?.querySelectorAll('.fee-row').forEach((row) => {
+    const g = feeRows.find((x) => String(x.i) === row.dataset.i)?.g;
+    row.querySelectorAll('input[data-k]').forEach((inp) => {
+      const key = `fee:${g?.me?.id}:${g?.kind}:${inp.dataset.k}`;
+      try { const v = localStorage.getItem(key); if (v !== null && v !== '') inp.value = v; } catch { /* no storage */ }
+      inp.addEventListener('change', () => { try { localStorage.setItem(key, inp.value); } catch { /* no storage */ } });
+    });
+  });
+  feeBox?.addEventListener('input', feeCalc);
   feeCalc();
   document.getElementById('reviewNow')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
