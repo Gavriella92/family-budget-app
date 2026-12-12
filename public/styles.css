@@ -941,3 +941,11 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .alt.ow .alt-n > small { font-size: 11.5px; font-weight: 700; }
 .alt.ow .alt-n > small.pos { color: var(--green); } .alt.ow .alt-n > small.neg { color: var(--red); }
 .race.medals .rdet > .rrow { grid-template-columns: 9.5em 1fr 3.6em 0.8em; }
+/* race rows: the name on its own line, the bar and the number under it */
+.race .rdet > .rrow { grid-template-columns: 1fr 3.8em 0.8em; grid-template-areas: "name name name" "bar num chev"; row-gap: 3px; padding: 5px 0; }
+.race.medals .rdet > .rrow { grid-template-columns: 1fr 3.8em 0.8em; }
+.race .rdet > .rrow .rname { grid-area: name; white-space: normal; overflow: visible; font-size: 13px; }
+.race .rdet > .rrow .rname small { font-weight: 400; font-size: 11.5px; }
+.race .rdet > .rrow .rbar { grid-area: bar; }
+.race .rdet > .rrow > b { grid-area: num; }
+.race .rdet > .rrow .chev { grid-area: chev; }

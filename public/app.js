@@ -697,7 +697,8 @@ async function screenCompare() {
 
   // ---- tracks as bars (one per track, its return over the period k); each bar opens the track ----
   const raceDg = (k) => (k === 'y3' || k === 'y5' ? 0 : 1);
-  const raceName = (f, g) => (f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name)));
+  // the whole name, on its own line above the bar (names differ in their last words – those must show)
+  const raceName = (f, g) => (f.id === g.me.id ? `אתם <small class="muted">· ${esc(shortName(f.name))}</small>` : esc(shortName(f.name)));
   const raceList = (list, g, k, { medals = false } = {}) => {
     const meFull = { ...g.me, ...g.mine };
     const max = Math.max(...list.map((f) => Math.abs(f.v)), 0.1);
