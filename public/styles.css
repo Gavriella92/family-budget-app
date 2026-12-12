@@ -905,3 +905,18 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .mt-row .mt-n { flex: 1; display: grid; gap: 1px; font-size: 14px; }
 .mt-row .mt-n small { font-size: 11.5px; color: var(--muted); }
 .mt-row .num.pos { color: var(--green); } .mt-row .num.neg { color: var(--red); }
+.mt-det { border-radius: 10px; }
+.mt-det > summary { list-style: none; cursor: pointer; }
+.mt-det > summary::-webkit-details-marker { display: none; }
+.mt-det[open] > summary .chev { transform: rotate(-90deg); }
+.mt-det[open] { background: var(--bg2, #f6f7fc); }
+.mt-body { padding: 4px 8px 12px; }
+.spark { display: flex; gap: 3px; height: 80px; margin: 4px 0 24px; }
+.spark span { flex: 1; display: flex; flex-direction: column; position: relative; }
+.spark b { flex: 1; display: flex; }
+.spark b.u { align-items: flex-end; border-bottom: 1px solid var(--line); }
+.spark b.d { align-items: flex-start; }
+.spark i { width: 100%; display: block; border-radius: 3px; }
+.spark b.u i { background: var(--green); }
+.spark b.d i { background: var(--red); }
+.spark small { font-size: 9px; color: var(--muted); position: absolute; bottom: -14px; left: 0; right: 0; text-align: center; }

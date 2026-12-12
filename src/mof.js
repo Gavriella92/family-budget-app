@@ -99,7 +99,9 @@ export function fundsOf(rows) {
       id, name: cleanName(last.FUND_NAME), classification: last.FUND_CLASSIFICATION, company: last.MANAGING_CORPORATION,
       parent: last.PARENT_COMPANY_NAME || null, sub: last.SUB_SPECIALIZATION || null,
       period: Number(last.REPORT_PERIOD), active: Number(last.REPORT_PERIOD) === latestAll,
-      assets: n(last.TOTAL_ASSETS), m1: n(last.MONTHLY_YIELD), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
+      assets: n(last.TOTAL_ASSETS), m1: n(last.MONTHLY_YIELD),
+      // the last 12 months, each month's return – for a small chart
+      months: months.map((m) => ({ p: Number(m.REPORT_PERIOD), y: n(m.MONTHLY_YIELD) })), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
       y3: n(last.YIELD_TRAILING_3_YRS), y5: n(last.YIELD_TRAILING_5_YRS),
       avg3: n(last.AVG_ANNUAL_YIELD_TRAILING_3YRS), avg5: n(last.AVG_ANNUAL_YIELD_TRAILING_5YRS),
       sd: n(last.STANDARD_DEVIATION), sharpe: n(last.SHARPE_RATIO),
@@ -271,7 +273,8 @@ export function compareTracks(data, items) {
     // the last month: the 3 tracks of the same kind of fund (study fund, pension…) that earned the most –
     // in the family's company, and in all the companies
     const monthPool = all.filter((f) => f.m1 !== null && f.period === me.period);
-    const monthPick = (f) => ({ id: f.id, name: f.name, company: f.company, m1: f.m1, ytd: f.ytd, y12: f.y12, y3: f.y3, fee: f.fee, mine: f.id === me.id });
+    // everything shown when one is opened: what it holds, its numbers, its months, pros and cons
+    const monthPick = (f) => ({ ...pick(f), ...prosCons(f, all), m1: f.m1, ytd: f.ytd, months: f.months, sub: f.sub, mine: f.id === me.id });
     const byMonth = (list) => [...list].sort((a, b) => b.m1 - a.m1);
     const sameCo = byMonth(monthPool.filter((f) => f.company === me.company));
     const month = {

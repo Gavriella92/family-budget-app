@@ -732,11 +732,31 @@ async function screenCompare() {
     if (!m || (!m.company.length && !m.all.length)) return '';
     const per = String(m.period || '');
     const label = per.length === 6 ? monthLabel(`${per.slice(0, 4)}-${per.slice(4)}`) : '';
-    const row = (f, i, showCo) => `<div class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
+    // 12 small bars: each month's return (the last one is this month)
+    const spark = (ms = []) => {
+      const v = ms.filter((x) => x.y !== null);
+      if (v.length < 3) return '';
+      const max = Math.max(...v.map((x) => Math.abs(x.y)), 0.1);
+      return `<div class="tc-sub">12 החודשים האחרונים</div><div class="spark">${v.map((x) => `<span title="${String(x.p).slice(4)}/${String(x.p).slice(2, 4)}: ${pct(x.y)}"><b class="u">${x.y >= 0 ? `<i style="height:${Math.max(4, (x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><b class="d">${x.y < 0 ? `<i style="height:${Math.max(4, (-x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><small>${Number(String(x.p).slice(4))}</small></span>`).join('')}</div>`;
+    };
+    const vsMine = (f) => {
+      if (f.mine) return '';
+      const d = (k, lbl, dg = 1) => (f[k] === null || f[k] === undefined || g.me[k] === null || g.me[k] === undefined ? ''
+        : `<div class="bl"><span class="t">${lbl}</span><b class="num ${f[k] - g.me[k] >= 0 ? 'pos' : 'neg'}">${f[k] - g.me[k] >= 0 ? '+' : ''}${(f[k] - g.me[k]).toFixed(dg)} נק׳</b></div>`);
+      const fee = f.fee !== null && f.fee !== undefined && g.me.fee !== null && g.me.fee !== undefined
+        ? `<div class="bl"><span class="t">דמי ניהול (ממוצע בקרן)</span><b class="num">${f.fee}% מול ${g.me.fee}%</b></div>` : '';
+      const rows = d('y12', '12 חודשים') + d('y3', '3 שנים', 0) + d('y5', '5 שנים', 0) + fee;
+      return rows ? `<div class="tc-sub">לעומת המסלול שלכם</div><div class="bill-lines">${rows}</div>` : '';
+    };
+    const row = (f, i, showCo) => `<details class="mt-det"><summary class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
         <span class="mt-n"><b>${f.mine ? 'המסלול שלכם' : esc(shortName(f.name))}</b>${showCo ? `<small>${esc(coName(f.company))}</small>` : ''}<small>12 חודשים ${pct(f.y12)} · 3 שנים ${pct(f.y3, 0)}</small></span>
-        <b class="num ${f.m1 >= 0 ? 'pos' : 'neg'}">${pct(f.m1)}</b></div>`;
+        <b class="num ${f.m1 >= 0 ? 'pos' : 'neg'}">${pct(f.m1)}</b><span class="chev small">‹</span></summary>
+        <div class="mt-body">
+          ${f.sub ? `<div class="muted" style="font-size:12.5px">התמחות: ${esc(f.sub)}${f.assets ? ` · מנהל ${ils(f.assets * 1e6)}` : ''}</div>` : ''}
+          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine(f)}${pcList(f)}
+        </div></details>`;
     const mine = m.mine === null ? '' : `<div class="tc-stand">המסלול שלכם: <b class="num">${pct(m.mine)}</b> בחודש · מקום ${m.placeCompany} מתוך ${m.ofCompany} ב${esc(coName(g.me.company))} · מקום ${m.place} מתוך ${m.of} בכל החברות</div>`;
-    return `<div class="tc-sec">🏆 הכי הרוויחו ב${label} <small>מסלולי ${esc(g.me.classification || 'אותו סוג קרן')} בלבד</small></div>
+    return `<div class="tc-sec">🏆 הכי הרוויחו ב${label} <small>מסלולי ${esc(g.me.classification || 'אותו סוג קרן')} בלבד · לחיצה על מסלול לכל הפרטים</small></div>
       ${mine}
       <div class="tc-sub">ב${esc(coName(g.me.company))}</div><div class="mtop">${m.company.map((f, i) => row(f, i, false)).join('')}</div>
       <div class="tc-sub">בכל החברות</div><div class="mtop">${m.all.map((f, i) => row(f, i, true)).join('')}</div>
