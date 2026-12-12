@@ -174,7 +174,7 @@ export function similarTracks(all, me) {
 export function prosCons(f, peers) {
   const pros = []; const cons = [];
   const pf = profileOf(f);
-  const est = pf.guessed ? ' (לפי השם)' : '';
+  const est = pf.guessed ? ', לפי השם' : '';
   if (pf.stock !== null) {
     if (pf.stock >= 70) { pros.push(`רוב הכסף במניות (${Math.round(pf.stock)}%${est}) – לאורך שנים בדרך כלל מרוויח יותר`); cons.push('תנודתי: בשנה רעה יכול לרדת בעשרות אחוזים'); }
     else if (pf.stock >= 35) { pros.push(`מאוזן – ${Math.round(pf.stock)}% מניות${est}, השאר אג״ח ונכסים יציבים יותר`); cons.push('בשנים טובות בבורסה מרוויח פחות ממסלול מניות'); }
@@ -252,7 +252,7 @@ export function compareTracks(data, items) {
     // what the cheaper quarter of the similar tracks charge – a fee that can be asked for
     const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
-    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
+    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
       profile: profileOf(f), ...prosCons(f, peers) });
     // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
     const kinds = [

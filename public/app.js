@@ -721,10 +721,28 @@ async function screenCompare() {
   const pcList = (x) => (x && (x.pros?.length || x.cons?.length) ? `<div class="pc">
       ${(x.pros || []).map((t) => `<div class="pc-i pro">✓ ${esc(t)}</div>`).join('')}
       ${(x.cons || []).map((t) => `<div class="pc-i con">! ${esc(t)}</div>`).join('')}</div>` : '');
-  const alt = (f, title = '') => `<details class="alt">
+  const alt = (f, title = '', g = null) => `<details class="alt">
       <summary><div class="alt-h"><span><b>${esc(shortName(f.name))}</b><small>${esc(String(f.company || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim())}${title ? ` · ${esc(title)}` : ''}</small></span>
         <span class="alt-n"><b class="num ${(f.avg5 ?? f.y3 ?? f.y12 ?? 0) >= 0 ? 'pos' : 'neg'}">${f.avg5 !== null && f.avg5 !== undefined ? `${pct(f.avg5, 1)}<small>לשנה · 5 ש׳</small>` : f.y3 !== null && f.y3 !== undefined ? `${pct(f.y3, 0)}<small>3 שנים</small>` : `${pct(f.y12, 1)}<small>12 ח׳</small>`}</b></span></div></summary>
-      ${profileBar(f.profile)}${stats(f)}${pcList(f)}</details>`;
+      <div class="mt-body">${f.sub ? `<div class="muted" style="font-size:12.5px">התמחות: ${esc(f.sub)}${f.assets ? ` · מנהל ${ils(f.assets * 1e6)}` : ''}</div>` : ''}
+      ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${g ? vsMine(f, g) : ''}${pcList(f)}</div></details>`;
+  // 12 small bars: each month's return (the last one is this month)
+  const spark = (ms = []) => {
+    const v = ms.filter((x) => x.y !== null);
+    if (v.length < 3) return '';
+    const max = Math.max(...v.map((x) => Math.abs(x.y)), 0.1);
+    return `<div class="tc-sub">12 החודשים האחרונים</div><div class="spark">${v.map((x) => `<span title="${String(x.p).slice(4)}/${String(x.p).slice(2, 4)}: ${pct(x.y)}"><b class="u">${x.y >= 0 ? `<i style="height:${Math.max(4, (x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><b class="d">${x.y < 0 ? `<i style="height:${Math.max(4, (-x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><small>${Number(String(x.p).slice(4))}</small></span>`).join('')}</div>`;
+  };
+  const vsMine = (f, g) => {
+    if (f.mine) return '';
+    // both numbers side by side: this track, then yours – green when this one earned more
+    const d = (k, lbl, dg = 1) => (f[k] === null || f[k] === undefined || g.me[k] === null || g.me[k] === undefined ? ''
+      : `<div class="bl"><span class="t">${lbl}</span><span class="vs"><b class="num ${f[k] >= g.me[k] ? 'pos' : 'neg'}">${pct(f[k], dg)}</b><small>מול</small><b class="num">${pct(g.me[k], dg)}</b><small>אצלכם</small></span></div>`);
+    const fee = f.fee !== null && f.fee !== undefined && g.me.fee !== null && g.me.fee !== undefined
+      ? `<div class="bl"><span class="t">דמי ניהול (ממוצע בקרן)</span><span class="vs"><b class="num">${f.fee}%</b><small>מול</small><b class="num">${g.me.fee}%</b><small>אצלכם</small></span></div>` : '';
+    const rows = d('y12', '12 חודשים') + d('y3', '3 שנים', 0) + d('y5', '5 שנים', 0) + fee;
+    return rows ? `<div class="tc-sub">המסלול הזה מול שלכם <small>ירוק – הוא הרוויח יותר, אדום – פחות</small></div><div class="bill-lines">${rows}</div>` : '';
+  };
   // ---- the last month: who earned the most, in this company and in all of them (same kind of fund) ----
   const coName = (c) => String(c || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim();
   const monthTop = (g) => {
@@ -732,29 +750,12 @@ async function screenCompare() {
     if (!m || (!m.company.length && !m.all.length)) return '';
     const per = String(m.period || '');
     const label = per.length === 6 ? monthLabel(`${per.slice(0, 4)}-${per.slice(4)}`) : '';
-    // 12 small bars: each month's return (the last one is this month)
-    const spark = (ms = []) => {
-      const v = ms.filter((x) => x.y !== null);
-      if (v.length < 3) return '';
-      const max = Math.max(...v.map((x) => Math.abs(x.y)), 0.1);
-      return `<div class="tc-sub">12 החודשים האחרונים</div><div class="spark">${v.map((x) => `<span title="${String(x.p).slice(4)}/${String(x.p).slice(2, 4)}: ${pct(x.y)}"><b class="u">${x.y >= 0 ? `<i style="height:${Math.max(4, (x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><b class="d">${x.y < 0 ? `<i style="height:${Math.max(4, (-x.y / max) * 100).toFixed(0)}%"></i>` : ''}</b><small>${Number(String(x.p).slice(4))}</small></span>`).join('')}</div>`;
-    };
-    const vsMine = (f) => {
-      if (f.mine) return '';
-      // both numbers side by side: this track, then yours – green when this one earned more
-      const d = (k, lbl, dg = 1) => (f[k] === null || f[k] === undefined || g.me[k] === null || g.me[k] === undefined ? ''
-        : `<div class="bl"><span class="t">${lbl}</span><span class="vs"><b class="num ${f[k] >= g.me[k] ? 'pos' : 'neg'}">${pct(f[k], dg)}</b><small>מול</small><b class="num">${pct(g.me[k], dg)}</b><small>אצלכם</small></span></div>`);
-      const fee = f.fee !== null && f.fee !== undefined && g.me.fee !== null && g.me.fee !== undefined
-        ? `<div class="bl"><span class="t">דמי ניהול (ממוצע בקרן)</span><span class="vs"><b class="num">${f.fee}%</b><small>מול</small><b class="num">${g.me.fee}%</b><small>אצלכם</small></span></div>` : '';
-      const rows = d('y12', '12 חודשים') + d('y3', '3 שנים', 0) + d('y5', '5 שנים', 0) + fee;
-      return rows ? `<div class="tc-sub">המסלול הזה מול שלכם <small>ירוק – הוא הרוויח יותר, אדום – פחות</small></div><div class="bill-lines">${rows}</div>` : '';
-    };
     const row = (f, i, showCo) => `<details class="mt-det"><summary class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
         <span class="mt-n"><b>${f.mine ? 'המסלול שלכם' : esc(shortName(f.name))}</b>${showCo ? `<small>${esc(coName(f.company))}</small>` : ''}<small>12 חודשים ${pct(f.y12)} · 3 שנים ${pct(f.y3, 0)}</small></span>
         <b class="num ${f.m1 >= 0 ? 'pos' : 'neg'}">${pct(f.m1)}</b><span class="chev small">‹</span></summary>
         <div class="mt-body">
           ${f.sub ? `<div class="muted" style="font-size:12.5px">התמחות: ${esc(f.sub)}${f.assets ? ` · מנהל ${ils(f.assets * 1e6)}` : ''}</div>` : ''}
-          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine(f)}${pcList(f)}
+          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine(f, g)}${pcList(f)}
         </div></details>`;
     const mine = m.mine === null ? '' : `<div class="tc-stand">המסלול שלכם: <b class="num">${pct(m.mine)}</b> בחודש · מקום ${m.placeCompany} מתוך ${m.ofCompany} ב${esc(coName(g.me.company))} · מקום ${m.place} מתוך ${m.of} בכל החברות</div>`;
     return `<div class="tc-sec">🏆 הכי הרוויחו ב${label} <small>מסלולי ${esc(g.me.classification || 'אותו סוג קרן')} בלבד · לחיצה על מסלול לכל הפרטים</small></div>
@@ -786,9 +787,9 @@ async function screenCompare() {
       <div class="tc-sec">מול ${g.peers} מסלולים דומים <small>${g.similarBy === 'mix' ? 'לפי מה שהם מחזיקים (אחוז מניות וחו״ל), בכל החברות – גם אם קוראים להם אחרת' : `מסוג ${esc(g.peerKind)}, בכל החברות`}</small></div>
       ${race(g)}
       ${stand || money ? `<div class="tc-stand">${stand}${stand && money ? ' · ' : ''}${money}</div>` : ''}
-      ${similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f)).join('')}` : ''}
+      ${similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f, '', g)).join('')}` : ''}
       ${monthTop(g)}
-      ${g.others?.length ? `<div class="tc-sec">דרכים אחרות להשקיע <small>הטוב ביותר ביחס לסיכון בכל סוג – להשוואה, לא המלצה</small></div>${g.others.map((o) => alt(o.best, o.title)).join('')}` : ''}
+      ${g.others?.length ? `<div class="tc-sec">דרכים אחרות להשקיע <small>הטוב ביותר ביחס לסיכון בכל סוג – להשוואה, לא המלצה</small></div>${g.others.map((o) => alt(o.best, o.title, g)).join('')}` : ''}
       <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
     </div>`;
   };
