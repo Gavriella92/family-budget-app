@@ -259,6 +259,7 @@ export function compareTracks(data, items) {
       ['sp500', 'עוקב S&P 500', (f) => f.key === 'sp500'],
       ['world', 'מניות בעיקר בחו״ל', (f) => { const q = profileOf(f); return !q.guessed && q.stock >= 70 && q.foreign >= 60 && f.key !== 'sp500'; }],
       ['israel', 'מניות בעיקר בישראל', (f) => { const q = profileOf(f); return !q.guessed && q.stock >= 70 && q.foreign < 40; }],
+      ['mixed', 'מניות – בארץ ובחו״ל', (f) => { const q = profileOf(f); return !q.guessed && q.stock >= 60 && q.foreign >= 40 && q.foreign < 60 && f.key !== 'sp500'; }],
       ['balanced', 'כללי / מאוזן', (f) => { const q = profileOf(f); return q.stock !== null && q.stock >= 30 && q.stock < 60; }],
       ['safe', 'סולידי (מעט מניות)', (f) => { const q = profileOf(f); return q.stock !== null && q.stock < 25; }],
     ];
@@ -267,8 +268,11 @@ export function compareTracks(data, items) {
       const list = all.filter((f) => test(f) && !myIds.has(f.id) && f.id !== me.id && (f.y3 !== null || f.y12 !== null));
       if (!list.length) return null;
       const best = list.sort((a, b) => ((b.sharpe ?? -9) - (a.sharpe ?? -9)) || ((b.avg5 ?? b.y3 ?? -99) - (a.avg5 ?? a.y3 ?? -99)))[0];
-      return { kind: id, title, count: list.length, best: { ...pick(best), ...prosCons(best, list) } };
+      return { kind: id, title, count: list.length, best: { ...pick(best), ...prosCons(best, list), yr: yearlyOf(best) } };
     }).filter(Boolean);
+    // the family's own track: which of these kinds it is, and its average a year – on the same basis as the others
+    const myKind = kinds.find(([, , test]) => test(me)) || (me.key === 'sp500' ? kinds[0] : null)
+      || (profileOf(me).stock >= 60 ? [null, 'מניות'] : profileOf(me).stock !== null && profileOf(me).stock < 25 ? [null, 'סולידי (מעט מניות)'] : null);
     const verdict = trackVerdict({ me, peers, sortKey, balance: gr.balance, myFee: gr.myFee, peersFee: feeAvg(peers, 'fee'), isPension: gr.isPension });
     // the 3 tracks of the same kind of fund (study fund, pension…) that earned the most – in the family's
     // company and in all the companies – over the last month, 12 months, 3 and 5 years
@@ -292,7 +296,7 @@ export function compareTracks(data, items) {
       const list = peers.filter((f) => f[k] !== null && f[k] !== undefined && (k !== 'm1' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
       if (list.length < 2) continue;
       const at = list.findIndex((f) => f.id === me.id);
-      raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 7).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f[k] })) };
+      raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 30).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f[k] })) }; // all of them (the title says how many)
     }
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
@@ -301,12 +305,23 @@ export function compareTracks(data, items) {
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
       leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy,
+      myKind: myKind ? myKind[1] : null, myYearly: yearlyOf(me),
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
         peersLow: feeLow(peers, 'fee'), peersDepositLow: gr.isPension ? feeLow(peers, 'depositFee') : null, fundDeposit: me.depositFee, yearly: Math.round(gr.yearly) },
     });
   }
   return { period: Math.max(g.latest, p.latest) || null, groups: out };
+}
+
+/** a track's average return a year and over how many years it was measured: { v, years } (5 when it can) */
+function yearlyOf(f) {
+  if (f.avg5 !== null && f.avg5 !== undefined) return { v: Math.round(f.avg5 * 10) / 10, years: 5 };
+  if (f.y5 !== null && f.y5 !== undefined) return { v: Math.round((((1 + f.y5 / 100) ** (1 / 5)) - 1) * 1000) / 10, years: 5 };
+  if (f.avg3 !== null && f.avg3 !== undefined) return { v: Math.round(f.avg3 * 10) / 10, years: 3 };
+  if (f.y3 !== null && f.y3 !== undefined) return { v: Math.round((((1 + f.y3 / 100) ** (1 / 3)) - 1) * 1000) / 10, years: 3 };
+  if (f.y12 !== null && f.y12 !== undefined) return { v: Math.round(f.y12 * 10) / 10, years: 1 };
+  return null;
 }
 
 // ---------- plain answers: the rules are fixed and shown in the app ("איך החלטנו") ----------
