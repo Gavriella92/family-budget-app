@@ -292,7 +292,7 @@ export function compareTracks(data, items) {
       const list = peers.filter((f) => f[k] !== null && f[k] !== undefined && (k !== 'm1' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
       if (list.length < 2) continue;
       const at = list.findIndex((f) => f.id === me.id);
-      raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 7).map((f) => ({ id: f.id, name: f.name, v: f[k] })) };
+      raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 7).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f[k] })) };
     }
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),

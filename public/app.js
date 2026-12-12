@@ -706,11 +706,20 @@ async function screenCompare() {
     const nm = (f) => (f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name)));
     const one = (k) => {
       const r = R[k];
-      const list = r.top.some((f) => f.id === g.me.id) || r.mine === null || r.mine === undefined ? r.top : [...r.top.slice(0, 6), { id: g.me.id, name: g.me.name, v: r.mine }];
+      const meFull = { ...g.me, ...g.mine };
+      const list = r.top.some((f) => f.id === g.me.id) || r.mine === null || r.mine === undefined ? r.top : [...r.top.slice(0, 6), { ...meFull, v: r.mine }];
       const max = Math.max(...list.map((f) => Math.abs(f.v)), 0.1);
-      return `<div data-best="${k}" ${k === (R[g.sortKey] ? g.sortKey : keys[0][0]) ? '' : 'hidden'}><div class="race">${list.map((f) => `<div class="rrow ${f.id === g.me.id ? 'me' : ''}">
+      // each row opens the track: who it is, what it holds, its numbers and months, against yours
+      return `<div data-best="${k}" ${k === (R[g.sortKey] ? g.sortKey : keys[0][0]) ? '' : 'hidden'}><div class="race">${list.map((f) => {
+        const mine = f.id === g.me.id;
+        const d = mine ? { ...meFull, ...f } : f;
+        return `<details class="rdet"><summary class="rrow ${mine ? 'me' : ''}">
           <span class="rname">${nm(f)}</span><span class="rbar"><i class="${f.v < 0 ? 'neg' : ''}" style="width:${Math.max(4, (Math.abs(f.v) / max) * 100).toFixed(0)}%"></i></span>
-          <b class="num">${pct(f.v, dg(k))}</b></div>`).join('')}</div>
+          <b class="num">${pct(f.v, dg(k))}</b><span class="chev small">‹</span></summary>
+          <div class="mt-body"><div style="font-weight:700;font-size:14px">${esc(shortName(d.name))}</div><div class="muted" style="font-size:12.5px">${esc(coName(d.company))}${d.sub ? ` · ${esc(d.sub)}` : ''}</div>
+            ${profileBar(d.profile)}${stats(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}</div></details>`;
+      }).join('')}</div>
+      <div class="muted" style="font-size:12px;margin:2px 0 6px">לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם</div>
         ${k === g.sortKey && verdictLine ? verdictLine : r.place ? `<div class="tc-stand">מקום ${r.place} מתוך ${r.of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : ''}</div>` : ''}</div>`;
     };
     const on = R[g.sortKey] ? g.sortKey : keys[0][0];
@@ -824,7 +833,7 @@ async function screenCompare() {
       ${pcList(g.mine)}
       <div class="tc-sec">מול ${g.peers} מסלולים דומים <small>${g.similarBy === 'mix' ? 'לפי מה שהם מחזיקים (אחוז מניות וחו״ל), בכל החברות – גם אם קוראים להם אחרת' : `מסוג ${esc(g.peerKind)}, בכל החברות`}</small></div>
       ${racePeriods(g, idx, stand || money ? `<div class="tc-stand">${stand}${stand && money ? ' · ' : ''}${money}</div>` : '')}
-      ${similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f, '', g)).join('')}` : ''}
+      ${g.raceBy && Object.keys(g.raceBy).length ? '' : similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f, '', g)).join('')}` : ''}
       ${monthTop(g, idx)}
       ${g.others?.length ? `<div class="tc-sec">דרכים אחרות להשקיע <small>הטוב ביותר ביחס לסיכון בכל סוג – להשוואה, לא המלצה</small></div>${g.others.map((o) => alt(o.best, o.title, g)).join('')}` : ''}
       <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
