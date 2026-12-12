@@ -1521,3 +1521,16 @@ test('a pending line is settled by the card company\'s shop code: other name, a 
   const rows = (await pool.query(`SELECT status, excluded FROM transactions WHERE account_number='5394'`)).rows;
   assert.deepEqual(rows, [{ status: 'completed', excluded: false }]);
 });
+
+test('compare: similar tracks by what they hold, whatever their name; pros and cons from the numbers', async () => {
+  const { similarTracks, prosCons, profileOf } = await import('../src/mof.js');
+  const f = (id, name, stock, foreign, extra = {}) => ({ id, name, stock, foreign, fx: 20, y3: 30, y5: 60, avg5: 10, sharpe: 1, fee: 0.5, ...extra });
+  const me = f('1', 'כלל השתלמות מניות סחיר', 92, 28);
+  const all = [me, f('2', 'מור השתלמות מניות', 90, 30), f('3', 'אלטשולר השתלמות מסלול מנייתי', 95, 35), f('4', 'הראל השתלמות מניות חו"ל', 95, 85), f('5', 'מגדל השתלמות כללי', 45, 40)];
+  assert.deepEqual(similarTracks(all, me).map((x) => x.id), ['1', '2', '3']); // "מנייתי" counts, "מניות חו"ל" doesn't
+  const pc = prosCons(me, all);
+  assert.ok(pc.pros.some((t) => /מניות/.test(t)));
+  assert.ok(pc.cons.some((t) => /מרוכז בישראל/.test(t)));
+  assert.equal(profileOf({ name: 'השתלמות עוקב S&P 500', key: 'sp500' }).guessed, true);
+  assert.equal(similarTracks(all, { id: 'x', name: 'בלי נתונים' }), null);
+});

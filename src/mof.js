@@ -31,7 +31,9 @@ async function fetchAll(resource, filters = null) {
   const keep = ['FUND_ID', 'FUND_NAME', 'FUND_CLASSIFICATION', 'MANAGING_CORPORATION', 'PARENT_COMPANY_NAME', 'REPORT_PERIOD',
     'SPECIALIZATION', 'SUB_SPECIALIZATION', 'TOTAL_ASSETS', 'MONTHLY_YIELD', 'YEAR_TO_DATE_YIELD', 'YIELD_TRAILING_3_YRS',
     'YIELD_TRAILING_5_YRS', 'AVG_ANNUAL_YIELD_TRAILING_3YRS', 'AVG_ANNUAL_YIELD_TRAILING_5YRS', 'STANDARD_DEVIATION',
-    'SHARPE_RATIO', 'AVG_ANNUAL_MANAGEMENT_FEE', 'AVG_DEPOSIT_FEE'];
+    'SHARPE_RATIO', 'AVG_ANNUAL_MANAGEMENT_FEE', 'AVG_DEPOSIT_FEE',
+    // what the track holds (when the ministry gives it): % in shares, % abroad, % in foreign currency, % liquid
+    'STOCK_MARKET_EXPOSURE', 'FOREIGN_EXPOSURE', 'FOREIGN_CURRENCY_EXPOSURE', 'LIQUID_ASSETS_PERCENT', 'ALPHA'];
   const rows = [];
   // the server may give fewer rows than asked for – go by what came and by the total
   for (let offset = 0, pages = 0; pages < 400; pages++) {
@@ -48,10 +50,10 @@ async function fetchAll(resource, filters = null) {
 export async function mofData({ fresh = false } = {}) {
   try {
     const c = JSON.parse(fs.readFileSync(CACHE, 'utf8'));
-    if (!fresh && Date.now() - c.at < DAY && c.gemel?.length) return c;
+    if (!fresh && Date.now() - c.at < DAY && c.gemel?.length && c.v === 2) return c;
   } catch { /* none yet */ }
   const [gemel, pension] = await Promise.all([fetchAll(RESOURCES.gemel), fetchAll(RESOURCES.pension)]);
-  const c = { at: Date.now(), gemel, pension };
+  const c = { at: Date.now(), v: 2, gemel, pension };
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(CACHE, JSON.stringify(c)); } catch { /* read-only: fine */ }
   return c;
 }
@@ -95,6 +97,8 @@ export function fundsOf(rows) {
       sd: n(last.STANDARD_DEVIATION), sharpe: n(last.SHARPE_RATIO),
       fee: n(last.AVG_ANNUAL_MANAGEMENT_FEE), depositFee: n(last.AVG_DEPOSIT_FEE),
       key: trackKey(last.FUND_NAME, last.SUB_SPECIALIZATION),
+      stock: n(last.STOCK_MARKET_EXPOSURE), foreign: n(last.FOREIGN_EXPOSURE), fx: n(last.FOREIGN_CURRENCY_EXPOSURE),
+      liquid: n(last.LIQUID_ASSETS_PERCENT), alpha: n(last.ALPHA),
     });
   }
   return { funds: out, latest: latestAll };
@@ -118,6 +122,69 @@ export function findPension(funds, track) {
     if (!best || score > best.score) best = { f, score };
   }
   return best && best.score >= Math.min(2, want.length) ? best.f : null;
+}
+
+/**
+ * What a track holds: the ministry's numbers when there are, else a guess from its name (marked).
+ * → { stock, foreign, fx, guessed }
+ */
+export function profileOf(f) {
+  if (f.stock !== null && f.stock !== undefined && f.foreign !== null && f.foreign !== undefined) {
+    return { stock: f.stock, foreign: f.foreign, fx: f.fx ?? null, guessed: false };
+  }
+  const t = `${f.sub || ''} ${f.name || ''}`;
+  if (f.key === 'sp500') return { stock: 98, foreign: 98, fx: null, guessed: true };
+  if (/אג"?ח|כספי|שקלי/.test(t) && !/מניות/.test(t)) return { stock: /עד\s*\d+/.test(t) ? 20 : 3, foreign: 15, fx: null, guessed: true };
+  if (/מניות/.test(t) && !/עד\s*\d+%?\s*מניות/.test(t)) return { stock: 85, foreign: /חו"?ל|עולמי|גלובל|ארה"?ב/.test(t) ? 90 : null, fx: null, guessed: true };
+  if (/כללי|הלכה|לבני|גיל/.test(t)) return { stock: 45, foreign: 45, fx: null, guessed: true };
+  return { stock: null, foreign: null, fx: null, guessed: true };
+}
+
+/** Tracks that invest like this one – by what they hold (shares %, abroad %), whatever their name */
+export function similarTracks(all, me) {
+  const pm = profileOf(me);
+  if (pm.guessed || pm.stock === null) return null; // no numbers: the caller compares by kind of name
+  return all.filter((f) => {
+    const pf = profileOf(f);
+    if (pf.guessed || pf.stock === null) return false;
+    return Math.abs(pf.stock - pm.stock) <= 12 && Math.abs(pf.foreign - pm.foreign) <= 15
+      && (pm.fx === null || pf.fx === null || Math.abs(pf.fx - pm.fx) <= 20);
+  });
+}
+
+/**
+ * Pros and cons of a track, in words, from its numbers: what it holds, how much it jumps, how it did,
+ * its fees – each against the tracks it is compared with. → { pros: [], cons: [] }
+ */
+export function prosCons(f, peers) {
+  const pros = []; const cons = [];
+  const pf = profileOf(f);
+  const est = pf.guessed ? ' (לפי השם)' : '';
+  if (pf.stock !== null) {
+    if (pf.stock >= 70) { pros.push(`רוב הכסף במניות (${Math.round(pf.stock)}%${est}) – לאורך שנים בדרך כלל מרוויח יותר`); cons.push('תנודתי: בשנה רעה יכול לרדת בעשרות אחוזים'); }
+    else if (pf.stock >= 35) { pros.push(`מאוזן – ${Math.round(pf.stock)}% מניות${est}, השאר אג״ח ונכסים יציבים יותר`); cons.push('בשנים טובות בבורסה מרוויח פחות ממסלול מניות'); }
+    else { pros.push(`יציב – רק ${Math.round(pf.stock)}% מניות${est}`); cons.push('לאורך שנים בדרך כלל מרוויח פחות'); }
+  }
+  if (pf.foreign !== null) {
+    if (pf.foreign >= 60) pros.push(`פיזור עולמי – ${Math.round(pf.foreign)}% בחו״ל${est}`);
+    else if (pf.foreign < 35) cons.push(`מרוכז בישראל – רק ${Math.round(pf.foreign)}% בחו״ל${est}, פחות פיזור`);
+  }
+  if (pf.fx !== null && pf.fx >= 40) cons.push(`חשוף לשער הדולר (${Math.round(pf.fx)}% מט״ח) – כשהשקל מתחזק, זה מוריד`);
+  const rank = (k, hiGood = true) => {
+    const v = peers.map((x) => x[k]).filter((x) => x !== null && x !== undefined).sort((a, b) => (hiGood ? b - a : a - b));
+    if (f[k] === null || f[k] === undefined || v.length < 4) return null;
+    const i = v.indexOf(f[k]);
+    return i < v.length / 3 ? 'top' : i >= (2 * v.length) / 3 ? 'bottom' : 'mid';
+  };
+  const r5 = rank('avg5') || rank('y5'); const r3 = rank('y3');
+  if (r5 === 'top') pros.push('בין המרוויחים ב־5 השנים האחרונות'); else if (r5 === 'bottom') cons.push('בין המרוויחים הפחות טובים ב־5 השנים האחרונות');
+  else if (r3 === 'top') pros.push('בין המרוויחים ב־3 השנים האחרונות'); else if (r3 === 'bottom') cons.push('מפגר ב־3 השנים האחרונות');
+  const rs = rank('sharpe');
+  if (rs === 'top') pros.push('תשואה טובה ביחס לתנודות (שארפ גבוה)'); else if (rs === 'bottom') cons.push('הרבה תנודות ביחס לתשואה (שארפ נמוך)');
+  const rf = rank('fee', false);
+  if (rf === 'top') pros.push(`דמי ניהול נמוכים (${f.fee}%)`); else if (rf === 'bottom') cons.push(`דמי ניהול גבוהים יחסית (${f.fee}%)`);
+  if (f.y5 === null && f.y3 === null) cons.push('מסלול חדש – אין עדיין היסטוריה של 3 שנים');
+  return { pros, cons };
 }
 
 const rankBy = (list, k, me) => {
@@ -150,14 +217,32 @@ export function compareTracks(data, items) {
     const { me, src } = gr;
     if (!me) { out.push({ found: false, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: gr.balance }); continue; }
     const all = [...src.funds.values()].filter((f) => f.active && f.classification === me.classification);
-    const peers = all.filter((f) => (me.sub && !gr.isPension ? f.sub === me.sub : f.key && f.key === me.key));
+    // the same kind of track: by what it holds (shares, abroad) when the ministry gives it – names differ between companies
+    const byMix = similarTracks(all, me);
+    const peers = byMix && byMix.length >= 4 ? byMix : all.filter((f) => (me.sub && !gr.isPension ? f.sub === me.sub : f.key && f.key === me.key));
     const sortKey = ['y5', 'y3', 'y12'].find((k) => me[k] !== null && peers.filter((f) => f[k] !== null).length >= 3) || 'y12';
     const leaders = peers.filter((f) => f[sortKey] !== null).sort((a, b) => b[sortKey] - a[sortKey]).slice(0, 8);
     // S&P 500 tracks are mostly new: they count with whatever they have (5 / 3 years, else 12 months)
     const sp = me.key === 'sp500' ? [] : all.filter((f) => f.key === 'sp500' && (f[sortKey] !== null || f.y12 !== null))
       .sort((a, b) => (b[sortKey] !== null) - (a[sortKey] !== null) || (b[sortKey] ?? b.y12) - (a[sortKey] ?? a.y12)).slice(0, 5);
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
-    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets });
+    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
+      profile: profileOf(f), ...prosCons(f, peers) });
+    // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
+    const kinds = [
+      ['sp500', 'עוקב S&P 500', (f) => f.key === 'sp500'],
+      ['world', 'מניות בעיקר בחו״ל', (f) => { const q = profileOf(f); return !q.guessed && q.stock >= 70 && q.foreign >= 60 && f.key !== 'sp500'; }],
+      ['israel', 'מניות בעיקר בישראל', (f) => { const q = profileOf(f); return !q.guessed && q.stock >= 70 && q.foreign < 40; }],
+      ['balanced', 'כללי / מאוזן', (f) => { const q = profileOf(f); return q.stock !== null && q.stock >= 30 && q.stock < 60; }],
+      ['safe', 'סולידי (מעט מניות)', (f) => { const q = profileOf(f); return q.stock !== null && q.stock < 25; }],
+    ];
+    const myIds = new Set(peers.map((f) => f.id));
+    const others = kinds.map(([id, title, test]) => {
+      const list = all.filter((f) => test(f) && !myIds.has(f.id) && f.id !== me.id && (f.y3 !== null || f.y12 !== null));
+      if (!list.length) return null;
+      const best = list.sort((a, b) => ((b.sharpe ?? -9) - (a.sharpe ?? -9)) || ((b.avg5 ?? b.y3 ?? -99) - (a.avg5 ?? a.y3 ?? -99)))[0];
+      return { kind: id, title, count: list.length, best: { ...pick(best), ...prosCons(best, list) } };
+    }).filter(Boolean);
     const verdict = trackVerdict({ me, peers, sortKey, balance: gr.balance, myFee: gr.myFee, peersFee: feeAvg(peers, 'fee'), isPension: gr.isPension });
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
@@ -165,7 +250,8 @@ export function compareTracks(data, items) {
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
-      leaders: leaders.map(pick), sp500: sp.map(pick),
+      leaders: leaders.map(pick), sp500: sp.map(pick), others,
+      mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null },
     });
   }

@@ -698,37 +698,58 @@ async function screenCompare() {
   // ---- a track, in plain words ----
   const race = (g) => {
     const k = g.sortKey;
-    const list = (g.leaders.some((f) => f.id === g.me.id) ? g.leaders : [...g.leaders, g.me]).filter((f) => f[k] !== null).slice(0, 7);
+    // the leaders – and always the family's own, even when it is far down
+    const top = g.leaders.filter((f) => f[k] !== null);
+    const list = top.slice(0, 7).some((f) => f.id === g.me.id) ? top.slice(0, 7) : [...top.filter((f) => f.id !== g.me.id).slice(0, 6), g.me].filter((f) => f[k] !== null);
     const max = Math.max(...list.map((f) => f[k]), 1);
     return `<div class="race">${list.map((f) => `<div class="rrow ${f.id === g.me.id ? 'me' : ''}">
         <span class="rname">${f.id === g.me.id ? 'אתם' : esc(shortName(f.name).replace(/(^|\s)(פנסיה|השתלמות|מקיפה|כללית|משלימה|מניות|סחיר|מסלול|גמל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || shortName(f.name))}</span>
         <span class="rbar"><i style="width:${Math.max(4, (Math.max(0, f[k]) / max) * 100).toFixed(0)}%"></i></span>
         <b class="num">${pct(f[k], k === 'y12' ? 1 : 0)}</b></div>`).join('')}</div>`;
   };
+  // ---- a track: what it holds, its numbers, pros and cons, the similar ones and other ways ----
+  const profileBar = (pr) => {
+    if (!pr || pr.stock === null) return '';
+    const row = (lbl, v, cls) => (v === null || v === undefined ? '' : `<div class="pf-row"><span>${lbl}</span><span class="pf-bar"><i class="${cls}" style="width:${Math.max(2, Math.min(100, v)).toFixed(0)}%"></i></span><b class="num">${Math.round(v)}%</b></div>`);
+    return `<div class="pf">${row('מניות', pr.stock, 's')}${row('בחו״ל', pr.foreign, 'f')}${row('במט״ח', pr.fx, 'x')}
+      ${pr.guessed ? '<div class="pf-note">≈ הערכה לפי שם המסלול – משרד האוצר לא פרסם את התמהיל</div>' : ''}</div>`;
+  };
+  const stat = (lbl, v, extra = '') => `<div class="st"><small>${lbl}</small><b class="num ${typeof v === 'number' ? (v >= 0 ? 'pos' : 'neg') : ''}">${typeof v === 'number' ? pct(v, Math.abs(v) < 10 ? 1 : 0) : v}</b>${extra}</div>`;
+  const stats = (f) => `<div class="tc-stats">
+      ${stat('12 חודשים', f.y12 ?? '—')}${stat('3 שנים', f.y3 ?? '—')}${stat('5 שנים', f.y5 ?? '—')}
+      ${stat('דמי ניהול', f.fee !== null && f.fee !== undefined ? `${f.fee}%` : '—')}${stat('תנודתיות', f.sd !== null && f.sd !== undefined ? `${f.sd}` : '—')}</div>`;
+  const pcList = (x) => (x && (x.pros?.length || x.cons?.length) ? `<div class="pc">
+      ${(x.pros || []).map((t) => `<div class="pc-i pro">✓ ${esc(t)}</div>`).join('')}
+      ${(x.cons || []).map((t) => `<div class="pc-i con">! ${esc(t)}</div>`).join('')}</div>` : '');
+  const alt = (f, title = '') => `<details class="alt">
+      <summary><div class="alt-h"><span><b>${esc(shortName(f.name))}</b><small>${esc(String(f.company || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim())}${title ? ` · ${esc(title)}` : ''}</small></span>
+        <span class="alt-n"><b class="num ${(f.avg5 ?? f.y3 ?? f.y12 ?? 0) >= 0 ? 'pos' : 'neg'}">${f.avg5 !== null && f.avg5 !== undefined ? `${pct(f.avg5, 1)}<small>לשנה · 5 ש׳</small>` : f.y3 !== null && f.y3 !== undefined ? `${pct(f.y3, 0)}<small>3 שנים</small>` : `${pct(f.y12, 1)}<small>12 ח׳</small>`}</b></span></div></summary>
+      ${profileBar(f.profile)}${stats(f)}${pcList(f)}</details>`;
   const card = (g, idx) => {
     const t = g.verdict;
-    const earn = t.perYear !== null
-      ? `${t.earning ? 'מרוויח 👍' : 'מפסיד 👎'} – בממוצע <b>${pct(t.perYear)}</b> בשנה ${inYrs(t.period)}`
-      : `${inYrs(1)}: <b>${pct(g.me.y12)}</b>`;
-    const stand = t.third === 'top' ? `בין הטובים 🥇 – מקום ${t.place} מתוך ${t.of}` : t.third === 'middle' ? `באמצע – מקום ${t.place} מתוך ${t.of}` : t.third === 'bottom' ? `בתחתית – מקום ${t.place} מתוך ${t.of}` : '—';
+    const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר', 'מפגר לאורך זמן מול מסלולים דומים']
+      : t.move === 'check' ? ['warn', 'לא דחוף', t.third === 'bottom' ? 'בתחתית כרגע – שווה לעקוב' : 'דמי הניהול גבוהים – שווה לבקש הנחה']
+        : t.move === 'early' ? ['muted', 'מוקדם לשפוט', 'מסלול חדש, אין עדיין 3 שנים'] : ['good', 'אין סיבה לעבור', 'לא מפגר מול מסלולים דומים'];
+    const stand = t.third === 'top' ? `🥇 בין הטובים – מקום ${t.place} מתוך ${t.of}` : t.third === 'middle' ? `באמצע – מקום ${t.place} מתוך ${t.of}` : t.third === 'bottom' ? `בתחתית – מקום ${t.place} מתוך ${t.of}` : '';
     const leaderName = g.leaders[0] && g.leaders[0].id !== g.me.id ? shortName(g.leaders[0].name) : null;
-    const money = t.money > 0 && leaderName ? `אם הכסף היה אצל ${esc(leaderName)} ${inYrs(t.period)} – בערך <b>${ils(t.money)}</b> יותר היום` : t.place === 1 ? 'אתם המובילים 🎉' : '—';
-    const move = t.move === 'yes' ? '🔴 כן, שווה לשקול מעבר – מפגר לאורך זמן'
-      : t.move === 'check' ? `🟡 לא דחוף. ${t.third === 'bottom' ? 'בתחתית כרגע – שווה לעקוב' : 'דמי הניהול גבוהים – שווה לבקש הנחה'}`
-        : t.move === 'early' ? '⚪ מוקדם לשפוט – מסלול חדש, אין עדיין 3 שנים' : '🟢 לא – אין סיבה לעבור';
-    const fee = t.feeRef === null ? '—' : `${feeTxt(t.feeRef)} ${t.fees === 'good' ? '– נמוכים 👍' : t.fees === 'high' ? `– גבוהים (הממוצע ${feeTxt(t.peersFee)})` : `– סבירים (הממוצע ${feeTxt(t.peersFee)})`}${g.fees.mineYearly ? ` · כ־${ils(g.fees.mineYearly)} בשנה` : ''}`;
+    const money = t.money > 0 && leaderName ? `אם הכסף היה אצל ${esc(leaderName)} ${inYrs(t.period)} – בערך <b>${ils(t.money)}</b> יותר היום.` : t.place === 1 ? 'אתם המובילים בקבוצה 🎉' : '';
+    const meFull = { ...g.me, ...g.mine };
+    const similar = g.leaders.filter((f) => f.id !== g.me.id).slice(0, 6);
     return `<div class="card tcard" id="t${idx}">
-      <div class="ttitle">${name(g)}</div>
-      <div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}</div>
-      <div class="sav-title">${inYrs(t.period)}, מול מסלולי ${esc(g.peerKind)} אחרים</div>
+      <div class="tc-head">
+        <div><div class="ttitle">${name(g)}</div><div class="muted tsub">${esc(g.holders.join(', '))} · ${ils(g.balance)}</div></div>
+        ${chip(move[0], move[1])}
+      </div>
+      <div class="tc-why muted">${move[2]}</div>
+      <div class="tc-sec">מה יש במסלול</div>
+      ${profileBar(g.mine?.profile)}
+      ${stats(g.me)}
+      ${pcList(g.mine)}
+      <div class="tc-sec">מול ${g.peers} מסלולים דומים <small>${g.similarBy === 'mix' ? 'לפי מה שהם מחזיקים (אחוז מניות וחו״ל), בכל החברות – גם אם קוראים להם אחרת' : `מסוג ${esc(g.peerKind)}, בכל החברות`}</small></div>
       ${race(g)}
-      <dl class="tqa">
-        <dt>מרוויח או מפסיד?</dt><dd>${earn}</dd>
-        <dt>איך זה מול אחרים?</dt><dd>${stand}</dd>
-        <dt>כמה זה בכסף?</dt><dd>${money}</dd>
-        <dt>להעביר?</dt><dd>${move}</dd>
-        <dt>דמי ניהול?</dt><dd>${fee}</dd>
-      </dl>
+      ${stand || money ? `<div class="tc-stand">${stand}${stand && money ? ' · ' : ''}${money}</div>` : ''}
+      ${similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f)).join('')}` : ''}
+      ${g.others?.length ? `<div class="tc-sec">דרכים אחרות להשקיע <small>הטוב ביותר ביחס לסיכון בכל סוג – להשוואה, לא המלצה</small></div>${g.others.map((o) => alt(o.best, o.title)).join('')}` : ''}
       <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
     </div>`;
   };
@@ -774,7 +795,10 @@ async function screenCompare() {
     <details class="card tcard how"><summary><b>איך החלטנו?</b> ‹</summary>
       <ul>
         <li><b>מרוויח או מפסיד</b> – התשואה הממוצעת לשנה בתקופה הארוכה ביותר שיש (5 שנים, אחרת 3).</li>
-        <li><b>מול אחרים</b> – מול כל המסלולים מאותו סוג (למשל מניות מול מניות) בכל החברות, לפי משרד האוצר. שליש עליון / אמצע / שליש תחתון.</li>
+        <li><b>מסלולים דומים</b> – לפי מה שהמסלול מחזיק: אחוז המניות ואחוז ההשקעות בחו״ל (עד 12 ו־15 נקודות הפרש), בכל החברות ולא לפי השם – כי לאותו סוג מסלול קוראים אחרת בכל חברה. כשמשרד האוצר לא מפרסם את התמהיל – לפי סוג המסלול בשמו.</li>
+        <li><b>מול אחרים</b> – שליש עליון / אמצע / שליש תחתון בקבוצת הדומים.</li>
+        <li><b>יתרונות וחסרונות</b> – מחושבים מהמספרים: אחוז מניות (צמיחה מול תנודתיות), אחוז חו״ל (פיזור), מט״ח (שער הדולר), המקום בתשואה ל־3 ו־5 שנים, שארפ (תשואה ביחס לתנודות) ודמי ניהול – מול המסלולים הדומים.</li>
+        <li><b>דרכים אחרות להשקיע</b> – בכל סוג (S&amp;P 500, מניות חו״ל, מניות ישראל, מאוזן, סולידי) המסלול עם התשואה הטובה ביחס לסיכון. להשוואה בלבד.</li>
         <li><b>להעביר "כן"</b> – רק אם המסלול בשליש התחתון גם ב־3 וגם ב־5 שנים, ומפגר ביותר מ־10% אחרי האמצע ב־5 שנים (או שגם דמי הניהול גבוהים). שנה אחת רעה לא מספיקה.</li>
         <li><b>דמי ניהול</b> – מה שאתם משלמים (לפי כלל) מול הממוצע של מסלולים דומים.</li>
         <li><b>משכנתא</b> – התשואה הממוצעת של הקרנות מול הריבית. "להשאיר" רק בפער של 2% ומעלה, כי הריבית ודאית והתשואה לא.</li>
