@@ -923,3 +923,5 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .bill-lines .vs { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .bill-lines .vs small { font-size: 11.5px; color: var(--muted); }
 .bill-lines .vs .pos { color: var(--green); } .bill-lines .vs .neg { color: var(--red); }
+.best-seg { margin: 6px 0 10px; }
+.best-seg button { font-size: 13.5px; padding: 8px 4px; }

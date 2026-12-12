@@ -1453,6 +1453,9 @@ test('Ministry data: track kinds, 12 months from monthly returns, a pension foun
   assert.deepEqual(s.month.company.map((f) => f.id), ['1350']);
   assert.equal(s.month.all[2].mine, true);
   assert.deepEqual([s.month.place, s.month.of, s.month.placeCompany, s.month.ofCompany], [3, 4, 1, 1]);
+  // the same over 12 months / 5 years: by those returns
+  assert.deepEqual(s.best.y5.all.map((f) => f.id), ['2001', '1350', '2002']);
+  assert.equal(s.best.y5.place, 2);
 });
 
 test('plain answers: move only when behind for long, fees, the company, the mortgage', async () => {
