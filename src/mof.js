@@ -286,13 +286,21 @@ export function compareTracks(data, items) {
       };
     }
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };
+    // the similar tracks, ranked by each period (the family picks: the month, 12 months, 3 or 5 years)
+    const raceBy = {};
+    for (const k of ['m1', 'y12', 'y3', 'y5']) {
+      const list = peers.filter((f) => f[k] !== null && f[k] !== undefined && (k !== 'm1' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
+      if (list.length < 2) continue;
+      const at = list.findIndex((f) => f.id === me.id);
+      raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 7).map((f) => ({ id: f.id, name: f.name, v: f[k] })) };
+    }
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
       me: { ...pick(me), ytd: me.ytd, classification: me.classification, sub: me.sub, key: me.key, period: me.period },
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
-      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best,
+      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy,
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
         peersLow: feeLow(peers, 'fee'), peersDepositLow: gr.isPension ? feeLow(peers, 'depositFee') : null, fundDeposit: me.depositFee, yearly: Math.round(gr.yearly) },

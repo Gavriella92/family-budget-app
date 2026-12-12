@@ -926,3 +926,4 @@ table.cmp tr.me td { background: #eef1fb; font-weight: 700; }
 .best-seg { margin: 6px 0 10px; }
 .best-seg button { font-size: 13.5px; padding: 8px 4px; }
 .spark span.ny { border-right: 1.5px dashed var(--muted); padding-right: 2px; }
+.race .rbar i.neg { background: var(--red); }
