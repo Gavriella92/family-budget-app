@@ -1263,7 +1263,9 @@ async function api(req, res, url, user) {
     const devices = (await pool.query('SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id=$1', [user.id])).rows[0].n;
     const labels = Object.fromEntries((await configuredProviders(pool)).map((c) => [c.id, c.label]));
     for (const r of rows) r.label = labels[r.provider] || null;
-    return send(res, 200, { providers: rows, running, myDevices: devices, syncTimes: (await getSyncTimes(pool)).join(',') });
+    // only accounts that are still connected – a removed one's old runs don't count
+    const connected = rows.filter((r) => r.provider in labels);
+    return send(res, 200, { providers: connected, running, myDevices: devices, syncTimes: (await getSyncTimes(pool)).join(',') });
   }
 
   if (p === '/api/sync-times' && m === 'PUT') {
