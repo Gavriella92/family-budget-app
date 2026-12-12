@@ -725,6 +725,23 @@ async function screenCompare() {
       <summary><div class="alt-h"><span><b>${esc(shortName(f.name))}</b><small>${esc(String(f.company || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim())}${title ? ` · ${esc(title)}` : ''}</small></span>
         <span class="alt-n"><b class="num ${(f.avg5 ?? f.y3 ?? f.y12 ?? 0) >= 0 ? 'pos' : 'neg'}">${f.avg5 !== null && f.avg5 !== undefined ? `${pct(f.avg5, 1)}<small>לשנה · 5 ש׳</small>` : f.y3 !== null && f.y3 !== undefined ? `${pct(f.y3, 0)}<small>3 שנים</small>` : `${pct(f.y12, 1)}<small>12 ח׳</small>`}</b></span></div></summary>
       ${profileBar(f.profile)}${stats(f)}${pcList(f)}</details>`;
+  // ---- the last month: who earned the most, in this company and in all of them (same kind of fund) ----
+  const coName = (c) => String(c || '').replace(/\s*(בע"?מ|פנסיה וגמל|גמל ופנסיה|חברה לניהול.*)$/g, '').trim();
+  const monthTop = (g) => {
+    const m = g.month;
+    if (!m || (!m.company.length && !m.all.length)) return '';
+    const per = String(m.period || '');
+    const label = per.length === 6 ? monthLabel(`${per.slice(0, 4)}-${per.slice(4)}`) : '';
+    const row = (f, i, showCo) => `<div class="mt-row ${f.mine ? 'me' : ''}"><span class="mt-i">${['🥇', '🥈', '🥉'][i]}</span>
+        <span class="mt-n"><b>${f.mine ? 'המסלול שלכם' : esc(shortName(f.name))}</b>${showCo ? `<small>${esc(coName(f.company))}</small>` : ''}<small>12 חודשים ${pct(f.y12)} · 3 שנים ${pct(f.y3, 0)}</small></span>
+        <b class="num ${f.m1 >= 0 ? 'pos' : 'neg'}">${pct(f.m1)}</b></div>`;
+    const mine = m.mine === null ? '' : `<div class="tc-stand">המסלול שלכם: <b class="num">${pct(m.mine)}</b> בחודש · מקום ${m.placeCompany} מתוך ${m.ofCompany} ב${esc(coName(g.me.company))} · מקום ${m.place} מתוך ${m.of} בכל החברות</div>`;
+    return `<div class="tc-sec">🏆 הכי הרוויחו ב${label} <small>מסלולי ${esc(g.me.classification || 'אותו סוג קרן')} בלבד</small></div>
+      ${mine}
+      <div class="tc-sub">ב${esc(coName(g.me.company))}</div><div class="mtop">${m.company.map((f, i) => row(f, i, false)).join('')}</div>
+      <div class="tc-sub">בכל החברות</div><div class="mtop">${m.all.map((f, i) => row(f, i, true)).join('')}</div>
+      <div class="muted cmp-fee">חודש אחד הוא בעיקר מזל של השוק – מי שהוביל החודש יכול להיות בתחתית בחודש הבא. כדי להחליט על מעבר מסתכלים על 3–5 שנים (למעלה), לא על חודש.</div>`;
+  };
   const card = (g, idx) => {
     const t = g.verdict;
     const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר', 'מפגר לאורך זמן מול מסלולים דומים']
@@ -749,6 +766,7 @@ async function screenCompare() {
       ${race(g)}
       ${stand || money ? `<div class="tc-stand">${stand}${stand && money ? ' · ' : ''}${money}</div>` : ''}
       ${similar.length ? `<div class="tc-sub">המובילים בקבוצה – לחיצה ליתרונות וחסרונות</div>${similar.map((f) => alt(f)).join('')}` : ''}
+      ${monthTop(g)}
       ${g.others?.length ? `<div class="tc-sec">דרכים אחרות להשקיע <small>הטוב ביותר ביחס לסיכון בכל סוג – להשוואה, לא המלצה</small></div>${g.others.map((o) => alt(o.best, o.title)).join('')}` : ''}
       <details class="tmore"><summary>לכל המספרים ‹</summary>${detailsTable(g)}</details>
     </div>`;

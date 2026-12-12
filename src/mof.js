@@ -99,7 +99,7 @@ export function fundsOf(rows) {
       id, name: cleanName(last.FUND_NAME), classification: last.FUND_CLASSIFICATION, company: last.MANAGING_CORPORATION,
       parent: last.PARENT_COMPANY_NAME || null, sub: last.SUB_SPECIALIZATION || null,
       period: Number(last.REPORT_PERIOD), active: Number(last.REPORT_PERIOD) === latestAll,
-      assets: n(last.TOTAL_ASSETS), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
+      assets: n(last.TOTAL_ASSETS), m1: n(last.MONTHLY_YIELD), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
       y3: n(last.YIELD_TRAILING_3_YRS), y5: n(last.YIELD_TRAILING_5_YRS),
       avg3: n(last.AVG_ANNUAL_YIELD_TRAILING_3YRS), avg5: n(last.AVG_ANNUAL_YIELD_TRAILING_5YRS),
       sd: n(last.STANDARD_DEVIATION), sharpe: n(last.SHARPE_RATIO),
@@ -268,13 +268,25 @@ export function compareTracks(data, items) {
       return { kind: id, title, count: list.length, best: { ...pick(best), ...prosCons(best, list) } };
     }).filter(Boolean);
     const verdict = trackVerdict({ me, peers, sortKey, balance: gr.balance, myFee: gr.myFee, peersFee: feeAvg(peers, 'fee'), isPension: gr.isPension });
+    // the last month: the 3 tracks of the same kind of fund (study fund, pension…) that earned the most –
+    // in the family's company, and in all the companies
+    const monthPool = all.filter((f) => f.m1 !== null && f.period === me.period);
+    const monthPick = (f) => ({ id: f.id, name: f.name, company: f.company, m1: f.m1, ytd: f.ytd, y12: f.y12, y3: f.y3, fee: f.fee, mine: f.id === me.id });
+    const byMonth = (list) => [...list].sort((a, b) => b.m1 - a.m1);
+    const sameCo = byMonth(monthPool.filter((f) => f.company === me.company));
+    const month = {
+      period: me.period, mine: me.m1, of: monthPool.length,
+      place: me.m1 === null ? null : byMonth(monthPool).findIndex((f) => f.id === me.id) + 1,
+      placeCompany: me.m1 === null ? null : sameCo.findIndex((f) => f.id === me.id) + 1, ofCompany: sameCo.length,
+      company: sameCo.slice(0, 3).map(monthPick), all: byMonth(monthPool).slice(0, 3).map(monthPick),
+    };
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
       me: { ...pick(me), ytd: me.ytd, classification: me.classification, sub: me.sub, key: me.key, period: me.period },
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
-      leaders: leaders.map(pick), sp500: sp.map(pick), others,
+      leaders: leaders.map(pick), sp500: sp.map(pick), others, month,
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
         peersLow: feeLow(peers, 'fee'), peersDepositLow: gr.isPension ? feeLow(peers, 'depositFee') : null, fundDeposit: me.depositFee, yearly: Math.round(gr.yearly) },

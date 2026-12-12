@@ -1446,6 +1446,11 @@ test('Ministry data: track kinds, 12 months from monthly returns, a pension foun
   assert.deepEqual(s.sp500.map((f) => f.id), ['2005']);
   assert.equal(s.fees.mineYearly, Math.round(261855 * 0.0026));
   assert.equal(c.groups.find((g) => g.kind === 'pension').me.id, '3');
+  // the last month: the same kind of fund only (not the provident fund, not the closed one)
+  assert.deepEqual(s.month.all.map((f) => [f.id, f.m1]), [['2005', 2.5], ['2001', 2], ['1350', 1]]);
+  assert.deepEqual(s.month.company.map((f) => f.id), ['1350']);
+  assert.equal(s.month.all[2].mine, true);
+  assert.deepEqual([s.month.place, s.month.of, s.month.placeCompany, s.month.ofCompany], [3, 4, 1, 1]);
 });
 
 test('plain answers: move only when behind for long, fees, the company, the mortgage', async () => {
