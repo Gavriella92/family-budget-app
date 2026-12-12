@@ -30,7 +30,7 @@ try {
       if (!p.months.length) { console.log(`  אין הפקדות מ־${heMonth(from)}${p.first ? ` (הראשונה ב־${heMonth(p.first)})` : ''}`); continue; }
       console.log(`  הפקדות מ־${heMonth(p.months[0].month)} עד ${heMonth(p.months.at(-1).month)} · ${live.length} חודשים עם הפקדה מתוך ${p.months.length}${p.kind === 'fund' && !p.bySalary ? ' · (לפי תאריך ההפקדה, לא חודש השכר)' : ''}`);
       if (p.first && p.first > from) console.log(`  ⓘ ההפקדה הראשונה בקרן הזו ב־${heMonth(p.first)} – מה שלפני כן היה כנראה בקרן אחרת`);
-      for (const t of p.transfers) console.log(`  ⓘ הועבר אליה כסף מקרן אחרת: ${t.date} · ${t.fund} · ${ils(t.sum)}`);
+      for (const t of p.transfers) console.log(`  ⓘ ${p.kind === 'pension' ? 'הועבר אליה כסף מקרן אחרת' : 'העברה'}: ${t.date} · ${t.fund} · ${ils(t.sum)}${t.month ? ` · על חודש ${heMonth(t.month)}` : ''}${t.employer || t.employee ? ` (עובד ${ils(t.employee)}, מעסיק ${ils(t.employer)})` : ''}`);
       const t = p.typical;
       if (t?.employerPerEmployee) console.log(`  בדרך כלל: על כל ₪1 שלך המעסיק מפקיד ${t.employerPerEmployee.toFixed(2)}${t.compPerEmployee > 0.2 ? ` ופיצויים ${t.compPerEmployee.toFixed(2)}` : ''}${t.employeePctOfSalary ? ` · אתה מפקיד ${t.employeePctOfSalary.toFixed(1)}% מהשכר` : ''}`);
       // by year: how many months, the sum

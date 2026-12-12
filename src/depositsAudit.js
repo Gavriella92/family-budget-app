@@ -46,13 +46,22 @@ function pensionRows(p) {
 
 /** A study / provident fund page → the deposit rows (by the month they came in, or the salary month when Clal gives it) */
 function fundRows(f) {
-  const out = []; const other = new Map();
+  const out = []; const other = new Map(); const transfers = [];
   for (const g of f?.TransactionsTab?.TransactionsList || []) {
     for (const r of g.TransactionsData?.GetFundTransPerYearList || []) {
       if (!r || typeof r !== 'object') continue;
       const d = String(r.TransactionDescription || '').trim();
       if (/^(total|סה"?כ)$/i.test(d)) continue;
-      if (!/הפקדה/.test(d)) { other.set(d, (other.get(d) || 0) + 1); continue; }
+      if (!/הפקדה/.test(d)) {
+        other.set(d, (other.get(d) || 0) + 1);
+        // money that came from / went to another fund (not a move between tracks): when, how much, for which month
+        if (/העברה/.test(d) && !/מסלול/.test(d)) {
+          const sm = pick(r, /salary|month|chodesh|period/i, /sum|amount/i);
+          transfers.push({ date: String(r.TransactionDate || '').trim().slice(0, 10), fund: d, sum: z(r.TotalSum), month: monthOf(sm?.[1]),
+            employee: z(r.TotalSumEmployee) + z(r.TotalSumSelfEmployed), employer: z(r.TotalSumEmployer) });
+        }
+        continue;
+      }
       const sm = pick(r, /salary|month|chodesh|period/i, /sum|amount/i);
       const paid = String(r.TransactionDate || '').trim();
       const sal = pick(r, /salary|maskoret|sachar|wage/i, /date|month|year|period/i);
@@ -63,7 +72,7 @@ function fundRows(f) {
       });
     }
   }
-  return { rows: out.filter((r) => r.month), other: [...other.entries()] };
+  return { rows: out.filter((r) => r.month), other: [...other.entries()], transfers };
 }
 
 /**
@@ -139,11 +148,11 @@ export function auditSnapshot(raw, opts = {}) {
     out.push({ name, kind: 'pension', first: rows.map((r) => r.month).sort()[0] || null, ...a, transfers, other: [], fields: Object.keys(p?.NDepositingList?.[0]?.TransactionsData?.DepositingPerMonthList?.[0] || {}) });
   }
   for (const f of raw?.funds || []) {
-    const { rows, other } = fundRows(f);
+    const { rows, other, transfers } = fundRows(f);
     const name = f?.FundDetails?.FundName || f?.FundName || 'קרן';
     const a = auditRows(rows, { ...opts, kind: 'fund' });
     const ex = f?.TransactionsTab?.TransactionsList?.[0]?.TransactionsData?.GetFundTransPerYearList?.[0];
-    out.push({ name, kind: 'fund', first: rows.map((r) => r.month).sort()[0] || null, bySalary: rows.some((r) => r.bySalary), ...a, transfers: [], other, fields: Object.keys(ex || {}) });
+    out.push({ name, kind: 'fund', first: rows.map((r) => r.month).sort()[0] || null, bySalary: rows.some((r) => r.bySalary), ...a, transfers, other, fields: Object.keys(ex || {}) });
   }
   return out;
 }
