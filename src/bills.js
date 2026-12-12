@@ -18,6 +18,8 @@ const run = promisify(execFile);
 const DATA_DIR = process.env.DATA_DIR || '/app/data';
 export const BILLS_DIR = path.join(DATA_DIR, 'bills');
 const FIRST_FETCH_DAYS = 400;
+// raised when the app learns a new kind of mail (payslips…): the next check looks a whole year back again
+const SCAN_VERSION = '2';
 
 // ---- reading the PDF's text --------------------------------------------------------------
 
@@ -282,7 +284,7 @@ export async function saveLogin(pool, { user, pass }) {
   await pool.query(`INSERT INTO app_meta (key, value) VALUES ('bills_gmail', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [encrypt({ user, pass })]);
 }
 export async function removeLogin(pool) {
-  await pool.query(`DELETE FROM app_meta WHERE key IN ('bills_gmail', 'bills_last_fetch', 'bills_last_error')`);
+  await pool.query(`DELETE FROM app_meta WHERE key IN ('bills_gmail', 'bills_last_fetch', 'bills_last_error', 'bills_scan_version')`);
 }
 async function setMeta(pool, key, value) {
   await pool.query(`INSERT INTO app_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [key, value]);
@@ -313,7 +315,8 @@ export function fetchBills(pool, opts = {}) {
 async function doFetch(pool, { log = () => {} } = {}) {
   const login = await getLogin(pool);
   if (!login) return { configured: false };
-  const last = (await pool.query(`SELECT value FROM app_meta WHERE key='bills_last_fetch'`)).rows[0]?.value;
+  const meta = Object.fromEntries((await pool.query(`SELECT key, value FROM app_meta WHERE key IN ('bills_last_fetch', 'bills_scan_version')`)).rows.map((r) => [r.key, r.value]));
+  const last = meta.bills_scan_version === SCAN_VERSION ? meta.bills_last_fetch : null;
   const days = last ? Math.max(3, Math.ceil((Date.now() - new Date(last).getTime()) / 864e5) + 3) : FIRST_FETCH_DAYS;
   const started = new Date().toISOString();
   let client;
@@ -341,6 +344,7 @@ async function doFetch(pool, { log = () => {} } = {}) {
       }
     } finally { lock.release(); }
     await setMeta(pool, 'bills_last_fetch', started);
+    await setMeta(pool, 'bills_scan_version', SCAN_VERSION);
     await pool.query(`DELETE FROM app_meta WHERE key='bills_last_error'`);
   } catch (e) {
     await setMeta(pool, 'bills_last_error', JSON.stringify({ at: started, message: e.message }));

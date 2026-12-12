@@ -34,6 +34,9 @@ const pool = createPool();
 await migrate(pool);
 cleanupPendings(pool).then((n) => n && console.log(`🧹 removed ${n} pending duplicates`)).catch((e) => console.error('pending cleanup', e.message));
 import('../dups.js').then(({ tidyChecks }) => tidyChecks(pool)).catch((e) => console.error('dup checks tidy', e.message));
+// bills from email: look once after every start (a new version may read new kinds of mail)
+import('../bills.js').then(({ fetchBills }) => fetchBills(pool, { log: (x) => console.log(x) }))
+  .then((r) => r?.configured && console.log(`📄 bills: ${r.added} new, ${r.linked} payments linked`)).catch((e) => console.error('bills fetch', e.message));
 // a bank line written over by a later month's charge (same reference number) goes back to its own date
 (async () => {
   const { repairRepeatedRefs } = await import('../sync.js');
