@@ -493,7 +493,18 @@ async function api(req, res, url, user) {
          LEFT JOIN account_balances b ON b.provider = a.provider AND b.account_number = a.account_number
         ORDER BY a.provider, a.account_number`);
     const label = (c) => COMPANIES.find((x) => x.company === c)?.label || c;
-    return send(res, 200, { accounts: rows.map((r) => ({ ...r, key: `${r.provider}|${r.account_number}`, label: label(r.provider), business: business.has(`${r.provider}|${r.account_number}`) })) });
+    const names = await accountNames(pool);
+    return send(res, 200, { accounts: rows.map((r) => ({ ...r, key: `${r.provider}|${r.account_number}`, label: label(r.provider), name: names[`${r.provider}|${r.account_number}`] || null, business: business.has(`${r.provider}|${r.account_number}`) })) });
+  }
+  // a name of the family's own for one bank account ("החשבון של גבריאלה")
+  if (p === '/api/bank-accounts/name' && m === 'PUT') {
+    const { account, name } = await readJson(req);
+    if (typeof account !== 'string' || !account.includes('|')) return send(res, 400, { error: 'account' });
+    const names = await accountNames(pool);
+    const v = String(name || '').trim().slice(0, 40);
+    if (v) names[account] = v; else delete names[account];
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('account_names', $1) ON CONFLICT (key) DO UPDATE SET value=$1`, [JSON.stringify(names)]);
+    return send(res, 200, { ok: true, name: v || null });
   }
   if (p === '/api/bank-accounts/business' && m === 'PUT') {
     const { account, business } = await readJson(req);
@@ -526,7 +537,7 @@ async function api(req, res, url, user) {
           WHERE t.provider=$1 AND t.account_number=$2 AND t.status <> 'cancelled'
             AND date_trunc('month', t.txn_date AT TIME ZONE 'Asia/Jerusalem') = date_trunc('month', $3::timestamptz AT TIME ZONE 'Asia/Jerusalem')
           ORDER BY t.txn_date DESC, t.id DESC`, [provider, account_number, when])).rows;
-      accounts.push({ key, provider, account_number, label: label(provider), balance: bal?.balance ?? null, updated_at: bal?.updated_at ?? null, months, transactions: await withNames(lines) });
+      accounts.push({ key, provider, account_number, label: label(provider), name: (await accountNames(pool))[key] || null, balance: bal?.balance ?? null, updated_at: bal?.updated_at ?? null, months, transactions: await withNames(lines) });
     }
     return send(res, 200, { accounts });
   }
@@ -1683,3 +1694,8 @@ const NAMES = new Set(['שם בית העסק', 'שם מסחרי']);
 const ORDER = ['שם בית העסק', 'שם מסחרי', 'ענף', 'תיאור הפעולה', 'הערות', 'סוג עסקה', 'תאריך רכישה', 'שעת רכישה', 'תאריך חיוב',
   'סכום העסקה', 'סכום לחיוב', 'מטבע', 'מספר תשלומים', 'תשלום מספר', 'יתרה לתשלום', 'כרטיס', 'בעל הכרטיס'];
 const order = (l) => { const i = ORDER.indexOf(l); return i < 0 ? 99 : i; };
+
+async function accountNames(pool) {
+  const v = (await pool.query(`SELECT value FROM app_meta WHERE key='account_names'`)).rows[0]?.value;
+  try { return JSON.parse(v || '{}') || {}; } catch { return {}; }
+}

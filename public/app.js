@@ -43,7 +43,13 @@ let PROVIDERS = {};
 const companyOf = (id) => String(id || '').replace(/_\d+$/, '');
 const providerLabel = (id) => PROVIDERS[id]?.label || COMPANY_NAMES[companyOf(id)] || id;
 const isBank = (id) => (PROVIDERS[id]?.kind || (BANK_COMPANIES.has(companyOf(id)) ? 'bank' : 'card')) === 'bank';
-const source = (t) => `${providerLabel(t.provider)}${t.account_number?.length <= 4 ? ` ${t.account_number}` : ''}`;
+const source = (t) => ACCT_NAMES[`${t.provider}|${t.account_number}`] || `${providerLabel(t.provider)}${t.account_number?.length <= 4 ? ` ${t.account_number}` : ''}`;
+// a bank account as the family calls it: its own name, or the bank and the last digits
+let ACCT_NAMES = {};
+const acctHtml = (provider, number) => {
+  const n = ACCT_NAMES[`${provider}|${number}`];
+  return n ? esc(n) : `${esc(providerLabel(provider))} <small class="muted num">…${esc(String(number).slice(-4))}</small>`;
+};
 
 // Soft tile colors per top-level category (stable by id)
 const TILE = ['#fff1e6', '#e8f7ee', '#e9f0ff', '#fde8f0', '#f1ebff', '#e6f6f7', '#fff7d6', '#eef0f6'];
@@ -409,7 +415,7 @@ async function screenAccounts(arg) {
     </div>
     ${bk.accounts.length ? `<div class="section-title">חשבונות בנק</div>
     <div class="card list">${bk.accounts.map((b) => `
-      <div class="lrow acc"><span class="n">${b.business ? '💼' : '🏦'} ${esc(b.label)} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small></span>
+      <div class="lrow acc"><span class="n">${b.business ? '💼' : '🏦'} ${b.name ? `${esc(b.name)} <small class="muted">${esc(b.label)}</small>` : `${esc(b.label)} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small>`} <button class="icon-btn" data-acname="${esc(b.key)}" data-cur="${esc(b.name || '')}" aria-label="שם לחשבון" style="font-size:14px">✏️</button></span>
         <button class="btn small ${b.business ? 'brand' : 'ghost'}" data-biz="${esc(b.key)}" data-on="${b.business ? 1 : 0}">${b.business ? '💼 עסקי' : 'של הבית'}</button>
         <small class="accst muted">${b.business ? 'מחוץ לתקציב הבית – <a href="#business">למסך העסק ‹</a>' : 'בתקציב הבית'}${b.balance != null ? ` · יתרה <span class="num">${ils(b.balance)}</span>` : ''}</small></div>`).join('')}
     </div>
@@ -424,6 +430,13 @@ async function screenAccounts(arg) {
   if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
     await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
   };
+  $app.querySelectorAll('[data-acname]').forEach((b) => {
+    b.onclick = () => formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'name', label: 'איך לקרוא לו באפליקציה', value: b.dataset.cur, placeholder: 'למשל: החשבון של גבריאלה' }],
+      onSubmit: async (v) => {
+        await api('/api/bank-accounts/name', { method: 'PUT', body: { account: b.dataset.acname, name: v.name } });
+        await loadAcctNames(); toast('✅ נשמר'); render();
+      } });
+  });
   $app.querySelectorAll('[data-biz]').forEach((b) => {
     b.onclick = async () => {
       const on = b.dataset.on !== '1';
@@ -1376,7 +1389,7 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
     </div>
     <div class="acc-body" ${open ? '' : 'hidden'}>
       ${v.bank.length ? `<div class="bank">
-        ${v.bank.map((b) => `<div class="brow"><span>🏦 ${v.bank.length > 1 ? `${esc(providerLabel(b.provider))} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small>` : 'יתרה בעו"ש'} <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
+        ${v.bank.map((b) => `<div class="brow"><span>🏦 ${v.bank.length > 1 ? acctHtml(b.provider, b.account_number) : 'יתרה בעו"ש'} <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
         ${f ? `
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
         ${f.lines.map((l) => {
@@ -2396,7 +2409,7 @@ async function screenTransactions() {
       if (banks.length < 2) { txAcct = ''; return ''; }
       return `<div class="chips acct-chips"><button class="chip ${!txAcct ? 'on' : ''}" data-acct="">כל החשבונות</button>${banks.map((t) => {
         const k = `${t.provider}|${t.account_number}`;
-        return `<button class="chip ${txAcct === k ? 'on' : ''}" data-acct="${esc(k)}">🏦 ${esc(providerLabel(t.provider))} …${esc(String(t.account_number).slice(-4))}</button>`;
+        return `<button class="chip ${txAcct === k ? 'on' : ''}" data-acct="${esc(k)}">🏦 ${ACCT_NAMES[k] ? esc(ACCT_NAMES[k]) : `${esc(providerLabel(t.provider))} …${esc(String(t.account_number).slice(-4))}`}</button>`;
       }).join('')}<button class="chip ${txAcct === 'cards' ? 'on' : ''}" data-acct="cards">💳 כרטיסים</button></div>`;
     })()}
     <div class="seg small">
@@ -2452,7 +2465,7 @@ async function screenBusiness() {
         <div class="a num ${amt > 0 ? 'good' : ''}">${sign(amt)}</div></a>`;
     }).join('');
     return `<div class="card biz">
-      <div class="biz-head"><span>💼 ${esc(a.label)} <small class="muted num">…${esc(String(a.account_number).slice(-4))}</small></span>
+      <div class="biz-head"><span>💼 ${a.name ? esc(a.name) : `${esc(a.label)} <small class="muted num">…${esc(String(a.account_number).slice(-4))}</small>`}</span>
         ${a.balance != null ? `<span class="biz-bal num ${a.balance < 0 ? 'neg' : ''}">${a.balance < 0 ? '−' : ''}${ils(Math.abs(a.balance))}</span>` : ''}</div>
       ${a.updated_at ? `<div class="hint" style="margin-top:-6px">יתרה · עודכן ${new Date(a.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>` : ''}
       <div class="biz-month">
@@ -3462,6 +3475,11 @@ async function loadCategories() {
   const [r, ln] = await Promise.all([api('/api/categories'), api('/api/loans').catch(() => null)]);
   categories = r.categories; fixedOrderManual = Boolean(r.fixed_order_manual);
   if (ln) LOANS = new Map(ln.loans.map((l) => [l.sn, l]));
+  await loadAcctNames();
+}
+async function loadAcctNames() {
+  const bk = await api('/api/bank-accounts').catch(() => null);
+  if (bk) ACCT_NAMES = Object.fromEntries(bk.accounts.filter((a) => a.name).map((a) => [a.key, a.name]));
 }
 async function loadSettings() {
   const c = await api('/api/settings');
