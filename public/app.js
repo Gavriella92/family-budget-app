@@ -1755,6 +1755,29 @@ const durText = (n) => {
   const ms = mo === 0 ? '' : mo === 1 ? 'חודש' : mo === 2 ? 'חודשיים' : `${mo} חודשים`;
   return ys && ms ? `${ys} ו${ms}` : ys || ms || '0';
 };
+function mortTracksHtml(tracks) {
+  const open = tracks.filter((t) => t.open);
+  const closed = tracks.filter((t) => !t.open);
+  const sum = open.reduce((a, t) => a + (t.balance || 0), 0) || 1;
+  const row = (t) => `<details class="mtrack">
+    <summary><span class="mt-n"><b>${esc(t.name)}</b><small>${t.formula ? esc(t.formula) : t.rate != null ? `${t.rate}%` : ''}${t.variable ? ' · משתנה' : ''}</small>
+      ${t.open ? `<span class="supbar"><i style="width:${Math.round(((t.balance || 0) / sum) * 100)}%"></i></span>` : ''}</span>
+      <span class="mt-v"><b class="num">${t.open ? ils(t.balance) : '—'}</b>${t.open && t.payment ? `<small>${ils(t.payment)} בחודש</small>` : ''}</span></summary>
+    <div class="bill-lines">
+      ${t.payment ? `<div class="bl"><span class="t">תשלום חודשי</span><b class="num">${ils2(t.payment)}</b></div>` : ''}
+      ${t.principal ? `<div class="bl"><span class="t">קרן שנשארה</span><b class="num">${ils2(t.principal)}</b></div>` : ''}
+      ${t.taken ? `<div class="bl"><span class="t">נלקח</span><b class="num">${ils(t.taken)}${t.date ? ` · ${loanDate(t.date)}` : ''}</b></div>` : ''}
+      ${t.end ? `<div class="bl"><span class="t">${t.open ? 'מסתיים' : 'נסגר'}</span><b class="num">${loanDate(t.end)}</b></div>` : ''}
+      ${t.startRate != null && t.startRate !== t.rate ? `<div class="bl"><span class="t">ריבית בהתחלה</span><b class="num">${t.startRate}%</b></div>` : ''}
+      ${t.every ? `<div class="bl"><span class="t">הריבית מתעדכנת</span><b>כל ${esc(String(t.every).replace(/^60 חודשים$/, '5 שנים'))}</b></div>` : ''}
+      ${t.table ? `<div class="bl"><span class="t">לוח סילוקין</span><b>${esc(t.table)}</b></div>` : ''}
+      ${t.open ? `<div class="bl"><span class="t">עמלת פירעון מוקדם</span><b class="num">${t.fee ? ils2(t.fee) : 'אין'}</b></div>` : ''}
+      ${t.payments?.length > 1 ? `<div class="bl"><span class="t">תשלומים אחרונים</span><b class="num" style="font-weight:500">${t.payments.slice(0, 6).map((p) => `${esc(p.month)}: ${ils2(p.amount)}`).join('<br>')}</b></div>` : ''}
+    </div></details>`;
+  return `<div class="lbl" style="margin-top:10px">מסלולים</div>${open.map(row).join('')}
+    ${closed.length ? `<details class="mtrack closed"><summary><span class="mt-n"><small>${closed.length === 1 ? 'מסלול אחד נסגר' : `${closed.length} מסלולים נסגרו`}${closed[0].end ? ` ב־${loanDate(closed[0].end)}` : ''} (למשל במחזור)</small></span></summary>${closed.map(row).join('')}</details>` : ''}`;
+}
+
 async function screenMortgage() {
   const { data: d, history: h } = await api('/api/mortgage');
   MORT = d;
@@ -1776,7 +1799,7 @@ async function screenMortgage() {
         ${m.arrears ? fact('⚠️ פיגור בתשלומים', ils2(m.arrears)) : ''}
         ${m.left && m.payment ? fact('עוד צפוי לשלם (בערך)', `${ils(m.left * m.payment)}<small class="muted"> · מזה ריבית כ־${ils(Math.max(0, m.left * m.payment - (m.principal || m.balance)))}</small>`) : ''}
       </div>
-      ${m.tracks?.length ? `<div class="lbl" style="margin-top:10px">מסלולים</div><div class="bill-lines">${m.tracks.map((t) => fact(esc([t.name, t.linkage].filter(Boolean).join(' · ') || 'מסלול'), `${ils(t.balance)} · ${t.rate}%`)).join('')}</div>` : ''}
+      ${m.tracks?.length ? mortTracksHtml(m.tracks) : ''}
     </div>`;
   };
   const totalLeft = d ? d.mortgages.reduce((a, m) => a + (m.left && m.payment ? m.left * m.payment : 0), 0) : 0;

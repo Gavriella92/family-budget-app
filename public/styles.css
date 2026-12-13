@@ -997,3 +997,13 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .mg-prog { margin: 0 2px 10px; }
 .mg-prog .supbar { max-width: none; height: 8px; margin-bottom: 4px; }
 .mg-prog small { color: var(--muted); font-size: 12px; }
+
+.mtrack { border-top: 1px solid var(--line); }
+.mtrack > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 2px; cursor: pointer; }
+.mtrack > summary::-webkit-details-marker { display: none; }
+.mt-n { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.mt-n small, .mt-v small { color: var(--muted); font-size: 12px; }
+.mt-n .supbar { max-width: 200px; }
+.mt-v { display: flex; flex-direction: column; align-items: flex-end; }
+.mtrack.closed > summary { padding: 8px 2px; }
+.mtrack.closed .mtrack { opacity: .75; }

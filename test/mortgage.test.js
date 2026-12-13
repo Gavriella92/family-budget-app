@@ -27,3 +27,17 @@ test('payments left: from the next payment to the last one', () => {
   assert.equal(paymentsLeftM({ end: '2034-05-15', day: 15 }, t), 90); // Dec 2026 … May 2034
   assert.equal(paymentsLeftM({ end: '2034-05-15', day: 15 }, new Date('2026-12-20T10:00:00Z')), 89);
 });
+
+test('tracks: the bank\'s words or the rate formula; closed tracks (refinanced) last', async () => {
+  const { readTracks } = await import('../src/mortgage.js');
+  const t = readTracks({ MortgageDetails: { loansItems: [
+    { loanId: '01', annualInterestPercent: 4.25, clearingTableDescription: 'שפיצר', loanCreditDate: '29.04.19', calculateEndDate: '10.12.25', clearingBalance: 0, fundBalance: 0,
+      loanAmount: 382000, originalEndDate: '15.05.49', annualOriginalInterestPercent: 1.25, anchorSpreadRate: 'פריים - % 0.50', calculatedAnnualInterest: '4.25% (פריים - % 0.50)',
+      interestType: 'VARIABLE', loanTypeDesc: 'פרטית', mortgageDisclaimer: 'הנתונים הנ"ל אינם סופיים', paymentItems: [{ paymentDate: '11.2026', paymentAmount: 3208.81 }] },
+    { loanId: '02', annualInterestPercent: 5.47, anchorSpreadRate: 'עוגן + % 4.00', interestType: 'VARIABLE', frequencyOfInterestChange: '60 חודשים', clearingBalance: 0, fundBalance: 0 },
+    { loanId: '03', annualInterestPercent: 3.5, interestType: 'FIXED', interestTypeDesc: 'ריבית קבועה לא צמודה', clearingBalance: 120000, fundBalance: 119500, lastPaymentAmount: 1500, calculateEndDate: '15.05.34' },
+  ] } });
+  assert.deepEqual(t.map((x) => [x.id, x.name, x.open]), [['03', 'ריבית קבועה לא צמודה', true], ['01', 'ריבית פריים', false], ['02', 'עוגן משתנה כל 5 שנים', false]]);
+  assert.equal(t[1].payment, 3208.81);
+  assert.equal(t[0].end, '2034-05-15');
+});

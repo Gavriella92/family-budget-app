@@ -34,20 +34,10 @@ export function readMortgageAnswer(body) {
     walk(m, (o) => { if (!bal && o !== m && 'fundBalance' in o) bal = o; });
     bal ||= balances.find((b) => num(b.clearingBalance) === num(m.clearingBalance)) || null;
     // tracks, when the bank lists them: objects inside with a rate and a balance
-    const tracks = [];
-    walk(m, (o) => {
-      if (o === m || o === bal) return;
-      const keys = Object.keys(o);
-      const rate = keys.find((k) => /interest(Rate|Predicted)?$|rate$/i.test(k) && typeof o[k] === 'number');
-      const balance = keys.find((k) => /balance/i.test(k) && typeof o[k] === 'number');
-      if (rate && balance) {
-        tracks.push({ name: o.trackName || o.trackDescription || o.loanTypeDescription || o.description || o.indexationTypeDescription || null,
-          linkage: o.linkageTypeDescription || o.indexationTypeDescription || o.linkageDescription || null,
-          balance: num(o[balance]), rate: num(o[rate]), end: ddmmyy(o.endDate || o.trackEndDate) || null });
-      }
-    });
+    const tracks = []; // from the tracks screen (…/loanInfo), below
     return {
       key: m.mortgageKeyFormatted || String(m.mortgageKey),
+      rawKey: String(m.mortgageKey),
       taken: num(m.mortgageAmount),
       date: ddmmyy(m.bookingDate),
       balance: num(m.clearingBalance),             // what it takes to close it today (with the fee)
@@ -72,6 +62,44 @@ export function readMortgageAnswer(body) {
     rate: total ? Math.round((mortgages.reduce((a, m) => a + (m.rate || 0) * (m.balance || 0), 0) / total) * 100) / 100 : null,
     mortgages,
   };
+}
+
+/** A track's kind in words: the bank's own words when it sends them, else from its rate formula */
+function trackName(t) {
+  const own = Object.entries(t).find(([k, v]) => typeof v === 'string' && /ריבית|פריים|צמוד|קבוע|משתנ/.test(v)
+    && !/calculatedAnnualInterest|anchorSpreadRate|Disclaimer/i.test(k));
+  if (own) return own[1].trim();
+  const a = String(t.anchorSpreadRate || '');
+  const every = t.frequencyOfInterestChange ? ` כל ${String(t.frequencyOfInterestChange).replace(/\s*חודשים/, '').trim() === '60' ? '5 שנים' : t.frequencyOfInterestChange}` : '';
+  if (/פריים/.test(a)) return 'ריבית פריים';
+  if (/עוגן/.test(a)) return `עוגן משתנה${every}`;
+  const linked = Object.entries(t).some(([k, v]) => /linkage|index|cpi|madad/i.test(k) && v && !/^(0|false|לא.*|none)$/i.test(String(v)));
+  if (/FIX/i.test(t.interestType || '')) return linked ? 'ריבית קבועה צמודה' : 'ריבית קבועה';
+  return /VAR/i.test(t.interestType || '') ? 'ריבית משתנה' : 'מסלול';
+}
+
+/** The bank's tracks answer of one mortgage (…/<key>/loanInfo) → its tracks, open ones first */
+export function readTracks(body) {
+  const items = [];
+  walk(body, (o) => { if (Array.isArray(o.loansItems)) items.push(...o.loansItems); });
+  return items.map((t) => {
+    const payments = (t.paymentItems || []).map((p) => ({ month: String(p.paymentDate || ''), amount: num(p.paymentAmount) }))
+      .filter((p) => p.amount != null);
+    const balance = num(t.clearingBalance) || 0;
+    const principal = num(t.fundBalance) || 0;
+    return {
+      id: String(t.loanId ?? ''), name: trackName(t),
+      rate: num(t.annualInterestPercent ?? t.adjustedInterest),
+      formula: t.calculatedAnnualInterest || null, startRate: num(t.annualOriginalInterestPercent),
+      variable: /VAR/i.test(t.interestType || ''), every: t.frequencyOfInterestChange || null,
+      table: t.clearingTableDescription || null,
+      taken: num(t.loanAmount), date: ddmmyy(t.loanCreditDate), end: ddmmyy(t.calculateEndDate) || ddmmyy(t.originalEndDate),
+      balance, principal, fee: num(t.clearingCommission) || 0,
+      payment: num(t.lastPaymentAmount) || payments[0]?.amount || null,
+      open: balance > 0 || principal > 0,
+      payments: payments.slice(0, 12),
+    };
+  }).sort((a, b) => b.open - a.open || (b.balance - a.balance));
 }
 
 /** Months from the next payment to the last one (both counted) */
@@ -109,6 +137,8 @@ export async function refreshMortgage(pool, { log = () => {} } = {}) {
   const { scraperBrowserOptions } = await import('./config.js');
   const { launchBrowser } = await import('./browser.js');
   let answer = null;
+  let asked = null; // the request that brought the answer: its headers and frame, to ask the tracks the same way
+  const tracksBy = new Map();
   let browser;
   try {
     browser = await launchBrowser(cfg.id);
@@ -118,15 +148,57 @@ export async function refreshMortgage(pool, { log = () => {} } = {}) {
     if (!res.success) throw new Error(`login: ${res.errorType} ${res.errorMessage || ''}`.trim());
     const page = (await browser.pages()).find((p) => /bankleumi/.test(p.url())) || await browser.newPage();
     page.on('response', async (r) => {
-      try { if (!answer && ANSWER.test(r.url()) && r.status() < 300) answer = await r.json(); } catch { /* not JSON */ }
+      try {
+        if (!answer && ANSWER.test(r.url()) && r.status() < 300) { answer = await r.json(); asked = { headers: r.request().headers(), frame: r.frame() }; }
+        const tm = r.url().match(/\/(\d{8,})\/loanInfo/);
+        if (tm && r.status() < 300) tracksBy.set(tm[1], await r.json());
+      } catch { /* not JSON */ }
     });
     try { await page.goto('https://hb2.bankleumi.co.il/eBanking/SO/SPA.aspx#/ts/reactFrame?action=mortgages', { waitUntil: 'networkidle2', timeout: 60000 }); } catch { /* wait below */ }
     for (let i = 0; i < 20 && !answer; i++) await new Promise((r) => setTimeout(r, 1000));
+    // each mortgage's tracks: asked like the bank's own screen asks them (its frame, its headers)
+    if (answer && asked?.frame) {
+      const keys = [];
+      walk(answer, (o) => { if (o.mortgageKey) keys.push(String(o.mortgageKey)); });
+      const headers = Object.fromEntries(Object.entries(asked.headers || {}).filter(([k]) => !/^(host|cookie|content-length|connection|accept-encoding|referer|origin|sec-|user-agent)/i.test(k)));
+      for (const k of keys) {
+        if (tracksBy.has(k)) continue;
+        try {
+          const body = await asked.frame.evaluate(async (u, h) => {
+            const r = await fetch(u, { credentials: 'include', headers: h });
+            return r.ok ? r.json() : null;
+          }, `/uiapiproxy/v1/digital-retails/mobile/${k}/loanInfo`, headers);
+          if (body) tracksBy.set(k, body);
+        } catch (e) { log(`🏠 tracks of ${k}: ${e.message.split('\n')[0]}`); }
+      }
+      // else as a person would: „לפרטי המסלולים” of each mortgage, back to the list between them
+      for (const [i, k] of keys.entries()) {
+        if (tracksBy.has(k)) continue;
+        for (const f of page.frames()) {
+          try {
+            const h = await f.evaluateHandle((idx) => {
+              const all = [...document.querySelectorAll('a, button, [role=button], span, div')].filter((x) => (x.textContent || '').replace(/\s+/g, ' ').trim() === 'לפרטי המסלולים');
+              return all.filter((x) => !all.some((y) => y !== x && x.contains(y)))[idx] || null;
+            }, i);
+            const el = h.asElement();
+            if (el) { await el.click(); break; }
+          } catch { /* frame gone */ }
+        }
+        for (let j = 0; j < 12 && !tracksBy.has(k); j++) await new Promise((r) => setTimeout(r, 1000));
+        await page.goto('about:blank').catch(() => {});
+        await page.goto('https://hb2.bankleumi.co.il/eBanking/SO/SPA.aspx#/ts/reactFrame?action=mortgages', { waitUntil: 'networkidle2', timeout: 60000 }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 6000));
+      }
+    }
   } finally {
     try { await browser?.close(); } catch { /* closed */ }
   }
   if (!answer) throw new Error('the bank did not show the mortgages screen');
   const data = { at: new Date().toISOString(), ...readMortgageAnswer(answer) };
+  for (const m of data.mortgages) {
+    const body = tracksBy.get(String(m.rawKey));
+    if (body) m.tracks = readTracks(body);
+  }
   if (!data.mortgages.length) throw new Error('no mortgage in the answer');
   await pool.query(`INSERT INTO app_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [KEY, JSON.stringify(data)]);
   log(`🏠 mortgage: ${data.mortgages.length}, balance ₪${Math.round(data.total).toLocaleString('he-IL')}`);
