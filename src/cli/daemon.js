@@ -34,6 +34,7 @@ log(`Scheduler started. Sync times (Israel): ${times.join(', ')}`);
 const done = new Set();
 let running = false;
 let loansDay = '';
+let mortDay = '';
 
 async function tick() {
   // the family may have changed the times in the app
@@ -73,6 +74,14 @@ async function tick() {
       await refreshLoans(pool, { log });
     } catch (e) { log(`🏦 loans failed: ${e.message}`); }
   }
+  // the mortgage screen at Leumi: the same, once a day after a sync
+  if (mortDay !== date) {
+    mortDay = date;
+    try {
+      const { refreshMortgage } = await import('../mortgage.js');
+      await refreshMortgage(pool, { log });
+    } catch (e) { log(`🏠 mortgage failed: ${e.message}`); }
+  }
   // bills from email (if a Gmail login was saved): new ones, and their payments linked to the new charges
   try {
     const { fetchBills } = await import('../bills.js');
@@ -89,6 +98,17 @@ async function tick() {
   if (running) return;
   running = true;
   try { await refreshLoans(pool, { log }); loansDay = nowIL().date; } catch (e) { log(`🏦 loans failed: ${e.message}`); } finally { running = false; }
+})();
+// …and the mortgage screen
+(async () => {
+  const { getMortgage, refreshMortgage } = await import('../mortgage.js');
+  const d = await getMortgage(pool);
+  if (d && Date.now() - new Date(d.at).getTime() < 20 * 3600e3) return;
+  // after the loans look (same start), never beside a sync
+  for (let i = 0; i < 60 && running; i++) await new Promise((r) => setTimeout(r, 5000));
+  if (running) return;
+  running = true;
+  try { await refreshMortgage(pool, { log }); mortDay = nowIL().date; } catch (e) { log(`🏠 mortgage failed: ${e.message}`); } finally { running = false; }
 })();
 setInterval(() => { tick().catch((e) => log(e)); }, 20 * 1000);
 // the quarterly look at the savings – checked once a day, at 10:00

@@ -599,6 +599,12 @@ async function api(req, res, url, user) {
     if (bm && m === 'DELETE') { await pool.query('DELETE FROM biz_event_lines WHERE id=$1', [bm[1]]); return send(res, 200, { ok: true }); }
     return send(res, 404, { error: 'not found' });
   }
+  // the mortgage (Leumi's mortgages screen) and its payments so far
+  if (p === '/api/mortgage' && m === 'GET') {
+    const { getMortgage, mortgageHistory, paymentsLeftM } = await import('../mortgage.js');
+    const d = await getMortgage(pool);
+    return send(res, 200, { data: d ? { ...d, mortgages: d.mortgages.map((x) => ({ ...x, left: paymentsLeftM(x) })) } : null, history: await mortgageHistory(pool) });
+  }
   // the business account(s): balance, money in/out by month, this month's lines
   if (p === '/api/business' && m === 'GET') {
     const { businessAccounts } = await import('../business.js');
@@ -1253,7 +1259,9 @@ async function api(req, res, url, user) {
       const data = await mofData({ fresh: url.searchParams.get('fresh') === '1' });
       const { companyVerdict, mortgageVerdict } = await import('../mof.js');
       const c = compareTracks(data, items);
-      const rate = Number((await pool.query(`SELECT value FROM app_meta WHERE key='mortgage_rate'`)).rows[0]?.value) || null;
+      // the rate typed in by hand, or else the bank's (Leumi's mortgages screen, by what is left of each)
+      const rate = Number((await pool.query(`SELECT value FROM app_meta WHERE key='mortgage_rate'`)).rows[0]?.value)
+        || (await (await import('../mortgage.js')).getMortgage(pool))?.rate || null;
       return send(res, 200, { ...c, company: companyVerdict(c.groups), mortgage: mortgageVerdict(c.groups, rate), fetched_at: data.at,
         review: { last: reviewAt, next: nextReview(reviewAt) } });
     } catch (e) {
