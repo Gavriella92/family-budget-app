@@ -2669,7 +2669,7 @@ async function screenBizEvent(id) {
         <div><small>יצא</small><b class="num">${ils(e.expenses)}</b></div>
         <div><small>${e.profit >= 0 ? 'רווח' : 'הפסד'}</small><b class="num ${e.profit < 0 ? 'neg' : 'good'}">${ils(Math.abs(e.profit))}</b></div>
       </div>
-      ${e.toPay > 0 ? `<div class="be-owe">💳 נשאר לשלם לספקים <b class="num">${ils(e.toPay)}</b> · אחרי זה הרווח יהיה <b class="num ${e.profit - e.toPay < 0 ? 'neg' : ''}">${bsign(e.profit - e.toPay)}</b></div>` : ''}
+      ${e.toPay > 0 ? `<div class="be-owe">💳 נשאר לשלם לספקים <b class="num">${ils(e.toPay)}</b> · אחרי זה ${e.profit - e.toPay < 0 ? 'ההפסד' : 'הרווח'} יהיה <b class="num ${e.profit - e.toPay < 0 ? 'neg' : ''}">${ils(Math.abs(e.profit - e.toPay))}</b></div>` : ''}
     </div>
     <div class="section-title">ספקים <small>מה סוכם ומה שולם</small></div>
     <div class="card list">${e.suppliers.map((s) => `<button type="button" class="lrow sup" data-sup="${s.id}">
