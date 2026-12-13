@@ -494,7 +494,8 @@ async function api(req, res, url, user) {
         ORDER BY a.provider, a.account_number`);
     const label = (c) => COMPANIES.find((x) => x.company === c)?.label || c;
     const names = await accountNames(pool);
-    return send(res, 200, { accounts: rows.map((r) => ({ ...r, key: `${r.provider}|${r.account_number}`, label: label(r.provider), name: names[`${r.provider}|${r.account_number}`] || null, business: business.has(`${r.provider}|${r.account_number}`) })) });
+    const bizName = (await pool.query(`SELECT value FROM app_meta WHERE key='business_name'`)).rows[0]?.value || null;
+    return send(res, 200, { business_name: bizName, accounts: rows.map((r) => ({ ...r, key: `${r.provider}|${r.account_number}`, label: label(r.provider), name: names[`${r.provider}|${r.account_number}`] || null, business: business.has(`${r.provider}|${r.account_number}`) })) });
   }
   // a name of the family's own for one bank account ("החשבון של גבריאלה")
   if (p === '/api/bank-accounts/name' && m === 'PUT') {
@@ -524,6 +525,12 @@ async function api(req, res, url, user) {
       return send(res, 200, await bb.bizMonth(pool, /^\d{4}-\d{2}$/.test(mo || '') ? mo : bb.thisMonth()));
     }
     if (p === '/api/biz/summary' && m === 'GET') return send(res, 200, await bb.bizSummary(pool));
+    if (p === '/api/biz/name' && m === 'PUT') {
+      const name = String((await readJson(req)).name || '').trim().slice(0, 40);
+      if (name) await pool.query(`INSERT INTO app_meta (key, value) VALUES ('business_name', $1) ON CONFLICT (key) DO UPDATE SET value=$1`, [name]);
+      else await pool.query(`DELETE FROM app_meta WHERE key='business_name'`);
+      return send(res, 200, { ok: true, name: name || null });
+    }
     if (p === '/api/biz/categories' && m === 'POST') {
       const b = await readJson(req);
       const name = String(b.name || '').trim().slice(0, 40);

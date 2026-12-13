@@ -46,6 +46,8 @@ const isBank = (id) => (PROVIDERS[id]?.kind || (BANK_COMPANIES.has(companyOf(id)
 const source = (t) => ACCT_NAMES[`${t.provider}|${t.account_number}`] || `${providerLabel(t.provider)}${t.account_number?.length <= 4 ? ` ${t.account_number}` : ''}`;
 // a bank account as the family calls it: its own name, or the bank and the last digits
 let ACCT_NAMES = {};
+let BIZ_NAME = null; // the business's own name (settings: ✏️ on the business screen)
+const bizTitle = () => BIZ_NAME || 'העסק';
 const acctHtml = (provider, number) => {
   const n = ACCT_NAMES[`${provider}|${number}`];
   return n ? esc(n) : `${esc(providerLabel(provider))} <small class="muted num">…${esc(String(number).slice(-4))}</small>`;
@@ -2576,7 +2578,8 @@ async function screenBusiness(arg) {
   bizM ||= bizMonthNow();
   const [r, evs] = await Promise.all([api(`/api/biz?month=${bizM}`), api('/api/biz/events')]);
   BIZ_CATS = r.categories;
-  const head = `<div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>💼 העסק</h2><span style="width:40px"></span></div>`;
+  BIZ_NAME = r.name || null;
+  const head = `<div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>💼 ${esc(bizTitle())}</h2><button class="round-btn" id="bizName" aria-label="שם לעסק">✏️</button></div>`;
   if (!r.accounts.length) {
     $app.innerHTML = `${head}<div class="empty"><span class="big">💼</span>עוד לא סומן חשבון עסקי.<br><a href="#accounts">סימון בהגדרות ← בנק, אשראי וסנכרון ‹</a></div>`;
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#home'));
@@ -2633,6 +2636,7 @@ async function screenBusiness(arg) {
   }
   $app.innerHTML = `${head}${tabs}${tab !== 'events' ? mpick : ''}${body}`;
   document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#home'));
+  document.getElementById('bizName')?.addEventListener('click', bizNameSheet);
   $app.querySelectorAll('[data-tabto]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); history.replaceState(history.state, '', a.dataset.tabto); render(); }; });
   const go = (k) => { bizM = bizShift(bizM, k); render(); };
   document.getElementById('bmPrev')?.addEventListener('click', () => go(-1));
@@ -2645,6 +2649,14 @@ async function screenBusiness(arg) {
   $app.querySelectorAll('[data-biztx]').forEach((b) => { b.onclick = () => bizTxSheet(r.transactions.find((t) => t.id === Number(b.dataset.biztx)), () => render()); });
 }
 
+function bizNameSheet() {
+  formSheet({ title: '✏️ שם לעסק', fields: [{ name: 'name', label: 'איך לקרוא לעסק באפליקציה', value: BIZ_NAME || '', placeholder: 'למשל: מסיבות של גבריאלה' }],
+    onSubmit: async (v) => {
+      const r = await api('/api/biz/name', { method: 'PUT', body: { name: v.name } });
+      BIZ_NAME = r.name; toast('✅ נשמר'); setTimeout(() => render(), 0);
+    } });
+}
+
 function bizCatsSheet() {
   const { el, close } = openSheet(`<h3>הקטגוריות של העסק</h3>
     ${['income', 'expense'].map((k) => `<div class="lbl">${k === 'income' ? 'הכנסות' : 'הוצאות'}</div>
@@ -2655,6 +2667,7 @@ function bizCatsSheet() {
   el.querySelectorAll('[data-nc]').forEach((b) => { b.onclick = () => { close(); setTimeout(() => bizCatSheet(null, b.dataset.nc, () => render()), 250); }; });
 }
 
+let evCatF = null; // event page: show only one category's lines
 async function screenBizEvent(id) {
   const [e, r] = await Promise.all([api(`/api/biz/events/${id}`), api(`/api/biz?month=${bizMonthNow()}`)]);
   BIZ_CATS = r.categories;
@@ -2675,9 +2688,9 @@ async function screenBizEvent(id) {
     <div class="card list">${e.byCat.map((c) => {
       const max = Math.max(1, ...e.byCat.map((x) => x.in + x.out + x.owed));
       const amt = c.in - c.out;
-      return `<div class="lrow evcat"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted">${[c.n ? (c.n === 1 ? 'תנועה אחת' : `${c.n} תנועות`) : null, c.owed ? `עוד ${ils(c.owed)} לשלם` : null].filter(Boolean).join(' · ')}</small>
+      return `<button type="button" class="lrow evcat ${evCatF === String(c.id) ? 'on' : ''}" data-evcat="${c.id ?? 'none'}"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted">${[c.n ? (c.n === 1 ? 'תנועה אחת' : `${c.n} תנועות`) : null, c.owed ? `עוד ${ils(c.owed)} לשלם` : null].filter(Boolean).join(' · ')}</small>
           <span class="supbar"><i style="width:${Math.round(((c.in + c.out) / max) * 100)}%;${c.in > c.out ? 'background:#3cb878' : ''}"></i></span></span>
-        <b class="num ${amt > 0 ? 'good' : ''}">${amt > 0 ? '+' : ''}${c.n ? ils(Math.abs(amt)) : '—'}</b></div>`;
+        <b class="num ${amt > 0 ? 'good' : ''}">${amt > 0 ? '+' : ''}${c.n ? ils(Math.abs(amt)) : '—'}</b></button>`;
     }).join('')}</div>` : ''}
     <div class="section-title">ספקים <small>מה סוכם ומה שולם</small></div>
     <div class="card list">${e.suppliers.map((s) => `<button type="button" class="lrow sup" data-sup="${s.id}">
@@ -2685,12 +2698,19 @@ async function screenBizEvent(id) {
           <span class="supbar"><i style="width:${s.amount ? Math.min(100, Math.round((s.paid / s.amount) * 100)) : 0}%"></i></span></span>
         <b class="num ${s.left ? '' : 'good'}">${s.left ? `נשאר ${ils(s.left)}` : '✓ שולם'}</b></button>`).join('')}
       <button type="button" class="lrow" id="addSup"><span class="n">＋ ספק <small class="muted">דיג׳יי, אולם, צלם… וכמה סוכם</small></span></button></div>
-    <div class="section-title">התנועות של האירוע <small>${e.transactions.length}</small></div>
-    <div class="txs">${e.transactions.map(row).join('') || '<div class="empty" style="padding:16px">עוד לא צורפו תנועות. אפשר לבחור מההצעות למטה</div>'}</div>
+    <div class="section-title" id="evTxs">התנועות של האירוע <small>${evCatF ? `<button type="button" class="quiet-link" id="evCatAll">${esc(evCatF === 'none' ? '❓ בלי קטגוריה' : `${bizCat(Number(evCatF))?.icon || ''} ${bizCat(Number(evCatF))?.name || ''}`)} ✕ להציג הכול</button>` : e.transactions.length}</small></div>
+    <div class="txs">${e.transactions.filter((t) => !evCatF || (evCatF === 'none' ? t.category_id == null : t.category_id === Number(evCatF))).map(row).join('') || '<div class="empty" style="padding:16px">עוד לא צורפו תנועות. אפשר לבחור מההצעות למטה</div>'}</div>
     ${e.suggest.length ? `<div class="section-title">אולי שייך לאירוע? <small>תנועות מהתקופה שלפניו</small></div>
     <div class="txs">${e.suggest.map((t) => `<div class="sugrow">${row(t)}<button type="button" class="btn small brand" data-add="${t.id}" data-line="${t.line_hint || ''}">＋${t.line_hint ? ` ${esc(t.supplier)}` : ''}</button></div>`).join('')}</div>` : ''}`;
   document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#business/events'));
   document.getElementById('evEdit').onclick = () => bizEventSheet(e, () => render());
+  $app.querySelectorAll('[data-evcat]').forEach((b) => {
+    b.onclick = () => {
+      evCatF = evCatF === b.dataset.evcat ? null : b.dataset.evcat;
+      render().then(() => document.getElementById('evTxs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    };
+  });
+  document.getElementById('evCatAll')?.addEventListener('click', () => { evCatF = null; render(); });
   document.getElementById('addSup').onclick = () => bizLineSheet(e.id, null, () => render());
   $app.querySelectorAll('[data-sup]').forEach((b) => { b.onclick = () => bizLineSheet(e.id, e.suppliers.find((s) => s.id === Number(b.dataset.sup)), () => render()); });
   const all = [...e.transactions, ...e.suggest];
@@ -2710,7 +2730,7 @@ function bizHomeCard(b) {
   const warn = b.warn === 'minus' ? `<div class="bh-warn">⚠️ העסק במינוס – כדאי לבדוק אם צריך להעביר אליו כסף מהבית</div>`
     : b.warn === 'short' ? `<div class="bh-warn">⚠️ אחרי התשלומים לספקים של האירועים הקרובים (<span class="num">${ils(b.toPay)}</span>) העסק ירד ל<span class="num">${bsign(b.after)}</span></div>` : '';
   return `<a class="card bizhome ${b.warn ? 'warn' : ''}" href="#business">
-    <div class="bh-top"><span class="bh-t">💼 העסק</span>${b.balance != null ? `<span class="num bh-bal ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(Math.abs(b.balance))}</span>` : ''}</div>
+    <div class="bh-top"><span class="bh-t">💼 ${esc(b.name || 'העסק')}</span>${b.balance != null ? `<span class="num bh-bal ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(Math.abs(b.balance))}</span>` : ''}</div>
     <div class="bh-line">${MONTHS[Number(b.month.slice(5)) - 1]}: נכנס <b class="num good">${ils(b.in)}</b> · יצא <b class="num">${ils(b.out)}</b></div>
     ${b.next ? `<div class="bh-line">🎉 ${esc(b.next.name)} · ${dm(b.next.date)}${b.next.toPay ? ` · נשאר לשלם <b class="num">${ils(b.next.toPay)}</b>` : ''}</div>` : ''}
     ${warn}</a>`;
@@ -3458,7 +3478,7 @@ async function screenSettings(arg) {
       ${row('#settings/rules', '🧠', '#fde8f1', 'בתי עסק שלימדתם', 'איזה בית עסק נספר באיזו קטגוריה', secValue('rules'))}
       ${row('#settings/mode', '📅', '#eef1fb', 'איך סופרים חודש', 'מתי הוצאה נספרת', secValue('mode'))}
       ${row('#settings/bills', '📄', '#eef6ff', 'חשבונות מהמייל', 'ועד, מועצה, חשמל ותלושי שכר', secValue('bills'))}
-      ${biz.length ? row('#business', '💼', '#e9f1ff', 'העסק', 'החשבון העסקי – מחוץ לתקציב', biz.some((b) => b.balance != null) ? ils(biz.reduce((a, b) => a + (b.balance || 0), 0)) : '') : ''}
+      ${biz.length ? row('#business', '💼', '#e9f1ff', bizTitle(), 'החשבון העסקי – מחוץ לתקציב', biz.some((b) => b.balance != null) ? ils(biz.reduce((a, b) => a + (b.balance || 0), 0)) : '') : ''}
     </div>
     <div class="sgroup-t">⚙️ האפליקציה</div>
     <div class="sgroup card">
@@ -3706,7 +3726,7 @@ async function loadCategories() {
 }
 async function loadAcctNames() {
   const bk = await api('/api/bank-accounts').catch(() => null);
-  if (bk) ACCT_NAMES = Object.fromEntries(bk.accounts.filter((a) => a.name).map((a) => [a.key, a.name]));
+  if (bk) { ACCT_NAMES = Object.fromEntries(bk.accounts.filter((a) => a.name).map((a) => [a.key, a.name])); BIZ_NAME = bk.business_name || null; }
 }
 async function loadSettings() {
   const c = await api('/api/settings');
@@ -3786,7 +3806,7 @@ async function render() {
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
     else if (name === 'business') await screenBusiness(arg);
-    else if (name === 'bizevent') await screenBizEvent(arg);
+    else if (name === 'bizevent') { if (screenBizEvent.last !== arg) evCatF = null; screenBizEvent.last = arg; await screenBizEvent(arg); }
     else if (name === 'savings') await screenSavings();
     else if (name === 'compare') await screenCompare();
     else await screenHome();

@@ -56,6 +56,10 @@ const sumIn = (ls) => ls.filter((t) => !t.transfer && t.amount > 0).reduce((a, t
 const sumOut = (ls) => ls.filter((t) => !t.transfer && t.amount < 0).reduce((a, t) => a - t.amount, 0);
 const r2 = (n) => Math.round(n * 100) / 100;
 
+export async function bizName(pool) {
+  return (await pool.query(`SELECT value FROM app_meta WHERE key='business_name'`)).rows[0]?.value || null;
+}
+
 async function balances(pool) {
   const keys = [...(await businessAccounts(pool))];
   if (!keys.length) return { accounts: [], balance: null };
@@ -112,7 +116,7 @@ export async function bizMonth(pool, month = thisMonth()) {
   const events = (await pool.query('SELECT id, name FROM biz_events')).rows;
   const evName = new Map(events.map((e) => [e.id, e.name]));
   return {
-    month, from: a, ...(await balances(pool)),
+    month, from: a, name: await bizName(pool), ...(await balances(pool)),
     in: r2(sumIn(cur)), out: r2(sumOut(cur)),
     fromHome: r2(cur.filter((t) => t.transfer === 'from_home').reduce((s, t) => s + t.amount, 0)),
     toHome: r2(-cur.filter((t) => t.transfer === 'to_home').reduce((s, t) => s + t.amount, 0)),
@@ -134,7 +138,7 @@ export async function bizSummary(pool) {
   const toPay = r2(coming.reduce((s, e) => s + e.toPay, 0));
   const after = balance == null ? null : r2(balance - toPay);
   return {
-    on: true, balance, month, in: r2(sumIn(cur)), out: r2(sumOut(cur)),
+    on: true, name: await bizName(pool), balance, month, in: r2(sumIn(cur)), out: r2(sumOut(cur)),
     next: coming[0] ? { id: coming[0].id, name: coming[0].name, date: coming[0].date, toPay: coming[0].toPay } : null,
     coming: coming.length, toPay, after,
     warn: balance == null ? null : balance < 0 ? 'minus' : after < 0 ? 'short' : null,
