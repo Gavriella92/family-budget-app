@@ -1106,7 +1106,15 @@ async function api(req, res, url, user) {
   if (am && m === 'DELETE') {
     const r = await pool.query('DELETE FROM accounts WHERE id=$1', [am[1]]);
     if (!r.rowCount) return send(res, 400, { error: 'את החשבון הזה מגדירים בשרת (.env)' });
+    const { ignoreEnv } = await import('../providers.js');
+    await ignoreEnv(pool, am[1]); // a moved .env login must not come back from .env
     return send(res, 200, { ok: true });
+  }
+  // move the .env logins into the app (then they can be edited and removed here)
+  if (p === '/api/accounts/import-env' && m === 'POST') {
+    const { importEnvAccounts } = await import('../providers.js');
+    const moved = await importEnvAccounts(pool);
+    return send(res, 200, { ok: true, moved });
   }
   if (p === '/api/sync-now' && m === 'POST') {
     startSync(undefined);

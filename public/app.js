@@ -413,6 +413,10 @@ async function screenAccounts(arg) {
         </span><small class="accst">${statusOf(a)}</small></div>
       <div class="pairbox" id="pair-${a.id}" hidden></div>`).join('') || '<div class="empty" style="padding:22px">עוד לא חיברתם חשבון</div>'}
     </div>
+    ${acc.accounts.some((a) => a.source === 'env') ? `<div class="card" style="padding:14px 16px;margin-bottom:12px">
+      <div style="font-weight:600;margin-bottom:4px">📥 חלק מהחשבונות מוגדרים בקובץ בשרת</div>
+      <div class="hint" style="margin:0 0 10px">${esc(acc.accounts.filter((a) => a.source === 'env').map((a) => a.label).join(', '))} מוגדרים בקובץ ההגדרות (‎.env), ולכן אי אפשר למחוק אותם או לשנות להם סיסמה מכאן. אפשר להעביר אותם לאפליקציה – הסיסמאות נשמרות מוצפנות, וההיסטוריה והחיבור נשארים כמו שהם.</div>
+      <button class="btn ghost block" id="importEnv">📥 להעביר לאפליקציה</button></div>` : ''}
     ${bk.accounts.length ? `<div class="section-title">חשבונות בנק</div>
     <div class="card list">${bk.accounts.map((b) => `
       <div class="lrow acc"><span class="n">${b.business ? '💼' : '🏦'} ${b.name ? `${esc(b.name)} <small class="muted">${esc(b.label)}</small>` : `${esc(b.label)} <small class="muted num">…${esc(String(b.account_number).slice(-4))}</small>`} <button class="icon-btn" data-acname="${esc(b.key)}" data-cur="${esc(b.name || '')}" aria-label="שם לחשבון" style="font-size:14px">✏️</button></span>
@@ -427,6 +431,11 @@ async function screenAccounts(arg) {
     </div>`;
   document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
   document.getElementById('addAcc').onclick = () => accountPicker(acc.companies);
+  if (document.getElementById('importEnv')) document.getElementById('importEnv').onclick = async () => {
+    if (!(await confirmSheet({ title: '📥 להעביר לאפליקציה?', text: 'הפרטים יועתקו מהקובץ בשרת לאפליקציה, מוצפנים. מאותו רגע האפליקציה משתמשת בהעתק שלה, ואפשר למחוק או לשנות סיסמה מכאן. אחר כך אפשר למחוק את השורות מהקובץ ‎.env – זה לא חובה.', ok: 'להעביר' }))) return;
+    const r = await api('/api/accounts/import-env', { method: 'POST' });
+    toast(r.moved.length ? `✅ הועברו ${r.moved.length} חשבונות` : 'אין מה להעביר'); render();
+  };
   if (document.getElementById('syncNow')) document.getElementById('syncNow').onclick = async () => {
     await api('/api/sync-now', { method: 'POST' }); toast('🔄 מסנכרן… זה לוקח כמה דקות'); render();
   };
