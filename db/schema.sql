@@ -287,3 +287,50 @@ CREATE TABLE IF NOT EXISTS bills (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS bills_payments ON bills USING gin (payments jsonb_path_ops);
+
+-- The business book (Gabriela's business account): its own categories, events (each party) and what
+-- each business line is. Kept apart from the household tables – the business is out of the budget.
+CREATE TABLE IF NOT EXISTS biz_categories (
+  id          SERIAL PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  icon        TEXT,
+  kind        TEXT NOT NULL DEFAULT 'expense',   -- expense | income
+  sort_order  INT NOT NULL DEFAULT 100
+);
+INSERT INTO biz_categories (name, icon, kind, sort_order)
+SELECT * FROM (VALUES ('הכנסות מאירועים', '🎟️', 'income', 1), ('הכנסה אחרת', '💰', 'income', 2),
+  ('דיג׳יי ומוזיקה', '🎧', 'expense', 10), ('אולם ומקום', '🏛️', 'expense', 11), ('צילום', '📸', 'expense', 12),
+  ('עיצוב וקישוט', '🎈', 'expense', 13), ('אוכל ושתייה', '🍰', 'expense', 14), ('פרסום ושיווק', '📣', 'expense', 15),
+  ('ציוד', '🎤', 'expense', 16), ('עמלות ותוכנות', '🧾', 'expense', 17), ('רואת חשבון ומסים', '📑', 'expense', 18),
+  ('הוצאה אחרת', '📦', 'expense', 30)) AS v(name, icon, kind, sort_order)
+WHERE NOT EXISTS (SELECT 1 FROM biz_categories);
+
+CREATE TABLE IF NOT EXISTS biz_events (
+  id          SERIAL PRIMARY KEY,
+  name        TEXT NOT NULL,
+  event_date  DATE NOT NULL,
+  venue       TEXT,
+  note        TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- what was agreed with each supplier for an event (DJ 3,000…) – what's left to pay is this minus what was paid
+CREATE TABLE IF NOT EXISTS biz_event_lines (
+  id          SERIAL PRIMARY KEY,
+  event_id    INT NOT NULL REFERENCES biz_events(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  category_id INT REFERENCES biz_categories(id) ON DELETE SET NULL,
+  amount      NUMERIC(12,2) NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS biz_tx (
+  tx_id       BIGINT PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+  category_id INT REFERENCES biz_categories(id) ON DELETE SET NULL,
+  event_id    INT REFERENCES biz_events(id) ON DELETE SET NULL,
+  line_id     INT REFERENCES biz_event_lines(id) ON DELETE SET NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- learned: a business line with this wording goes to this category (and was a payment to this supplier)
+CREATE TABLE IF NOT EXISTS biz_rules (
+  pattern     TEXT PRIMARY KEY,
+  category_id INT REFERENCES biz_categories(id) ON DELETE CASCADE,
+  line_name   TEXT
+);

@@ -514,6 +514,84 @@ async function api(req, res, url, user) {
     await classify(pool, { sinceDays: 3650 });
     return send(res, 200, { ok: true });
   }
+  // ---- the business book: categories, events, a month, the home-screen summary ----
+  if (p.startsWith('/api/biz/') || p === '/api/biz') {
+    const bb = await import('../bizbook.js');
+    const num = (v) => (v === null || v === '' || v === undefined ? null : Number(v));
+    const money = (v) => Math.max(0, Math.round(Number(v || 0) * 100) / 100);
+    if (p === '/api/biz' && m === 'GET') {
+      const mo = url.searchParams.get('month');
+      return send(res, 200, await bb.bizMonth(pool, /^\d{4}-\d{2}$/.test(mo || '') ? mo : bb.thisMonth()));
+    }
+    if (p === '/api/biz/summary' && m === 'GET') return send(res, 200, await bb.bizSummary(pool));
+    if (p === '/api/biz/categories' && m === 'POST') {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim().slice(0, 40);
+      if (!name) return send(res, 400, { error: 'חסר שם' });
+      const r = await pool.query(`INSERT INTO biz_categories (name, icon, kind, sort_order) VALUES ($1, $2, $3, 50) ON CONFLICT (name) DO NOTHING RETURNING id`,
+        [name, String(b.icon || '📦').slice(0, 8), b.kind === 'income' ? 'income' : 'expense']);
+      if (!r.rowCount) return send(res, 400, { error: 'כבר יש קטגוריה בשם הזה' });
+      return send(res, 200, { ok: true, id: r.rows[0].id });
+    }
+    let bm = p.match(/^\/api\/biz\/categories\/(\d+)$/);
+    if (bm && m === 'PUT') {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim().slice(0, 40);
+      if (!name) return send(res, 400, { error: 'חסר שם' });
+      await pool.query('UPDATE biz_categories SET name=$2, icon=COALESCE($3, icon) WHERE id=$1', [bm[1], name, b.icon ? String(b.icon).slice(0, 8) : null]);
+      return send(res, 200, { ok: true });
+    }
+    if (bm && m === 'DELETE') { await pool.query('DELETE FROM biz_categories WHERE id=$1', [bm[1]]); return send(res, 200, { ok: true }); }
+    bm = p.match(/^\/api\/biz\/tx\/(\d+)$/);
+    if (bm && m === 'PUT') {
+      const b = await readJson(req);
+      const v = await bb.setBizTx(pool, Number(bm[1]), {
+        category_id: 'category_id' in b ? num(b.category_id) : undefined,
+        event_id: 'event_id' in b ? num(b.event_id) : undefined,
+        line_id: 'line_id' in b ? num(b.line_id) : undefined });
+      return v ? send(res, 200, { ok: true, ...v }) : send(res, 404, { error: 'not found' });
+    }
+    if (p === '/api/biz/events' && m === 'GET') return send(res, 200, { events: await bb.eventsWithTotals(pool) });
+    const evBody = async () => {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim().slice(0, 60);
+      if (!name) throw new Error('חסר שם לאירוע');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) throw new Error('חסר תאריך');
+      return [name, b.date, String(b.venue || '').trim().slice(0, 60) || null, String(b.note || '').trim().slice(0, 300) || null];
+    };
+    if (p === '/api/biz/events' && m === 'POST') {
+      try {
+        const r = await pool.query('INSERT INTO biz_events (name, event_date, venue, note) VALUES ($1, $2, $3, $4) RETURNING id', await evBody());
+        return send(res, 200, { ok: true, id: r.rows[0].id });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    bm = p.match(/^\/api\/biz\/events\/(\d+)$/);
+    if (bm && m === 'GET') { const e = await bb.bizEvent(pool, bm[1]); return e ? send(res, 200, e) : send(res, 404, { error: 'not found' }); }
+    if (bm && m === 'PUT') {
+      try { await pool.query('UPDATE biz_events SET name=$2, event_date=$3, venue=$4, note=$5 WHERE id=$1', [bm[1], ...(await evBody())]); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+      return send(res, 200, { ok: true });
+    }
+    if (bm && m === 'DELETE') { await pool.query('DELETE FROM biz_events WHERE id=$1', [bm[1]]); return send(res, 200, { ok: true }); }
+    bm = p.match(/^\/api\/biz\/events\/(\d+)\/lines$/);
+    if (bm && m === 'POST') {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim().slice(0, 60);
+      if (!name) return send(res, 400, { error: 'חסר שם (למשל: דיג׳יי)' });
+      const r = await pool.query('INSERT INTO biz_event_lines (event_id, name, category_id, amount) VALUES ($1, $2, $3, $4) RETURNING id', [bm[1], name, num(b.category_id), money(b.amount)]);
+      return send(res, 200, { ok: true, id: r.rows[0].id });
+    }
+    bm = p.match(/^\/api\/biz\/lines\/(\d+)$/);
+    if (bm && m === 'PUT') {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim().slice(0, 60);
+      if (!name) return send(res, 400, { error: 'חסר שם' });
+      await pool.query('UPDATE biz_event_lines SET name=$2, category_id=$3, amount=$4 WHERE id=$1', [bm[1], name, num(b.category_id), money(b.amount)]);
+      return send(res, 200, { ok: true });
+    }
+    if (bm && m === 'DELETE') { await pool.query('DELETE FROM biz_event_lines WHERE id=$1', [bm[1]]); return send(res, 200, { ok: true }); }
+    return send(res, 404, { error: 'not found' });
+  }
   // the business account(s): balance, money in/out by month, this month's lines
   if (p === '/api/business' && m === 'GET') {
     const { businessAccounts } = await import('../business.js');

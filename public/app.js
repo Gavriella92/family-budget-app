@@ -1294,10 +1294,11 @@ async function screenHome() {
   const [s, inc, waiting, sav, fx, fc] = await Promise.all([api(`/api/summary?month=${month}`), api(`/api/income?month=${month}`), countWaiting(),
     api(`/api/savings?month=${month}`).catch(() => null), api(`/api/fixed?month=${month}`).catch(() => ({ items: [] })),
     api(`/api/forecast?month=${month}`).catch(() => null)]);
-  const [plan, hist, unlinked] = await Promise.all([
+  const [plan, hist, unlinked, biz] = await Promise.all([
     fc?.future ? api(`/api/planned?month=${month}`).catch(() => null) : null,
     api(`/api/category-history?month=${month}`).catch(() => null),
-    api('/api/unlinked-cards').then((r) => r.cards).catch(() => [])]);
+    api('/api/unlinked-cards').then((r) => r.cards).catch(() => []),
+    api('/api/biz/summary').catch(() => null)]);
   catHist = hist;
   fixedItems = fx.items;
   // the open month moves on by itself (charge day, new month) – an app left open keeps up
@@ -1317,6 +1318,7 @@ async function screenHome() {
     ${!s.categories.some((c) => c.budget !== null && c.name !== 'לקבועים') ? `<a class="banner" href="#settings/budget"><span class="em">💡</span><span class="grow">עוד לא הגדרתם תקציב לסופר, דלק ושאר הקטגוריות – הגדרות ← 💰 תקציב חודשי</span><span>‹</span></a>` : ''}
     ${monthPicker(isNow)}
     ${monthCard({ f: fc, t, inc, toCome, isNow, daysLeft, plan })}
+    ${isNow ? bizHomeCard(biz) : ''}
     ${sav ? savingsCard(sav, { month, isOpen: month === openM, fc }) : ''}
     <div class="section-title">קטגוריות <small>${monthLabel(month)} · <button type="button" class="quiet-link" data-reorder="top" data-shown="${s.categories.filter(shownOnHome).map((c) => c.id).join(',')}">שינוי סדר</button></small></div>
     <div class="cats">${s.categories.filter(shownOnHome).map(catCard).join('')}</div>
@@ -2459,43 +2461,251 @@ async function screenTransactions() {
 
 
 // ---------- the business account (out of the household budget) ----------
-async function screenBusiness() {
-  const r = await api(`/api/business?month=${month}`);
-  const isNow = month >= openM;
-  const sign = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}${ils(Math.abs(n))}`;
-  const card = (a) => {
-    const m = a.months.find((x) => x.month === month) || { in: 0, out: 0 };
-    const max = Math.max(1, ...a.months.map((x) => Math.max(x.in, x.out)));
-    const net = m.in - m.out;
-    const rows = a.transactions.map((t) => {
-      const amt = Number(t.charged_amount);
-      return `<a class="tx" href="#tx/${t.id}"><div class="tile" style="background:${amt > 0 ? '#e6f6ee' : '#f3f4fb'}">${amt > 0 ? '⬇️' : '⬆️'}</div>
-        <div class="d"><div class="t"><span class="nm">${esc(t.description)}</span></div><div class="s">${esc(dayLabel(t.txn_date))}${t.memo ? ` · ${esc(t.memo.slice(0, 40))}` : ''}</div></div>
-        <div class="a num ${amt > 0 ? 'good' : ''}">${sign(amt)}</div></a>`;
-    }).join('');
-    return `<div class="card biz">
-      <div class="biz-head"><span>💼 ${a.name ? esc(a.name) : `${esc(a.label)} <small class="muted num">…${esc(String(a.account_number).slice(-4))}</small>`}</span>
-        ${a.balance != null ? `<span class="biz-bal num ${a.balance < 0 ? 'neg' : ''}">${a.balance < 0 ? '−' : ''}${ils(Math.abs(a.balance))}</span>` : ''}</div>
-      ${a.updated_at ? `<div class="hint" style="margin-top:-6px">יתרה · עודכן ${new Date(a.updated_at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' })}</div>` : ''}
-      <div class="biz-month">
-        <div><small>נכנס</small><b class="num good">${ils(m.in)}</b></div>
-        <div><small>יצא</small><b class="num">${ils(m.out)}</b></div>
-        <div><small>נשאר</small><b class="num ${net < 0 ? 'neg' : 'good'}">${sign(net)}</b></div>
-      </div>
-      <div class="biz-bars">${a.months.map((x) => `<div class="bb ${x.month === month ? 'cur' : ''}">
-          <div class="pair"><i class="in" style="height:${Math.round((x.in / max) * 100)}%"></i><i class="out" style="height:${Math.round((x.out / max) * 100)}%"></i></div>
-          <small>${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}</small></div>`).join('')}</div>
-      <div class="hint">ירוק – נכנס · אפור – יצא</div>
-      <div class="txs">${rows || '<div class="empty" style="padding:16px">אין תנועות בחודש הזה</div>'}</div>
-    </div>`;
+// The business screens keep their own month: a calendar month (the household's charge-day month is not theirs)
+let bizM = null;
+const bizMonthNow = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
+const bizShift = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 15)).toISOString().slice(0, 7); };
+const bsign = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}${ils(Math.abs(n))}`;
+let BIZ_CATS = [];
+const bizCat = (id) => BIZ_CATS.find((c) => c.id === id) || null;
+
+function bizTxRow(t) {
+  const c = bizCat(t.category_id);
+  const amt = Number(t.amount);
+  const tag = t.transfer ? `<span class="pill gray">${t.transfer === 'from_home' ? '🏠 מהבית' : '🏠 לבית'}</span>`
+    : `${c ? `<span class="pill ${t.category_auto ? 'gray' : ''}">${esc(c.icon || '')} ${esc(c.name)}</span>` : '<span class="pill warn">❓ בלי קטגוריה</span>'}${t.event_name ? `<span class="pill ev">🎉 ${esc(t.event_name)}</span>` : ''}`;
+  return `<button type="button" class="tx biztx" data-biztx="${t.id}"><div class="tile" style="background:${amt > 0 ? '#e6f6ee' : '#f3f4fb'}">${t.transfer ? '🏠' : c?.icon || (amt > 0 ? '⬇️' : '⬆️')}</div>
+    <div class="d"><div class="t"><span class="nm">${esc(t.description)}${t.memo ? ` <small class="muted">${esc(t.memo.slice(0, 30))}</small>` : ''}</span></div>
+      <div class="s">${esc(dayLabel(t.txn_date))}</div><div class="tg">${tag}</div></div>
+    <div class="a num ${amt > 0 ? 'good' : ''}">${bsign(amt)}</div></button>`;
+}
+
+/** What a business line is: category, event, supplier. */
+async function bizTxSheet(t, onDone, { event = null } = {}) {
+  const evs = (await api('/api/biz/events')).events;
+  const today = ilDate(new Date().toISOString());
+  const sorted = [...evs].sort((a, b) => (b.date >= today) - (a.date >= today) || (a.date >= today ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
+  const amt = Number(t.amount);
+  const kinds = amt > 0 ? ['income', 'expense'] : ['expense', 'income'];
+  const cats = kinds.flatMap((k) => BIZ_CATS.filter((c) => c.kind === k));
+  let cat = t.category_id; let ev = t.event_id || event || ''; let line = t.line_id || t.line_hint || '';
+  const { el, form, close } = openSheet(`
+    <h3>${esc(t.description)} <bdi class="num ${amt > 0 ? 'good' : ''}">${bsign(amt)}</bdi></h3>
+    <div class="hint" style="margin-top:-4px">${esc(dayLabel(t.txn_date))}${t.memo ? ` · ${esc(t.memo)}` : ''}</div>
+    ${t.transfer ? `<div class="hint">🏠 ${t.transfer === 'from_home' ? 'כסף שהגיע מחשבון הבית' : 'כסף שעבר לחשבון הבית'} – לא נספר כהכנסה או הוצאה של העסק.</div>` : ''}
+    <div class="lbl">קטגוריה</div>
+    <div class="chips wrap" id="bcats">${cats.map((c) => `<button type="button" class="chip ${c.id === cat ? 'on' : ''}" data-c="${c.id}">${esc(c.icon || '')} ${esc(c.name)}</button>`).join('')}
+      <button type="button" class="chip" data-newcat>＋ חדשה</button></div>
+    ${t.category_auto ? '<div class="hint">נבחרה לבד לפי תנועה דומה – אפשר לשנות</div>' : ''}
+    <label>אירוע<select name="ev"><option value="">— לא שייך לאירוע —</option>${sorted.map((e) => `<option value="${e.id}" ${e.id === Number(ev) ? 'selected' : ''}>${esc(e.name)} · ${dm(e.date)}</option>`).join('')}</select></label>
+    <div id="blines"></div>
+    <button class="btn brand block" type="submit">שמירה</button>
+    <a class="btn ghost block" href="#tx/${t.id}" data-close>לפרטי התנועה המלאים</a>
+    <button class="btn ghost block" type="button" data-close>ביטול</button>`);
+  const drawLines = async () => {
+    const box = el.querySelector('#blines');
+    if (!ev) { box.innerHTML = ''; line = ''; return; }
+    const e = await api(`/api/biz/events/${ev}`);
+    box.innerHTML = e.suppliers.length && amt < 0 ? `<label>לאיזה ספק?<select name="line"><option value="">— לא לספק מסוים —</option>${e.suppliers.map((x) => `<option value="${x.id}" ${x.id === Number(line) ? 'selected' : ''}>${esc(x.name)} · סוכם ${ils(x.amount)} · נשאר ${ils(x.left)}</option>`).join('')}</select></label>` : '';
+    box.querySelector('select')?.addEventListener('change', (x) => { line = x.target.value; });
   };
+  el.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => { cat = Number(b.dataset.c); el.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('on', x === b)); }; });
+  el.querySelector('[data-newcat]').onclick = () => { close(); setTimeout(() => bizCatSheet(null, amt > 0 ? 'income' : 'expense', onDone), 250); };
+  form.querySelector('[name=ev]').onchange = (x) => { ev = x.target.value; line = ''; drawLines(); };
+  drawLines();
+  form.onsubmit = async (x) => {
+    x.preventDefault();
+    await api(`/api/biz/tx/${t.id}`, { method: 'PUT', body: { category_id: cat || null, event_id: ev || null, line_id: line || null } });
+    close(); toast('✅ נשמר'); onDone?.();
+  };
+}
+
+function bizCatSheet(c, kind, onDone) {
+  formSheet({ title: c ? '✏️ קטגוריה של העסק' : '＋ קטגוריה חדשה לעסק',
+    fields: [{ name: 'icon', label: 'סמל', type: 'emoji', value: c?.icon }, { name: 'name', label: 'שם', value: c?.name || '', placeholder: 'למשל: מתנות למשתתפות', required: true },
+      ...(c ? [] : [{ name: 'kind', label: 'סוג', type: 'select', value: kind, options: [{ value: 'expense', label: 'הוצאה' }, { value: 'income', label: 'הכנסה' }] }])],
+    extra: c ? { label: '🗑 מחיקת הקטגוריה', onClick: async () => {
+      if (!(await confirmSheet({ title: `למחוק את ${c.name}?`, text: 'התנועות שבה יחזרו להיות בלי קטגוריה.', ok: 'מחיקה', danger: true }))) return;
+      await api(`/api/biz/categories/${c.id}`, { method: 'DELETE' }); onDone?.();
+    } } : null,
+    onSubmit: async (v) => {
+      await api(c ? `/api/biz/categories/${c.id}` : '/api/biz/categories', { method: c ? 'PUT' : 'POST', body: v });
+      toast('✅ נשמר'); setTimeout(() => onDone?.(), 0);
+    } });
+}
+
+function bizEventSheet(e, onDone) {
+  formSheet({ title: e ? '✏️ האירוע' : '🎉 אירוע חדש',
+    fields: [{ name: 'name', label: 'שם', value: e?.name || '', placeholder: 'למשל: מסיבת חנוכה', required: true },
+      { name: 'date', label: 'תאריך', type: 'date', value: e?.date || '', required: true },
+      { name: 'venue', label: 'מקום', value: e?.venue || '', placeholder: 'לא חובה' },
+      { name: 'note', label: 'הערה', value: e?.note || '', placeholder: 'לא חובה' }],
+    extra: e ? { label: '🗑 מחיקת האירוע', onClick: async () => {
+      if (!(await confirmSheet({ title: `למחוק את ${e.name}?`, text: 'התנועות לא נמחקות – רק השיוך שלהן לאירוע.', ok: 'מחיקה', danger: true }))) return;
+      await api(`/api/biz/events/${e.id}`, { method: 'DELETE' }); location.hash = '#business/events';
+    } } : null,
+    onSubmit: async (v) => {
+      const r = await api(e ? `/api/biz/events/${e.id}` : '/api/biz/events', { method: e ? 'PUT' : 'POST', body: v });
+      setTimeout(() => (e ? onDone?.() : (location.hash = `#bizevent/${r.id}`)), 0);
+    } });
+}
+
+function bizLineSheet(evId, l, onDone) {
+  formSheet({ title: l ? '✏️ ספק' : '＋ ספק לאירוע', intro: 'כמה סוכם איתו – התשלומים אליו יורדו מזה, ותראו כמה נשאר לשלם',
+    fields: [{ name: 'name', label: 'מי', value: l?.name || '', placeholder: 'למשל: דיג׳יי רון', required: true },
+      { name: 'amount', label: 'כמה סוכם (₪)', type: 'number', value: l?.amount ?? '', required: true },
+      { name: 'category_id', label: 'קטגוריה', type: 'select', value: l?.category_id ?? '', options: [{ value: '', label: '—' }, ...BIZ_CATS.filter((c) => c.kind === 'expense').map((c) => ({ value: c.id, label: `${c.icon || ''} ${c.name}` }))] }],
+    extra: l ? { label: '🗑 הסרת הספק', onClick: async () => { await api(`/api/biz/lines/${l.id}`, { method: 'DELETE' }); onDone?.(); } } : null,
+    onSubmit: async (v) => {
+      await api(l ? `/api/biz/lines/${l.id}` : `/api/biz/events/${evId}/lines`, { method: l ? 'PUT' : 'POST', body: v });
+      setTimeout(() => onDone?.(), 0);
+    } });
+}
+
+function bizEventCard(e) {
+  const today = ilDate(new Date().toISOString());
+  return `<a class="card bizev" href="#bizevent/${e.id}">
+    <div class="be-top"><span class="be-name">🎉 ${esc(e.name)}</span><span class="muted">${dm(e.date)}${e.date >= today ? '' : ' · עבר'}</span></div>
+    ${e.venue ? `<div class="hint" style="margin:0">${esc(e.venue)}</div>` : ''}
+    <div class="be-nums"><span>נכנס <b class="num good">${ils(e.income)}</b></span><span>יצא <b class="num">${ils(e.expenses)}</b></span><span>${e.profit >= 0 ? 'רווח' : 'הפסד'} <b class="num ${e.profit < 0 ? 'neg' : 'good'}">${ils(Math.abs(e.profit))}</b></span></div>
+    ${e.toPay > 0 ? `<div class="be-owe">💳 נשאר לשלם לספקים <b class="num">${ils(e.toPay)}</b></div>` : ''}</a>`;
+}
+
+async function screenBusiness(arg) {
+  const tab = arg === 'events' ? 'events' : arg === 'tx' ? 'tx' : 'home';
+  bizM ||= bizMonthNow();
+  const [r, evs] = await Promise.all([api(`/api/biz?month=${bizM}`), api('/api/biz/events')]);
+  BIZ_CATS = r.categories;
+  const head = `<div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>💼 העסק</h2><span style="width:40px"></span></div>`;
+  if (!r.accounts.length) {
+    $app.innerHTML = `${head}<div class="empty"><span class="big">💼</span>עוד לא סומן חשבון עסקי.<br><a href="#accounts">סימון בהגדרות ← בנק, אשראי וסנכרון ‹</a></div>`;
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#home'));
+    return;
+  }
+  const tabs = `<div class="seg ftabs">${[['home', 'סקירה', '#business'], ['events', `אירועים${evs.events.length ? ` (${evs.events.length})` : ''}`, '#business/events'], ['tx', 'תנועות', '#business/tx']]
+    .map(([k, l, h]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tabto="${h}">${l}</button>`).join('')}</div>`;
+  const mpick = `<div class="month-pick"><button class="round-btn" id="bmPrev" aria-label="חודש קודם">›</button><div><h2 style="margin:0">${monthLabel(bizM)}</h2></div>
+    <button class="round-btn" id="bmNext" aria-label="חודש הבא" ${bizM >= bizMonthNow() ? 'disabled' : ''}>‹</button></div>`;
+  const net = r.in - r.out;
+  let body = '';
+  if (tab === 'home') {
+    const max = Math.max(1, ...r.months.map((x) => Math.max(x.in, x.out)));
+    const today = ilDate(new Date().toISOString());
+    const coming = evs.events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+    body = `
+      <div class="card biz">
+        ${r.accounts.map((a) => `<div class="biz-head"><span>💼 ${a.name ? esc(a.name) : `${esc(providerLabel(a.provider))} <small class="muted num">…${esc(String(a.account_number).slice(-4))}</small>`}</span>
+          ${a.balance != null ? `<span class="biz-bal num ${a.balance < 0 ? 'neg' : ''}">${a.balance < 0 ? '−' : ''}${ils(Math.abs(a.balance))}</span>` : ''}</div>`).join('')}
+        <div class="biz-month">
+          <div><small>נכנס</small><b class="num good">${ils(r.in)}</b></div>
+          <div><small>יצא</small><b class="num">${ils(r.out)}</b></div>
+          <div><small>${net >= 0 ? 'רווח' : 'הפסד'}</small><b class="num ${net < 0 ? 'neg' : 'good'}">${ils(Math.abs(net))}</b></div>
+        </div>
+        ${r.fromHome || r.toHome ? `<div class="hint" style="margin:-4px 0 8px">🏠 ${r.fromHome ? `מהבית לעסק <span class="num">${ils(r.fromHome)}</span>` : ''}${r.fromHome && r.toHome ? ' · ' : ''}${r.toHome ? `מהעסק לבית <span class="num">${ils(r.toHome)}</span>` : ''} – לא נספר כאן כהכנסה או הוצאה</div>` : ''}
+        <div class="biz-bars">${r.months.map((x) => `<div class="bb ${x.month === bizM ? 'cur' : ''}">
+            <div class="pair"><i class="in" style="height:${Math.round((x.in / max) * 100)}%"></i><i class="out" style="height:${Math.round((x.out / max) * 100)}%"></i></div>
+            <small>${MONTHS_SHORT[Number(x.month.slice(5)) - 1]}</small></div>`).join('')}</div>
+        <div class="hint">ירוק – נכנס · אפור – יצא</div>
+      </div>
+      ${r.uncategorized ? `<a class="banner warm" href="#business/tx" data-filter="none"><span class="em">❓</span><span class="grow">${r.uncategorized === 1 ? 'תנועה אחת' : `${r.uncategorized} תנועות`} בלי קטגוריה</span><span>‹</span></a>` : ''}
+      <div class="section-title">אירועים קרובים <small><a href="#business/events">כל האירועים ‹</a></small></div>
+      ${coming.slice(0, 3).map(bizEventCard).join('') || `<button class="mc-add" type="button" data-newev>＋ אירוע חדש<small>כל מסיבה בנפרד: הכנסות, הוצאות, רווח ומה נשאר לשלם</small></button>`}
+      <div class="section-title">לפי קטגוריה <small>${monthLabel(bizM)}</small></div>
+      <div class="card list">${r.byCat.map((c) => `<button type="button" class="lrow bizcat" data-catf="${c.id}"><span class="n">${esc(c.icon || '')} ${esc(c.name)} <small class="muted">${c.n}</small></span><b class="num ${c.kind === 'income' ? 'good' : ''}">${ils(c.amount)}</b></button>`).join('') || '<div class="empty" style="padding:16px">אין עדיין תנועות מסווגות בחודש הזה</div>'}</div>
+      <button class="quiet-link" type="button" id="bizCats" style="margin:6px 4px">✏️ עריכת הקטגוריות של העסק</button>`;
+  } else if (tab === 'events') {
+    const today = ilDate(new Date().toISOString());
+    const coming = evs.events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+    const past = evs.events.filter((e) => e.date < today);
+    const tot = (ls, k) => ls.reduce((a, e) => a + e[k], 0);
+    body = `<button class="btn brand block" type="button" data-newev style="margin-bottom:12px">🎉 אירוע חדש</button>
+      ${coming.length ? `<div class="section-title">קרובים</div>${coming.map(bizEventCard).join('')}` : ''}
+      ${past.length ? `<div class="section-title">שעברו <small>רווח בסך הכול <span class="num">${ils(tot(past, 'profit'))}</span></small></div>${past.map(bizEventCard).join('')}` : ''}
+      ${evs.events.length ? '' : '<div class="empty"><span class="big">🎉</span>עוד אין אירועים.<br>פותחים אירוע לכל מסיבה, ומצרפים אליו את התשלומים (מקדמה לדיג׳יי, אולם…) ואת ההכנסות.</div>'}`;
+  } else {
+    const f = sessionStorage.getItem('bizF') || '';
+    const used = BIZ_CATS.filter((c) => r.transactions.some((t) => t.category_id === c.id));
+    const shown = r.transactions.filter((t) => !f || (f === 'none' ? !t.transfer && t.category_id == null : t.category_id === Number(f)));
+    body = `<div class="chips wrap" style="margin-bottom:10px"><button class="chip ${!f ? 'on' : ''}" data-f="">הכול</button>
+        ${r.uncategorized ? `<button class="chip ${f === 'none' ? 'on' : ''}" data-f="none">❓ בלי קטגוריה (${r.uncategorized})</button>` : ''}
+        ${used.map((c) => `<button class="chip ${f === String(c.id) ? 'on' : ''}" data-f="${c.id}">${esc(c.icon || '')} ${esc(c.name)}</button>`).join('')}</div>
+      <div class="txs">${shown.map(bizTxRow).join('') || '<div class="empty" style="padding:16px">אין תנועות</div>'}</div>`;
+  }
+  $app.innerHTML = `${head}${tabs}${tab !== 'events' ? mpick : ''}${body}`;
+  document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#home'));
+  $app.querySelectorAll('[data-tabto]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); history.replaceState(history.state, '', a.dataset.tabto); render(); }; });
+  const go = (k) => { bizM = bizShift(bizM, k); render(); };
+  document.getElementById('bmPrev')?.addEventListener('click', () => go(-1));
+  document.getElementById('bmNext')?.addEventListener('click', () => go(1));
+  $app.querySelectorAll('[data-newev]').forEach((b) => { b.onclick = () => bizEventSheet(null); });
+  document.getElementById('bizCats')?.addEventListener('click', () => bizCatsSheet());
+  $app.querySelectorAll('[data-filter]').forEach((a) => { a.addEventListener('click', () => sessionStorage.setItem('bizF', a.dataset.filter)); });
+  $app.querySelectorAll('[data-catf]').forEach((b) => { b.onclick = () => { sessionStorage.setItem('bizF', b.dataset.catf); location.hash = '#business/tx'; }; });
+  $app.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { sessionStorage.setItem('bizF', b.dataset.f); render(); }; });
+  $app.querySelectorAll('[data-biztx]').forEach((b) => { b.onclick = () => bizTxSheet(r.transactions.find((t) => t.id === Number(b.dataset.biztx)), () => render()); });
+}
+
+function bizCatsSheet() {
+  const { el, close } = openSheet(`<h3>הקטגוריות של העסק</h3>
+    ${['income', 'expense'].map((k) => `<div class="lbl">${k === 'income' ? 'הכנסות' : 'הוצאות'}</div>
+      <div class="chips wrap">${BIZ_CATS.filter((c) => c.kind === k).map((c) => `<button type="button" class="chip" data-ec="${c.id}">${esc(c.icon || '')} ${esc(c.name)} ✏️</button>`).join('')}
+        <button type="button" class="chip" data-nc="${k}">＋ חדשה</button></div>`).join('')}
+    <button class="btn ghost block" type="button" data-close>סגירה</button>`);
+  el.querySelectorAll('[data-ec]').forEach((b) => { b.onclick = () => { close(); setTimeout(() => bizCatSheet(bizCat(Number(b.dataset.ec)), null, () => render()), 250); }; });
+  el.querySelectorAll('[data-nc]').forEach((b) => { b.onclick = () => { close(); setTimeout(() => bizCatSheet(null, b.dataset.nc, () => render()), 250); }; });
+}
+
+async function screenBizEvent(id) {
+  const [e, r] = await Promise.all([api(`/api/biz/events/${id}`), api(`/api/biz?month=${bizMonthNow()}`)]);
+  BIZ_CATS = r.categories;
+  const evName = e.name;
+  const row = (t) => bizTxRow({ ...t, event_name: null });
   $app.innerHTML = `
-    <div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>💼 העסק</h2><span style="width:40px"></span></div>
-    ${monthPicker(isNow)}
-    <div class="hint" style="margin:0 6px 10px">מחוץ לתקציב הבית. כסף שעובר מכאן לחשבון הבית נספר שם כהכנסה – „משיכה מהעסק”.</div>
-    ${r.accounts.length ? r.accounts.map(card).join('') : '<div class="empty"><span class="big">💼</span>עוד לא סומן חשבון עסקי.<br><a href="#accounts">סימון בהגדרות ← בנק, אשראי וסנכרון ‹</a></div>'}`;
-  document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#settings'));
-  bindMonthPicker(isNow);
+    <div class="month-pick" style="margin-bottom:4px"><button class="round-btn" id="back" aria-label="חזרה">→</button><h2>🎉 ${esc(evName)}</h2><button class="round-btn" id="evEdit" aria-label="עריכה">✏️</button></div>
+    <div class="hint" style="text-align:center;margin:-4px 0 10px">${dm(e.date)}${e.venue ? ` · ${esc(e.venue)}` : ''}${e.note ? ` · ${esc(e.note)}` : ''}</div>
+    <div class="card biz">
+      <div class="biz-month">
+        <div><small>נכנס</small><b class="num good">${ils(e.income)}</b></div>
+        <div><small>יצא</small><b class="num">${ils(e.expenses)}</b></div>
+        <div><small>${e.profit >= 0 ? 'רווח' : 'הפסד'}</small><b class="num ${e.profit < 0 ? 'neg' : 'good'}">${ils(Math.abs(e.profit))}</b></div>
+      </div>
+      ${e.toPay > 0 ? `<div class="be-owe">💳 נשאר לשלם לספקים <b class="num">${ils(e.toPay)}</b> · אחרי זה הרווח יהיה <b class="num ${e.profit - e.toPay < 0 ? 'neg' : ''}">${bsign(e.profit - e.toPay)}</b></div>` : ''}
+    </div>
+    <div class="section-title">ספקים <small>מה סוכם ומה שולם</small></div>
+    <div class="card list">${e.suppliers.map((s) => `<button type="button" class="lrow sup" data-sup="${s.id}">
+        <span class="n">${esc(bizCat(s.category_id)?.icon || '🤝')} ${esc(s.name)}<small class="muted"> שולם ${ils(s.paid)} מתוך ${ils(s.amount)}</small>
+          <span class="supbar"><i style="width:${s.amount ? Math.min(100, Math.round((s.paid / s.amount) * 100)) : 0}%"></i></span></span>
+        <b class="num ${s.left ? '' : 'good'}">${s.left ? `נשאר ${ils(s.left)}` : '✓ שולם'}</b></button>`).join('')}
+      <button type="button" class="lrow" id="addSup"><span class="n">＋ ספק <small class="muted">דיג׳יי, אולם, צלם… וכמה סוכם</small></span></button></div>
+    <div class="section-title">התנועות של האירוע <small>${e.transactions.length}</small></div>
+    <div class="txs">${e.transactions.map(row).join('') || '<div class="empty" style="padding:16px">עוד לא צורפו תנועות. אפשר לבחור מההצעות למטה</div>'}</div>
+    ${e.suggest.length ? `<div class="section-title">אולי שייך לאירוע? <small>תנועות מהתקופה שלפניו</small></div>
+    <div class="txs">${e.suggest.map((t) => `<div class="sugrow">${row(t)}<button type="button" class="btn small brand" data-add="${t.id}" data-line="${t.line_hint || ''}">＋${t.line_hint ? ` ${esc(t.supplier)}` : ''}</button></div>`).join('')}</div>` : ''}`;
+  document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#business/events'));
+  document.getElementById('evEdit').onclick = () => bizEventSheet(e, () => render());
+  document.getElementById('addSup').onclick = () => bizLineSheet(e.id, null, () => render());
+  $app.querySelectorAll('[data-sup]').forEach((b) => { b.onclick = () => bizLineSheet(e.id, e.suppliers.find((s) => s.id === Number(b.dataset.sup)), () => render()); });
+  const all = [...e.transactions, ...e.suggest];
+  $app.querySelectorAll('[data-biztx]').forEach((b) => { b.onclick = () => bizTxSheet(all.find((t) => t.id === Number(b.dataset.biztx)), () => render(), { event: e.id }); });
+  $app.querySelectorAll('[data-add]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      await api(`/api/biz/tx/${b.dataset.add}`, { method: 'PUT', body: { event_id: e.id, ...(b.dataset.line ? { line_id: b.dataset.line } : {}) } });
+      toast(`✅ צורף ל${evName}`); render();
+    };
+  });
+}
+
+/** Home screen: the business at a glance – it affects the house */
+function bizHomeCard(b) {
+  if (!b?.on) return '';
+  const warn = b.warn === 'minus' ? `<div class="bh-warn">⚠️ העסק במינוס – כדאי לבדוק אם צריך להעביר אליו כסף מהבית</div>`
+    : b.warn === 'short' ? `<div class="bh-warn">⚠️ אחרי התשלומים לספקים של האירועים הקרובים (<span class="num">${ils(b.toPay)}</span>) העסק ירד ל<span class="num">${bsign(b.after)}</span></div>` : '';
+  return `<a class="card bizhome ${b.warn ? 'warn' : ''}" href="#business">
+    <div class="bh-top"><span class="bh-t">💼 העסק</span>${b.balance != null ? `<span class="num bh-bal ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(Math.abs(b.balance))}</span>` : ''}</div>
+    <div class="bh-line">${MONTHS[Number(b.month.slice(5)) - 1]}: נכנס <b class="num good">${ils(b.in)}</b> · יצא <b class="num">${ils(b.out)}</b></div>
+    ${b.next ? `<div class="bh-line">🎉 ${esc(b.next.name)} · ${dm(b.next.date)}${b.next.toPay ? ` · נשאר לשלם <b class="num">${ils(b.next.toPay)}</b>` : ''}</div>` : ''}
+    ${warn}</a>`;
 }
 
 // ---------- search (all months) ----------
@@ -3567,7 +3777,8 @@ async function render() {
     else if (name === 'loan') await screenLoan(arg);
     else if (name === 'settings' || name === 'status') await screenSettings(arg);
     else if (name === 'accounts') await screenAccounts(arg);
-    else if (name === 'business') await screenBusiness();
+    else if (name === 'business') await screenBusiness(arg);
+    else if (name === 'bizevent') await screenBizEvent(arg);
     else if (name === 'savings') await screenSavings();
     else if (name === 'compare') await screenCompare();
     else await screenHome();

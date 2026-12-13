@@ -957,3 +957,31 @@ a.card.fsum { display: block; text-decoration: none; color: inherit; padding: 14
 .ftabs button { font-size: 13.5px; }
 .cmp-scope button, .cmp-per button { font-size: 12.5px; padding: 8px 3px; }
 .cmp-scope, .cmp-per { margin: 4px 0 8px; }
+
+/* the business book */
+button.tx.biztx { width: 100%; border: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.biztx .tg { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.biztx .tg .pill { margin: 0; }
+.pill.warn { background: #fff4e0; color: #b26a00; }
+.pill.ev { background: #fdeaf4; color: #b0306f; }
+button.lrow { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.bizev { display: block; padding: 14px 16px; margin-bottom: 10px; color: inherit; text-decoration: none; }
+.be-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.be-name { font-weight: 800; font-size: 16px; }
+.be-nums { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.be-nums b { color: var(--ink); font-size: 15px; margin-inline-start: 2px; }
+.be-nums b.good { color: var(--good, #2e9e62); } .be-nums b.neg { color: var(--bad, #d64545); }
+.be-owe { margin-top: 8px; font-size: 13px; background: #fff7e8; border-radius: 12px; padding: 8px 10px; }
+.bizhome { display: block; padding: 14px 16px; margin: 0 0 14px; color: inherit; text-decoration: none; }
+.bizhome.warn { box-shadow: 0 0 0 2px #f5b54a inset, var(--shadow); }
+.bh-top { display: flex; justify-content: space-between; align-items: baseline; }
+.bh-t { font-weight: 800; font-size: 16px; }
+.bh-bal { font-weight: 800; font-size: 20px; } .bh-bal.neg { color: var(--bad, #d64545); }
+.bh-line { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.bh-line b { color: var(--ink); } .bh-line b.good { color: var(--good, #2e9e62); }
+.bh-warn { margin-top: 8px; font-size: 13px; background: #fff4e0; color: #8a5300; border-radius: 12px; padding: 8px 10px; }
+.sup .n { flex-direction: column; align-items: flex-start; gap: 4px; flex: 1; }
+.supbar { display: block; width: 100%; max-width: 220px; height: 6px; background: #eef0f6; border-radius: 99px; overflow: hidden; }
+.supbar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+.sugrow { display: flex; align-items: center; gap: 8px; }
+.sugrow .tx { flex: 1; min-width: 0; }
