@@ -64,5 +64,9 @@ test('events: suppliers, paid and left, suggestions, learning, transfers apart',
     assert.equal(mo.fromHome >= 3000, true);
     assert.equal(mo.in >= 6000 && !mo.transactions.some((t) => t.transfer && t.category_id), true);
     assert.equal((await eventsWithTotals(pool))[0].lines, 3);
-  } finally { await pool.end(); }
+  } finally {
+    // leave the shared test database as it was (other test files run alongside)
+    await pool.query(`DELETE FROM biz_tx; DELETE FROM biz_rules; DELETE FROM biz_events; DELETE FROM transactions WHERE dedupe_key LIKE 'bz-%'; DELETE FROM app_meta WHERE key='business_accounts'`);
+    await pool.end();
+  }
 });
