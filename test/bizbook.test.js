@@ -45,6 +45,9 @@ test('events: suppliers, paid and left, suggestions, learning, transfers apart',
     e = await bizEvent(pool, ev);
     assert.deepEqual([e.income, e.expenses, e.profit, e.toPay], [6000, 3500, 2500, 2000]);
     assert.equal(e.suppliers[0].paid, 1000);
+    const djc = e.byCat.find((c) => c.name === 'דיג׳יי ומוזיקה');
+    assert.deepEqual([djc.out, djc.owed, djc.n], [1000, 2000, 1]);
+    assert.equal(e.byCat.find((c) => c.name === 'הכנסות מאירועים').in, 6000);
     assert.equal(e.transactions.find((t) => t.id === dj).category_id, cats['דיג׳יי ומוזיקה']); // from its supplier line
 
     // the next payment to the same DJ: category learned, and suggested as the DJ again

@@ -985,3 +985,5 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .supbar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
 .sugrow { display: flex; align-items: center; gap: 8px; }
 .sugrow .tx { flex: 1; min-width: 0; }
+
+.evcat .n { flex-direction: column; align-items: flex-start; gap: 4px; flex: 1; }

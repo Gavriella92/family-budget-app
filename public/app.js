@@ -2671,6 +2671,14 @@ async function screenBizEvent(id) {
       </div>
       ${e.toPay > 0 ? `<div class="be-owe">💳 נשאר לשלם לספקים <b class="num">${ils(e.toPay)}</b> · אחרי זה ${e.profit - e.toPay < 0 ? 'ההפסד' : 'הרווח'} יהיה <b class="num ${e.profit - e.toPay < 0 ? 'neg' : ''}">${ils(Math.abs(e.profit - e.toPay))}</b></div>` : ''}
     </div>
+    ${e.byCat.length ? `<div class="section-title">לפי קטגוריה</div>
+    <div class="card list">${e.byCat.map((c) => {
+      const max = Math.max(1, ...e.byCat.map((x) => x.in + x.out + x.owed));
+      const amt = c.in - c.out;
+      return `<div class="lrow evcat"><span class="n">${esc(c.icon || '')} ${esc(c.name)}<small class="muted">${[c.n ? (c.n === 1 ? 'תנועה אחת' : `${c.n} תנועות`) : null, c.owed ? `עוד ${ils(c.owed)} לשלם` : null].filter(Boolean).join(' · ')}</small>
+          <span class="supbar"><i style="width:${Math.round(((c.in + c.out) / max) * 100)}%;${c.in > c.out ? 'background:#3cb878' : ''}"></i></span></span>
+        <b class="num ${amt > 0 ? 'good' : ''}">${amt > 0 ? '+' : ''}${c.n ? ils(Math.abs(amt)) : '—'}</b></div>`;
+    }).join('')}</div>` : ''}
     <div class="section-title">ספקים <small>מה סוכם ומה שולם</small></div>
     <div class="card list">${e.suppliers.map((s) => `<button type="button" class="lrow sup" data-sup="${s.id}">
         <span class="n">${esc(bizCat(s.category_id)?.icon || '🤝')} ${esc(s.name)}<small class="muted"> שולם ${ils(s.paid)} מתוך ${ils(s.amount)}</small>

@@ -161,7 +161,15 @@ export async function bizEvent(pool, id) {
       return { ...t, line_hint: s ? s.id : null, supplier: s ? s.name : t.supplier };
     })
     .sort((x, y) => (Boolean(y.line_hint) - Boolean(x.line_hint)) || day(x) - day(y)).slice(0, 25);
-  return { ...ev, transactions: lines, suggest };
+  // by category: what came in and went out on each, plus what's still owed to its suppliers
+  const cats = (await pool.query('SELECT id, name, icon, kind, sort_order FROM biz_categories ORDER BY sort_order, id')).rows;
+  const byCat = [...cats, { id: null, name: 'בלי קטגוריה', icon: '❓', kind: null }].map((c) => {
+    const ls = lines.filter((t) => !t.transfer && (t.category_id ?? null) === c.id);
+    const owed = ev.suppliers.filter((x) => (x.category_id ?? null) === c.id && c.id != null).reduce((a, x) => a + x.left, 0);
+    return { id: c.id, name: c.name, icon: c.icon, kind: c.kind,
+      in: r2(sumIn(ls)), out: r2(sumOut(ls)), n: ls.length, owed: r2(owed) };
+  }).filter((c) => c.n || c.owed);
+  return { ...ev, transactions: lines, suggest, byCat };
 }
 
 /** Set what a business line is: category, event, supplier line. A category set by hand is learned. */
