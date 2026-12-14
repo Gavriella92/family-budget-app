@@ -5,6 +5,8 @@ import { businessAccounts, transferPairs, acctKey } from './business.js';
 import { BANK_SQL_RE } from './providers.js';
 
 const IL = 'Asia/Jerusalem';
+// the bank's own charges: "עמל.ערוץ ישיר", "עמלת העברה", "דמי ניהול חשבון", "החזר עמלה"…
+const BANK_FEE = /(^|\s)עמל(ה|ת|ות)?(\.|\s|$)|עמל\.|דמי (ניהול ח|טיפול|פנקס)|דמי כרטיס|ריבית חובה|עמלת/;
 const P2P = /paybox|פייבוקס|(^|\s)bit(\s|$)|(^|\s)ביט(\s|$)|העבר|העב\./i;
 
 /** The words a line is known by: the description, and for PayBox/Bit/transfers also who (the memo). Digits go. */
@@ -37,6 +39,8 @@ export async function bizLines(pool, { where = 'TRUE', params = [] } = {}) {
       ORDER BY t.txn_date DESC, t.id DESC`, [keys, ...params]);
   if (!rows.length) return [];
   const rules = new Map((await pool.query('SELECT pattern, category_id, line_name FROM biz_rules')).rows.map((r) => [r.pattern, r]));
+  // the bank's own fees (and their refunds) go to "עמלות בנק" by themselves, when nothing else was learned
+  const feeCat = (await pool.query(`SELECT id FROM biz_categories WHERE name = 'עמלות בנק'`)).rows[0]?.id ?? null;
   // money between the house and the business: not the business's income or expense
   const from = rows.reduce((a, r) => (r.txn_date < a ? r.txn_date : a), rows[0].txn_date);
   const bank = (await pool.query(
@@ -44,7 +48,7 @@ export async function bizLines(pool, { where = 'TRUE', params = [] } = {}) {
       WHERE provider ~ '${BANK_SQL_RE}' AND status <> 'cancelled' AND txn_date >= $1::timestamptz - interval '5 days'`, [from])).rows;
   const pairs = transferPairs(bank, new Set(keys));
   return rows.map((r) => {
-    const rule = rules.get(ruleKey(r));
+    const rule = rules.get(ruleKey(r)) || (feeCat && BANK_FEE.test(`${r.description || ''} ${r.memo || ''}`) ? { category_id: feeCat } : null);
     const pair = pairs.get(r.id);
     const transfer = pair?.kind === 'business' ? (r.amount > 0 ? 'from_home' : 'to_home') : null;
     return { ...r, id: Number(r.id), category_id: r.category_id ?? rule?.category_id ?? null, category_auto: r.category_id == null && rule?.category_id != null,

@@ -1962,7 +1962,8 @@ function subRow({ key, icon, name, amount, budget, query, lines, income, items =
 // A line in "לקבועים" that isn't an expected monthly payment (e.g. removed from the list):
 // shown in the same list, marked as one-off, with a button to make it monthly.
 // ---------- sheets (instead of the browser's prompt/confirm boxes) ----------
-const EMOJIS = ['📁', '🛠️', '🔨', '💍', '🛒', '🍽️', '⛽', '🚗', '🚌', '🚆', '🅿️', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌'];
+const EMOJIS = ['📁', '🛠️', '🔨', '💍', '🛒', '🍽️', '⛽', '🚗', '🚌', '🚆', '🅿️', '🏠', '💡', '📱', '🎓', '⚽', '🎨', '💇', '🐶', '👶', '💊', '🎁', '✈️', '🎮', '👕', '💰', '💼', '📌',
+  '🏦', '💳', '🧾', '🛡️', '📞', '💧', '🏥', '📚', '🧹'];
 let sheetBack = null;
 function openSheet(inner, { onClose } = {}) {
   document.getElementById('sheet')?.remove();
@@ -2014,8 +2015,9 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
     if (f.type === 'emoji') {
       const v = f.value || EMOJIS[0];
       return `<div class="lbl">${esc(f.label)}</div>
-        <div class="emojis">${EMOJIS.map((e) => `<button type="button" class="emo ${e === v ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
-        <input type="hidden" name="${f.name}" value="${esc(v)}">`;
+        <div class="emojis">${(EMOJIS.includes(v) ? EMOJIS : [v, ...EMOJIS]).map((e) => `<button type="button" class="emo ${e === v ? 'on' : ''}" data-emo="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+        <label class="emo-other">סמל אחר <small class="muted">– כל אימוג׳י מהמקלדת</small><input type="text" data-emo-other maxlength="16" autocomplete="off" placeholder="🙂" value=""></label>
+        <input type="hidden" name="${f.name}" value="${esc(v)}" data-emo-val>`;
     }
     if (f.type === 'select') {
       return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
@@ -2041,7 +2043,19 @@ function formSheet({ title, intro = '', fields, submit = 'שמירה', onSubmit,
   el.querySelectorAll('[data-emo]').forEach((b) => {
     b.onclick = () => {
       el.querySelectorAll('[data-emo]').forEach((x) => x.classList.toggle('on', x === b));
-      b.closest('form').querySelector('input[type=hidden]').value = b.dataset.emo;
+      b.closest('form').querySelector('[data-emo-val]').value = b.dataset.emo;
+      const o = b.closest('form').querySelector('[data-emo-other]'); if (o) o.value = '';
+    };
+  });
+  // any emoji typed or pasted: its first character (a whole emoji, flags and skin tones included) is the icon
+  el.querySelectorAll('[data-emo-other]').forEach((inp) => {
+    inp.oninput = () => {
+      const t = inp.value.trim();
+      const first = t ? (typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter().segment(t)][0].segment : [...t][0]) : '';
+      const f = inp.closest('form');
+      if (!first) return;
+      f.querySelector('[data-emo-val]').value = first;
+      f.querySelectorAll('[data-emo]').forEach((x) => x.classList.remove('on'));
     };
   });
   form.onsubmit = async (e) => {

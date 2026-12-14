@@ -304,8 +304,16 @@ SELECT * FROM (VALUES ('הכנסות מאירועים', '🎟️', 'income', 1),
   ('דיג׳יי ומוזיקה', '🎧', 'expense', 10), ('אולם ומקום', '🏛️', 'expense', 11), ('צילום', '📸', 'expense', 12),
   ('עיצוב וקישוט', '🎈', 'expense', 13), ('אוכל ושתייה', '🍰', 'expense', 14), ('פרסום ושיווק', '📣', 'expense', 15),
   ('ציוד', '🎤', 'expense', 16), ('עמלות ותוכנות', '🧾', 'expense', 17), ('רואת חשבון ומסים', '📑', 'expense', 18),
+  ('עמלות בנק', '🏦', 'expense', 17),
   ('הוצאה אחרת', '📦', 'expense', 30)) AS v(name, icon, kind, sort_order)
 WHERE NOT EXISTS (SELECT 1 FROM biz_categories);
+-- bank fees: added once to a business book that already exists (not again if the family removed it)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'biz_cat_bank_fees') THEN
+    INSERT INTO biz_categories (name, icon, kind, sort_order) VALUES ('עמלות בנק', '🏦', 'expense', 17) ON CONFLICT (name) DO NOTHING;
+    INSERT INTO app_meta (key, value) VALUES ('biz_cat_bank_fees', '1') ON CONFLICT (key) DO NOTHING;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS biz_events (
   id          SERIAL PRIMARY KEY,
