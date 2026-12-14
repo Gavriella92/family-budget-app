@@ -271,12 +271,15 @@ function planSheet({ item = null, month: mo, onDone }) {
       { name: 'name', label: 'מה זה', value: item?.name || '', placeholder: 'למשל: טיול בני עקיבא', required: true },
       { name: 'amount', label: 'כמה בערך (₪)', type: 'number', value: item?.amount ?? '', required: true },
       { name: 'expected_date', label: 'מתי בערך (לא חובה)', type: 'date', value: item?.expected_date || '' },
+      { name: 'pay_via', label: 'איך משלמים', type: 'select', value: item?.pay_via || 'card',
+        options: [{ value: 'card', label: '💳 אשראי / ביט / פייבוקס' }, { value: 'bank', label: '💵 מזומן או העברה מהבנק' }],
+        hint: 'אשראי, ביט ופייבוקס יורדים מהבנק עם חיוב הכרטיס. מזומן או העברה – ישר מהבנק, ביום ההוצאה.' },
       { name: 'keyword', label: 'מילה בשם החיוב (לא חובה)', value: item?.keyword || '', placeholder: 'למשל: עקיבא',
         hint: 'אם יודעים איך החיוב ייקרא – הוא יקושר לבד. בלי מילה נשאל כשיגיע חיוב בסכום דומה.' },
     ],
     submit: item ? 'שמירה' : 'הוספה',
     onSubmit: async (v) => {
-      const body = { name: v.name, amount: Number(v.amount), expected_date: v.expected_date || null, keyword: v.keyword || null };
+      const body = { name: v.name, amount: Number(v.amount), expected_date: v.expected_date || null, keyword: v.keyword || null, pay_via: v.pay_via || 'card' };
       if (item) await api(`/api/planned/${item.id}`, { method: 'PUT', body });
       else await api('/api/planned', { method: 'POST', body: { ...body, month: mo } });
       toast(item ? '🗓️ נשמר' : '🗓️ נוסף לתכנון החודש');
@@ -1419,12 +1422,25 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
     head = `<div class="title"><div class="name">תחזית סוף החודש</div>
         <div class="sub">היום <span class="num">${v.bankTotal < 0 ? '−' : ''}${ils(v.bankTotal)}</span>${monthDelta !== null ? ` · ${mName(shown)} צפוי ${monthDelta < 0 ? 'לגרוע' : 'להוסיף'} <span class="num">${ils(monthDelta)}</span>` : ''}</div></div>
       <div class="left"><div class="v num ${f.total < 0 ? 'over' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</div><div class="k">בעו"ש ב־${dm(f.until)}</div></div>`;
+    if (f.prevEnd) {
+      const d = Math.round(f.total - f.prevEnd.total);
+      head = head.replace('</div></div>\n      <div class="left">', `</div>
+        <div class="sub prev-end">ב־${dm(f.prevEnd.until)} צפוי <span class="num">${f.prevEnd.total < 0 ? '−' : ''}${ils(f.prevEnd.total)}</span> · <b class="${d >= 0 ? 'good' : 'over'}">${d >= 0 ? '↑ שיפור' : '↓ ירידה'} של <span class="num">${ils(d)}</span></b></div></div>
+      <div class="left">`);
+    }
   } else if (shownRow && (shownRow.income || shownRow.expenses)) {
     head = `<div class="title"><div class="name">כמה נשאר בצד</div><div class="sub">ב${mName(shown)} ${shownRow.saved >= 0 ? 'נשאר בצד' : 'הוצאנו יותר מההכנסות'}</div></div>
       <div class="left"><div class="v num ${shownRow.saved < 0 ? 'over' : 'good'}">${sign(shownRow.saved)}${ils(shownRow.saved)}</div><div class="k">${shownRow.saved >= 0 ? 'חיסכון' : 'גירעון'}</div></div>`;
   } else {
     head = `<div class="title"><div class="name">כמה נשאר בצד</div><div class="sub">אין עדיין נתונים לחודש הזה</div></div><div class="left"></div>`;
   }
+  // a month after this one: the end of this month, between its lines and the next month's
+  const prevEndAfter = (li) => {
+    const pe = f?.prevEnd; if (!pe) return '';
+    const here = f.lines[li]; const next = f.lines[li + 1];
+    if ((here.date || '') > pe.until || (next && (next.date || '9999') <= pe.until)) return '';
+    return `<div class="brow total prev-end-row"><span>= צפוי ב־${dm(pe.until)} <small class="muted">סוף ${MONTHS[Number(pe.until.slice(5, 7)) - 1]}</small></span><b class="num ${pe.total < 0 ? 'neg' : 'good'}">${pe.total < 0 ? '−' : ''}${ils(pe.total)}</b></div>`;
+  };
   return `<div class="card cat ${open ? 'open' : ''}" data-acc="savings">
     <div class="head">
       <div class="tile" style="background:#fff3d6">🏦</div>
@@ -1436,7 +1452,7 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
         ${v.bank.map((b) => `<div class="brow"><span>🏦 ${v.bank.length > 1 ? acctHtml(b.provider, b.account_number) : 'יתרה בעו"ש'} <small class="muted">עודכן ${when(b.updated_at)}</small></span><b class="num ${b.balance < 0 ? 'neg' : ''}">${b.balance < 0 ? '−' : ''}${ils(b.balance)}</b></div>`).join('')}
         ${f ? `
         <div class="sav-title" style="margin-top:6px">עד סוף החודש</div>
-        ${f.lines.map((l) => {
+        ${f.lines.map((l, li) => [(() => {
           const amt = `<b class="num ${l.amount >= 0 ? 'good' : ''}">${l.amount >= 0 ? '+' : '−'}${ils(l.amount)}</b>`;
           if (l.kind === 'cards' && l.date && (l.cards?.length || l.expected?.length || l.budget)) {
             const accts = [...new Set((l.cards || []).filter((c) => c.n && c.account?.length <= 4).map((c) => c.account))];
@@ -1448,7 +1464,7 @@ function savingsCard(v, { month: shown, isOpen = true, fc = null } = {}) {
             </details>`;
           }
           return `<div class="brow"><span>${l.amount >= 0 ? '➕' : esc(l.icon)} ${esc(l.name)} <small class="muted">${l.date ? (l.late ? `היה אמור ב־${dm(l.date)}` : dm(l.date)) : ''}${l.kind === 'cards' && l.n ? ` · ${l.n} עסקאות` : ''}${l.note ? `${l.date ? ' · ' : ''}${esc(l.note)}` : ''}</small></span>${amt}</div>`;
-        }).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
+        })(), prevEndAfter(li)].join('')).join('') || '<div class="muted" style="font-size:13px;padding:4px">אין חיובים או הכנסות צפויים עד סוף החודש.</div>'}
         <div class="brow total"><span>= יתרה צפויה ב־${dm(f.until)}</span><b class="num ${f.total < 0 ? 'neg' : 'good'}">${f.total < 0 ? '−' : ''}${ils(f.total)}</b></div>
         <div class="muted" style="font-size:12px;line-height:1.6;padding:6px 4px 0">כולל משכורות שעוד לא נכנסו, חיובי כרטיסים לפי תאריך החיוב, וקבועים שיורדים ישר מהבנק (משכנתא, הלוואות). ${f.lines.some((l) => l.budget) ? 'מה שנשאר בתקציב המשתנים נכלל בחיובי הכרטיסים – כל קטגוריה בחיוב של הכרטיס שבו אתם משלמים עליה בדרך כלל' : 'לא כולל קניות שעוד לא נעשו'}${f.cardsLater ? `, וקניות של ${ils(f.cardsLater)} שיחויבו רק בחודש שאחרי` : ''}.</div>` : ''}
       </div>` : '<div class="muted" style="font-size:13px;padding:8px 4px">היתרה בעו"ש תופיע אחרי הסנכרון הבא.</div>'}

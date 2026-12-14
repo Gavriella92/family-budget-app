@@ -20,7 +20,7 @@ export async function plannedCategoryId(pool, create = false) {
   return rows[0].id;
 }
 
-const ITEM_SQL = `SELECT p.id, p.name, p.amount::float AS amount, p.month, p.expected_date::text AS expected_date, p.keyword, p.tx_id,
+const ITEM_SQL = `SELECT p.id, p.name, p.amount::float AS amount, p.month, p.expected_date::text AS expected_date, p.keyword, p.tx_id, p.pay_via,
         t.description AS tx_description, (-t.charged_amount)::float AS tx_amount, t.txn_date AS tx_date, t.budget_date AS tx_budget_date
    FROM planned_items p LEFT JOIN transactions t ON t.id = p.tx_id`;
 
@@ -31,18 +31,18 @@ export async function listPlanned(pool, month) {
   return { items, overdue };
 }
 
-export async function createPlanned(pool, { name, amount, month, expected_date, keyword }, userId = null) {
+export async function createPlanned(pool, { name, amount, month, expected_date, keyword, pay_via }, userId = null) {
   await plannedCategoryId(pool, true);
   const { rows } = await pool.query(
-    `INSERT INTO planned_items (name, amount, month, expected_date, keyword, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-    [name, amount, month, expected_date || null, keyword || null, userId]);
+    `INSERT INTO planned_items (name, amount, month, expected_date, keyword, created_by, pay_via) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [name, amount, month, expected_date || null, keyword || null, userId, pay_via || null]);
   await autoLink(pool);
   return rows[0].id;
 }
 
 export async function updatePlanned(pool, id, body) {
   const sets = []; const vals = [id];
-  for (const k of ['name', 'amount', 'month', 'expected_date', 'keyword']) {
+  for (const k of ['name', 'amount', 'month', 'expected_date', 'keyword', 'pay_via']) {
     if (k in body) { vals.push(body[k] === '' ? null : body[k]); sets.push(`${k}=$${vals.length}`); }
   }
   if (sets.length) await pool.query(`UPDATE planned_items SET ${sets.join(', ')} WHERE id=$1`, vals);

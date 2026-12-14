@@ -1007,3 +1007,9 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .mt-v { display: flex; flex-direction: column; align-items: flex-end; }
 .mtrack.closed > summary { padding: 8px 2px; }
 .mtrack.closed .mtrack { opacity: .75; }
+
+/* forecast of a later month: the end of this month on the way */
+.prev-end { margin-top:2px; }
+.prev-end .good { color:var(--green); font-weight:600; }
+.prev-end .over { color:var(--red, #dc2626); font-weight:600; }
+.brow.prev-end-row { border-top:1px dashed var(--line, #e5e7eb); border-bottom:1px dashed var(--line, #e5e7eb); margin:4px 0; font-size:.95em; }

@@ -697,6 +697,7 @@ async function api(req, res, url, user) {
       if ('month' in b) { if (!/^\d{4}-\d{2}$/.test(b.month || '')) throw new Error('חודש לא תקין'); out.month = b.month; }
       if ('expected_date' in b) out.expected_date = /^\d{4}-\d{2}-\d{2}$/.test(b.expected_date || '') ? b.expected_date : null;
       if ('keyword' in b) out.keyword = String(b.keyword || '').trim().slice(0, 40) || null;
+      if ('pay_via' in b) out.pay_via = ['card', 'bank'].includes(b.pay_via) ? b.pay_via : null;
       return out;
     };
     try {
@@ -809,6 +810,11 @@ async function api(req, res, url, user) {
     const cal = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
     const asked = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : (om || cal);
     sav.forecast = sav.bank.length && asked >= cal ? await balanceForecast(pool, { openMonth: asked, bankTotal: sav.bankTotal, cardsMonth: om || cal }) : null;
+    // a month after this one: where the bank stands at the end of this month too – to see what that month changes
+    if (sav.forecast && asked > cal && sav.forecast.total !== null) {
+      const before = await balanceForecast(pool, { openMonth: cal, bankTotal: sav.bankTotal, cardsMonth: om || cal });
+      if (before.total !== null) sav.forecast.prevEnd = { until: before.until, total: before.total };
+    }
     sav.open_month = om || cal;
     return send(res, 200, sav);
   }

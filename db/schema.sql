@@ -234,6 +234,8 @@ CREATE TABLE IF NOT EXISTS planned_items (
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS planned_items_month ON planned_items (month);
+-- how it will be paid: 'card' (a card, Bit or PayBox – leaves the bank with the card bill) or 'bank' (cash, a transfer)
+ALTER TABLE planned_items ADD COLUMN IF NOT EXISTS pay_via TEXT;
 -- a note on the fixed payment itself ("the policy renews in March"), shown on its charges too
 ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS note TEXT;
 

@@ -461,13 +461,25 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
       lines.push({ kind: 'fixed', icon: '🏦', name: it.name, amount: -it.expected, date: d, late: it.status === 'late', note: undated ? 'בלי יום קבוע' : undefined });
     }
   }
-  // planned one-time expenses still to come: on their date (or the month's end) – card or bank isn't known
+  // planned one-time expenses still to come. Paid by card (or Bit / PayBox, which charge a card – the default):
+  // part of the first card charge after its date. Cash or a transfer: from the bank on its date.
+  // Which budget month it belongs to doesn't matter here – only when the money leaves the bank
+  // (in charge mode a December purchase is January's, but cash on 14.12 leaves in December).
+  const plannedLater = [];
   {
     const { listPlanned } = await import('./planned.js');
-    for (const p of (await listPlanned(pool, cur)).items.filter((x) => !x.tx_id)) {
-      const d = p.expected_date && p.expected_date >= todayStr ? p.expected_date : (p.expected_date ? todayStr : until);
-      if (d > until) continue;
-      lines.push({ kind: 'planned', icon: '🗓️', name: p.name, amount: -Number(p.amount), date: d, note: 'מתוכנן' });
+    const nextOf = (mo) => { const [yy, mm] = mo.split('-').map(Number); return mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, '0')}`; };
+    const seen = new Set();
+    for (const mo of [...new Set([calMonth, cur, nextOf(cur)])]) {
+      for (const p of (await listPlanned(pool, mo)).items) {
+        if (p.tx_id || seen.has(p.id)) continue;
+        seen.add(p.id);
+        // no date: expected sometime in its month – counted only when that month is the one shown
+        const d = p.expected_date ? (p.expected_date >= todayStr ? p.expected_date : todayStr) : (p.month === cur ? until : null);
+        if (!d || d > until) continue;
+        if (p.pay_via === 'bank') { lines.push({ kind: 'planned', icon: '🗓️', name: p.name, amount: -Number(p.amount), date: d, note: 'מתוכנן · מזומן / העברה' }); continue; }
+        plannedLater.push({ ...p, d });
+      }
     }
   }
   // a card's next charge this month (null: a debit card, unknown, or not before the month ends)
@@ -478,6 +490,15 @@ export async function balanceForecast(pool, { openMonth, bankTotal, today = new 
     const d = ilDate(alignChargeDate(ctx, provider, account, nextChargeDate(day, today)));
     return d >= todayStr && d <= until ? d : null;
   };
+  // planned ones paid by card: the first card charge on/after their date, if it's still this month
+  for (const p of plannedLater) {
+    const day = topBillingDay(ctx.billingDay);
+    const d = day ? ilDate(alignChargeDate(ctx, undefined, undefined, nextChargeDate(day, new Date(`${p.d}T12:00:00+02:00`)))) : until;
+    if (d > until) continue;
+    const l = cardLineFor(d < todayStr ? todayStr : d);
+    l.expected.push({ name: `${p.name} (מתוכנן)`, amount: -Number(p.amount), date: p.d, card: null });
+    l.amount -= Number(p.amount);
+  }
   // card payments with no charge date of their own (PayBox, say): their card's next charge.
   // When that charge is after the month ends, the money leaves the bank next month – not in this forecast
   // (it used to land on an invented card charge on the month's last day).
