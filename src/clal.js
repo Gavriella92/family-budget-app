@@ -413,17 +413,26 @@ export async function saveSnapshot(pool, loginId, raw) {
   return { items, total };
 }
 
+const parsedSnaps = new Map(); // snapshot id → parseClal(raw) – an update never changes once saved
+
 /** What the savings tab shows: per login its latest update, and the total over time. */
 export async function savingsView(pool) {
   const logins = await savingsLogins(pool);
+  // each update is read (and its big answer parsed) once – after that it comes from memory
   const { rows: snaps } = await pool.query(
-    `SELECT id, login_id, taken_at, raw FROM savings_snapshots ORDER BY taken_at`);
+    `SELECT id, login_id, taken_at FROM savings_snapshots ORDER BY taken_at`);
+  const need = snaps.filter((s) => !parsedSnaps.has(s.id)).map((s) => s.id);
+  if (need.length) {
+    const { rows } = await pool.query('SELECT id, raw FROM savings_snapshots WHERE id = ANY($1)', [need]);
+    for (const r of rows) parsedSnaps.set(r.id, parseClal(r.raw));
+  }
+  const parsed = (s) => parsedSnaps.get(s.id) || [];
   const people = logins.map((l) => {
     const mine = snaps.filter((s) => s.login_id === l.id);
     const last = mine.at(-1);
     const prev = mine.at(-2);
-    const items = last ? parseClal(last.raw) : [];
-    const before = prev ? parseClal(prev.raw) : [];
+    const items = last ? parsed(last) : [];
+    const before = prev ? parsed(prev) : [];
     // the change since the update before, per product (matched by kind + track + order)
     const key = (x, i, list) => (x.ref ? `ref|${x.ref}` : `${x.kind}|${x.track}|${list.slice(0, i).filter((y) => y.kind === x.kind && y.track === x.track).length}`);
     const was = new Map(before.map((x, i) => [key(x, i, before), x]));
@@ -442,7 +451,7 @@ export async function savingsView(pool) {
   const latest = new Map();
   const history = [];
   for (const s of snaps) {
-    latest.set(s.login_id, parseClal(s.raw).reduce((a, x) => a + x.balance, 0));
+    latest.set(s.login_id, parsed(s).reduce((a, x) => a + x.balance, 0));
     history.push({ at: s.taken_at, total: [...latest.values()].reduce((a, x) => a + x, 0) });
   }
   return { people, total: people.reduce((a, p) => a + p.total, 0), history };

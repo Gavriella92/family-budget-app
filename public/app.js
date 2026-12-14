@@ -75,8 +75,23 @@ function toast(msg) {
 // The page being loaded: its reads stop when another page is opened (so an older, slower page can't
 // come back on top of the one that was tapped)
 let pageLoad = null; // AbortController of the page load in progress
+// What the server answered lately, per GET path: a screen opened again (back, or a second visit) shows at once
+// from it, and is then checked against the server in the background (see render). Any change (POST/PUT/DELETE)
+// clears it, so a screen never shows what was just changed the old way.
+const apiCache = new Map(); // path → { json, at }
+const cacheHits = new Set(); // paths served from it during this render, to check after
+let cacheMode = false; // only while a screen is drawn
+const CACHE_MAX = 10 * 60e3; const CACHE_FRESH = 15e3;
+const NO_CACHE = /^\/api\/(status|sync|version|me|login|setup|savings\/job|raw)/; // live state: always asked
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
+  if (method === 'GET' && cacheMode && !opts.fresh && !NO_CACHE.test(path)) {
+    const c = apiCache.get(path);
+    if (c && Date.now() - c.at < CACHE_MAX) {
+      if (Date.now() - c.at > CACHE_FRESH) cacheHits.add(path);
+      return JSON.parse(c.json);
+    }
+  }
   const res = await fetch(path, {
     method,
     headers: opts.body ? { 'Content-Type': 'application/json' } : {},
@@ -87,7 +102,23 @@ async function api(path, opts = {}) {
   if (res.status === 401 && path !== '/api/login') { me = null; showLogin(); throw new Error('login'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `שגיאה ${res.status}`);
+  if (method === 'GET') { if (apiCache.size > 150) apiCache.clear(); apiCache.set(path, { json: JSON.stringify(data), at: Date.now() }); }
+  else apiCache.clear();
   return data;
+}
+
+/** After a screen was drawn from memory: ask the server again, and draw it again only if something changed
+ *  (and the person isn't in the middle of typing or a sheet). */
+async function revalidate(paths, seq) {
+  const before = paths.map((p) => apiCache.get(p)?.json);
+  const ctrl = new AbortController();
+  try {
+    await Promise.all(paths.map((p) => api(p, { fresh: true, signal: ctrl.signal })));
+  } catch { return; }
+  const changed = paths.some((p, i) => apiCache.get(p)?.json !== before[i]);
+  if (!changed || seq !== renderSeq) return;
+  const busy = document.querySelector('.sheet, .sheet-bg, dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+  if (!busy) render();
 }
 
 // red only when really over the budget; amber when getting close
@@ -3869,6 +3900,8 @@ async function render() {
   document.body.style.minHeight = `${document.documentElement.scrollHeight}px`;
   const [name, arg] = (location.hash || '#home').slice(1).split('/');
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === TABS[name]));
+  cacheHits.clear();
+  cacheMode = true;
   try {
     if (name === 'cat') await screenCategory(arg);
     else if (name === 'classify' || name === 'other') await screenClassify();
@@ -3885,6 +3918,8 @@ async function render() {
     else if (name === 'savings') await screenSavings();
     else if (name === 'compare') await screenCompare();
     else await screenHome();
+    cacheMode = false;
+    if (seq === renderSeq && cacheHits.size) { const hits = [...cacheHits]; cacheHits.clear(); setTimeout(() => revalidate(hits, seq), 50); }
     if (seq !== renderSeq) {
       // an older page finished after a newer one: show the newer one again
       if (renderDone === renderSeq) render();
@@ -3893,6 +3928,7 @@ async function render() {
     if (target !== undefined) restoreScroll(target);
     else { document.body.style.minHeight = ''; if (!['home', 'month', ''].includes(name) || !returning) window.scrollTo(0, 0); }
   } catch (e) {
+    cacheMode = false;
     if (seq !== renderSeq || e.name === 'AbortError') return; // another page was opened meanwhile
     document.body.style.minHeight = '';
     if (e.message !== 'login') $app.innerHTML = `<div class="empty"><span class="big">😕</span>${esc(e.message)}</div>`;

@@ -1641,6 +1641,11 @@ function codeMatches(code) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  // a request that took long goes to the log – to see what is slow on the real server
+  if (url.pathname.startsWith('/api/')) {
+    const t0 = Date.now();
+    res.on('finish', () => { const ms = Date.now() - t0; if (ms > 500) console.log(`slow ${ms}ms ${req.method} ${url.pathname}${url.search.replace(/[?&](q|query)=[^&]*/g, '')}`); });
+  }
   try {
     if (url.pathname === '/healthz') return send(res, 200, 'ok');
 
