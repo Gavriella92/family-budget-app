@@ -500,30 +500,54 @@ async function screenAccounts(arg) {
     };
   });
   document.getElementById('syncTimes').onclick = () => syncTimesSheet(times, () => render());
-  $app.querySelectorAll('[data-creds]').forEach((b) => {
-    b.onclick = () => {
-      const a = acc.accounts.find((x) => x.id === b.dataset.creds);
+  // new login details (a changed password, say) – any time, not only after the bank refused the old one
+  const credsSheet = (id) => {
+      const a = acc.accounts.find((x) => x.id === id);
       const c = acc.companies.find((x) => x.company === a?.company);
       if (!c) return;
       formSheet({
         title: `🔑 פרטי כניסה – ${a.label}`,
         // a bank password can be short – 'secret' (hidden, no length rule)
         fields: c.fields.map((f) => ({ name: f.name, label: `${f.label}${f.secret ? '' : ' (להשאיר ריק אם לא השתנה)'}`, type: f.secret ? 'secret' : 'text', required: f.secret, placeholder: f.secret ? 'הסיסמה החדשה' : '' })),
+        intro: a.company === 'hapoalim' ? 'אחרי השמירה הבנק ישלח קוד ב־SMS – מקלידים אותו כאן, וזהו.' : '',
         onSubmit: async (v) => {
           await api(`/api/accounts/${a.id}/credentials`, { method: 'POST', body: { fields: v } });
+          if (a.company === 'hapoalim') { // a new password: pair again with an SMS code, right away
+            toast('🔑 נשמר – מתחבר לבנק…');
+            if (location.hash === `#accounts/${a.id}`) render(); else location.hash = `#accounts/${a.id}`;
+            return;
+          }
           toast(`🔄 נשמר – מתחבר ל${a.label}…`); render();
         },
       });
-    };
-  });
-  $app.querySelectorAll('[data-rename]').forEach((b) => {
-    b.onclick = async () => {
-      formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'label', label: 'איך לקרוא לו באפליקציה', value: b.dataset.cur, placeholder: 'למשל: כאל של דנה' }],
+  };
+  $app.querySelectorAll('[data-creds]').forEach((b) => { b.onclick = () => credsSheet(b.dataset.creds); });
+  const renameSheet = (id, cur) => {
+      formSheet({ title: '✏️ שם לחשבון', fields: [{ name: 'label', label: 'איך לקרוא לו באפליקציה', value: cur, placeholder: 'למשל: כאל של דנה' }],
         onSubmit: async (v) => {
-          await api('/api/account-labels', { method: 'POST', body: { id: b.dataset.rename, label: v.label } });
+          await api('/api/account-labels', { method: 'POST', body: { id, label: v.label } });
           setProviders((await api('/api/me')).providers);
           toast('✅ נשמר'); render(); updateSyncChip();
         } });
+  };
+  // the pencil: the name, and (for an account set up in the app) the login details
+  $app.querySelectorAll('[data-rename]').forEach((b) => {
+    b.onclick = () => {
+      const a = acc.accounts.find((x) => x.id === b.dataset.rename);
+      if (a?.source !== 'app') { renameSheet(b.dataset.rename, b.dataset.cur); return; }
+      const { close } = openSheet(`<h3>✏️ ${esc(b.dataset.cur)}</h3>
+        <button type="button" class="btn ghost block" data-pick="name">✏️ שינוי השם באפליקציה</button>
+        <button type="button" class="btn ghost block" data-pick="creds" style="margin-top:8px">🔑 עדכון סיסמה / פרטי כניסה</button>
+        <button type="button" class="btn ghost block" data-pick="x" style="margin-top:8px">ביטול</button>`);
+      document.querySelectorAll('#sheet [data-pick]').forEach((x) => {
+        x.onclick = () => {
+          close();
+          setTimeout(() => {
+            if (x.dataset.pick === 'name') renameSheet(b.dataset.rename, b.dataset.cur);
+            else if (x.dataset.pick === 'creds') credsSheet(b.dataset.rename);
+          }, 250);
+        };
+      });
     };
   });
 
