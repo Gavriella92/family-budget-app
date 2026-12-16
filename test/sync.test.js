@@ -1223,6 +1223,23 @@ test('two bank lines with one reference number on the same day (card bills) keep
   assert.deepEqual(after, before);
 });
 
+test('two mortgage lines with one reference number on one day, the second showing up a sync later: both kept', { skip: !url }, async () => {
+  await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');
+  const bank = { id: 'hapoalim', company: 'hapoalim', kind: 'bank' };
+  const mort = (d, a) => txn({ description: 'לאומי למשכנתאו', chargedAmount: a, originalAmount: a, date: `${d}T22:00:00.000Z`, processedDate: `${d}T22:00:00.000Z`, identifier: 475041844 });
+  const acc = (...t) => ({ accounts: [{ accountNumber: '12-475-3', txns: t }] });
+  // November: both parts together
+  await storeScrapeResult(pool, bank, acc(mort('2026-11-14', -4245.1), mort('2026-11-14', -3209.4)));
+  // December: the first part in the morning sync…
+  await storeScrapeResult(pool, bank, acc(mort('2026-12-14', -4214.02), mort('2026-11-14', -4245.1), mort('2026-11-14', -3209.4)));
+  // …the second later the same day – listed first, as the bank lists the newest first
+  for (let i = 0; i < 2; i++) {
+    await storeScrapeResult(pool, bank, acc(mort('2026-12-14', -3208.81), mort('2026-12-14', -4214.02), mort('2026-11-14', -4245.1), mort('2026-11-14', -3209.4)));
+  }
+  const amts = (await pool.query(`SELECT charged_amount::float a FROM transactions WHERE account_number='12-475-3' ORDER BY txn_date, a`)).rows.map((r) => r.a);
+  assert.deepEqual(amts, [-4245.1, -3209.4, -4214.02, -3208.81]);
+});
+
 import { detectDuplicates, openChecks, answerCheck, tidyChecks } from '../src/dups.js';
 test('double charge: one question per group of alike charges, none about refunds', { skip: !url }, async () => {
   await pool.query('DELETE FROM dup_checks; DELETE FROM transactions');

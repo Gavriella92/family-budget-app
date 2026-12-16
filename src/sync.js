@@ -149,24 +149,39 @@ export async function storeScrapeResult(pool, providerCfg, result) {
     }
     // 0b) A bank repeats a standing order's reference number every month (Hapoalim): a line whose key
     //     already belongs to a charge on another date is another month's charge – never write over it.
+    //     Two lines with one reference number on one day (the two parts of a mortgage, say) where the
+    //     second shows up only in a later sync: each line first takes the stored line of ITS amount, and
+    //     only then a line left over – else the new one could take the other's row and one of them is lost.
     if (providerCfg.kind === 'bank') {
       const taken = new Set();
-      for (const r of rows) {
-        if (r.identifier && r.status === 'completed') {
-          // the stored line of this very charge: same reference number, within 3 days
-          const same = (await client.query(
-            `SELECT dedupe_key FROM transactions
-              WHERE provider=$1 AND account_number=$2 AND identifier=$3 AND COALESCE(installment_number, 0)=$4 AND status='completed'
-                AND abs(extract(epoch FROM txn_date - $5::timestamptz)) <= 3 * 86400 AND NOT (dedupe_key = ANY($6::text[]))
-              ORDER BY abs(charged_amount - $7::numeric) < 0.01 DESC, abs(extract(epoch FROM txn_date - $5::timestamptz)), id LIMIT 1`,
-            [r.provider, r.account_number, r.identifier, r.installment_number || 0, r.txn_date, [...taken], r.charged_amount])).rows[0];
-          if (same) r.dedupe_key = same.dedupe_key;
-          else if ((await client.query(
-            `SELECT 1 FROM transactions WHERE dedupe_key=$1 AND status='completed'
-                AND abs(extract(epoch FROM txn_date - $2::timestamptz)) > 5 * 86400`, [r.dedupe_key, r.txn_date])).rowCount) {
-            // its key belongs to another month's charge: a new line of its own
-            r.dedupe_key = `${r.dedupe_key.replace(/\|#\d+$/, '')}|d:${ymd(r.txn_date)}`;
+      const refs = rows.filter((r) => r.identifier && r.status === 'completed');
+      const findSame = async (r, exactOnly) => (await client.query(
+        `SELECT dedupe_key FROM transactions
+          WHERE provider=$1 AND account_number=$2 AND identifier=$3 AND COALESCE(installment_number, 0)=$4 AND status='completed'
+            AND abs(extract(epoch FROM txn_date - $5::timestamptz)) <= 3 * 86400 AND NOT (dedupe_key = ANY($6::text[]))
+            AND ($8::boolean IS FALSE OR abs(charged_amount - $7::numeric) < 0.01)
+          ORDER BY abs(charged_amount - $7::numeric) < 0.01 DESC, abs(extract(epoch FROM txn_date - $5::timestamptz)), id LIMIT 1`,
+        [r.provider, r.account_number, r.identifier, r.installment_number || 0, r.txn_date, [...taken], r.charged_amount, exactOnly])).rows[0];
+      const placed = new Set();
+      // 1) the same amount: surely the same line
+      for (const r of refs) {
+        const same = await findSame(r, true);
+        if (same) { r.dedupe_key = same.dedupe_key; taken.add(same.dedupe_key); placed.add(r); }
+      }
+      // 2) the rest: a stored line left over (the bank changed its amount), else a line of its own
+      for (const r of refs) {
+        if (placed.has(r)) continue;
+        const same = await findSame(r, false);
+        if (same) r.dedupe_key = same.dedupe_key;
+        else if (taken.has(r.dedupe_key) || (await client.query(
+          `SELECT 1 FROM transactions WHERE dedupe_key=$1 AND status='completed'
+              AND abs(extract(epoch FROM txn_date - $2::timestamptz)) > 5 * 86400`, [r.dedupe_key, r.txn_date])).rowCount) {
+          // its key belongs to another month's charge (or to the other line of this day): a new line of its own
+          let k = `${r.dedupe_key.replace(/\|#\d+$/, '').replace(/\|d:\d{4}-\d{2}-\d{2}$/, '')}|d:${ymd(r.txn_date)}`;
+          for (let n = 2; taken.has(k) || (await client.query('SELECT 1 FROM transactions WHERE dedupe_key=$1', [k])).rowCount; n++) {
+            k = `${k.replace(/\|#\d+$/, '')}|#${n}`;
           }
+          r.dedupe_key = k;
         }
         taken.add(r.dedupe_key);
       }
