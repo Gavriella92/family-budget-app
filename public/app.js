@@ -746,8 +746,10 @@ const shortName = (name) => String(name || '').replace(/\s*[-–]\s*/g, ' ');
 async function screenCompare() {
   $app.innerHTML = '<div class="loading">טוען את נתוני משרד האוצר… (בפעם הראשונה עד חצי דקה)</div>';
   let v;
-  let showAll = false; try { showAll = localStorage.getItem('cmpShowAll') === '1'; } catch { /* no storage */ }
-  try { v = await api(`/api/funds/compare${showAll ? '?all=1' : ''}`); } catch (e) {
+  let showAll = false; let minAge = 0;
+  try { showAll = localStorage.getItem('cmpShowAll') === '1'; minAge = Number(localStorage.getItem('cmpMinAge')) || 0; } catch { /* no storage */ }
+  const qs = new URLSearchParams({ ...(showAll ? { all: '1' } : {}), ...(minAge ? { minAge: String(minAge) } : {}) }).toString();
+  try { v = await api(`/api/funds/compare${qs ? `?${qs}` : ''}`); } catch (e) {
     if (e.name === 'AbortError') throw e;
     $app.innerHTML = `<div class="card"><a href="#savings" class="muted">‹ חסכונות</a><div class="empty"><span class="big">📡</span>${esc(e.message)}</div></div>`;
     return;
@@ -815,7 +817,7 @@ async function screenCompare() {
   const metricsGrid = (f, cons) => {
     const t = (lbl, v, hint, cls = '', ltr = true) => `<div class="mg-t ${cls}"><small>${lbl}</small><b class="num"${ltr ? ' dir="ltr"' : ''}>${v}</b><i>${hint}</i></div>`;
     const tiles = [
-      f.sharpe != null && t('שארפ', f.sharpe, 'רווח על כל התנודות · מעל 1 טוב', f.sharpe >= 1 ? 'good' : f.sharpe < 0.5 ? 'bad' : ''),
+      f.sharpe != null && t('שארפ', `${f.est?.sharpe ? '≈' : ''}${f.sharpe}`, `רווח על כל התנודות · מעל 1 טוב${f.est?.sharpe ? ' · ≈ חישוב שלנו (משרד האוצר לא פרסם)' : ''}`, f.sharpe >= 1 ? 'good' : f.sharpe < 0.5 ? 'bad' : ''),
       f.sortino != null && t('סורטינו', f.sortino, 'רווח על כל הירידות בלבד · גבוה = יורד מעט', f.sortino >= 1.5 ? 'good' : f.sortino < 0.7 ? 'bad' : ''),
       f.dd != null && t('ירידה מקסימלית', fx1(f.dd), `מהשיא עד השפל · על ${f.riskMonths} חודשים${f.riskFrom ? ` מ־${f.riskFrom % 100}/${Math.floor(f.riskFrom / 100)}` : ''}${f.riskFrom > 202212 ? ' – בלי 2022, שנה של ירידות חדות' : ''}`, f.dd > -10 ? 'good' : f.dd < -20 ? 'bad' : ''),
       t('מבחן 2022', f.y2022 != null ? fx1(f.y2022) : 'לא היה קיים', f.y2022 != null ? `כל שנת 2022, שבה רוב השווקים ירדו${f.recover != null ? ` · מהירידה הכי עמוקה חזר לשיא אחרי ${f.recover} חודשים` : f.dd != null && f.dd < -1 ? ' · עוד לא חזר לשיא' : ''}` : 'אין לו נתונים מ־2022', f.y2022 == null ? '' : f.y2022 > -8 ? 'good' : f.y2022 < -15 ? 'bad' : '', f.y2022 != null),
@@ -1005,6 +1007,8 @@ async function screenCompare() {
       <div><span>🎂 ${ageTxt || 'גיל לא ידוע'}</span> <button type="button" class="linkish" data-ages>${missing ? 'להזין שנת לידה' : 'שינוי'}</button></div>
       <div class="muted">${g.showAll ? 'מוצגים כל המסלולים, גם כאלה שלא רלוונטיים' : n ? `הוצאו ${g.left.age ? `${g.left.age} מסלולים לגיל אחר או למקבלי קצבה` : ''}${g.left.age && g.left.hidden ? ' ו־' : ''}${g.left.hidden ? `${g.left.hidden} שהסתרתם` : ''}` : missing ? 'בלי גיל – מוצגים גם מסלולים לגילאים אחרים' : 'כל המסלולים רלוונטיים'}
         <label class="fit-all"><input type="checkbox" data-showall ${g.showAll ? 'checked' : ''}> להציג גם לא רלוונטיים</label></div>
+      <div class="fit-age"><span>ותק מינימלי</span>${[[0, 'הכל'], [3, '3+ שנים'], [5, '5+ שנים']].map(([y, l]) => `<button type="button" data-minage="${y}" class="${(g.minAge || 0) === y ? 'on' : ''}">${l}</button>`).join('')}
+        ${g.minAge && g.left?.young ? `<small class="muted">הוצאו ${g.left.young} מסלולים צעירים יותר</small>` : ''}</div>
       ${(v.hidden || []).length && !g.showAll ? `<details class="fit-hid"><summary>🙈 ${v.hidden.length} מוסתרים <span class="chev small">‹</span></summary>${v.hidden.map((h) => `<div class="fit-h"><span>${esc(shortName(h.name))} <small class="muted">${esc(coName(h.company))}</small></span><button type="button" class="btn ghost small" data-unhide="${esc(h.id)}">להחזיר</button></div>`).join('')}</details>` : ''}
     </div>`;
   };
@@ -1100,12 +1104,13 @@ async function screenCompare() {
           <div class="sc-w"><b>20%</b> הגנה בירידות – הירידה המקסימלית, החודש הכי גרוע ומבחן 2022 (5 השנים האחרונות)</div>
           <div class="sc-w"><b>10%</b> תשואה לאורך זמן – ${S.longRet === 'y5' ? '5 שנים' : '3 שנים'}</div>
           <div class="sc-w"><b>10%</b> אמון – ותק, גודל ודמי ניהול</div>
-          הבדל קטן מאוד (למשל חצי אחוז בירידה) נחשב שווה – כדי שהבדל זניח לא ייראה כמו פער גדול. חלק בלי נתונים לא נספר. הציון עוזר לבחור מה שווה לבדוק – הוא לא המלצה, ומבוסס על העבר.</div></details>
+          הבדל קטן מאוד (למשל חצי אחוז בירידה) נחשב שווה – כדי שהבדל זניח לא ייראה כמו פער גדול. חלק בלי נתונים לא נספר, והציון נמשך לאמצע (⚠️ ציון חלקי) – כדי שמסלול חדש לא יעקוף מסלולים שנבדקו על הכל. ≈ = חישוב שלנו מהתשואות החודשיות, כשמשרד האוצר לא פרסם. הציון עוזר לבחור מה שווה לבדוק – הוא לא המלצה, ומבוסס על העבר.</div></details>
         <div class="sc-list">${rows.map((r, i) => {
           const isMe = r.id === g.me.id; const isPin = pin && r.id === pin.id;
           return `<details class="sc-row ${isMe ? 'me' : ''}${isPin ? ' pin' : ''}"><summary>
             <span class="sc-rank">${['🥇', '🥈', '🥉'][i] || (r.mineRow ? '' : i + 1)}</span>
-            <span class="sc-name"><b>${isMe ? 'שלכם · ' : isPin ? '📌 ' : ''}${esc(shortName(r.name))}</b><small>${esc(coName(r.company))}${r[S.longRet] != null ? ` · ${S.longRet === 'y5' ? '5' : '3'} ש׳ <span dir="ltr">${fx1(r[S.longRet], 0)}</span>` : ''}${r.sharpe != null ? ` · שארפ ${r.sharpe}` : ''}</small>
+            <span class="sc-name"><b>${isMe ? 'שלכם · ' : isPin ? '📌 ' : ''}${esc(shortName(r.name))}</b><small>${esc(coName(r.company))}${r[S.longRet] != null ? ` · ${S.longRet === 'y5' ? '5' : '3'} ש׳ <span dir="ltr">${r.est?.[S.longRet] ? '≈' : ''}${fx1(r[S.longRet], 0)}</span>` : ''}${r.sharpe != null ? ` · שארפ ${r.est?.sharpe ? '≈' : ''}${r.sharpe}` : ''}${r.ageY != null ? ` · ${r.agePlus ? `${r.ageY}+` : r.ageY} ש׳ ותק` : ''}</small>
+              ${r.partial ? '<span class="sc-partial">⚠️ ציון חלקי · חסרים נתונים (מסלול חדש) – נמשך לאמצע</span>' : ''}
               <span class="sc-parts">${PARTS.map(([k, l]) => (r.parts[k] == null ? '' : `<span class="sp ${tone(r.parts[k])}" title="${l}"><em>${l}</em><i style="width:${Math.max(4, r.parts[k])}%"></i><u>${r.parts[k]}</u></span>`)).join('')}</span></span>
             <span class="sc-score ${tone(r.score)}">${r.score}</span></summary>
             <div class="mt-body">${metricsGrid(r, r.consist)}${profileBar(r.profile)}${spark(r.months)}${isMe ? '' : vsMine({ ...r, mine: false }, g)}${pcList(r)}
@@ -1197,6 +1202,8 @@ async function screenCompare() {
       render();
     });
     card?.addEventListener('click', async (e) => {
+      const ma = e.target.closest('[data-minage]');
+      if (ma) { try { localStorage.setItem('cmpMinAge', ma.dataset.minage); } catch { /* no storage */ } render(); return; }
       if (e.target.closest('[data-ages]')) {
         const ages = (v.ages || []).filter((a) => g.holders.includes(a.label));
         formSheet({

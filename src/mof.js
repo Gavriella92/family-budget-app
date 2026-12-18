@@ -156,6 +156,26 @@ export function fundsOf(rows) {
     });
     // years of history: the monthly data reaches back only so far – a 5 / 3 year return says the track is at least that old
     { const f = out.get(id); const y = f.y5 !== null ? 5 : f.y3 !== null ? 3 : 0; if (y > (f.ageY || 0)) { f.ageY = y; f.agePlus = true; } }
+    // what the ministry didn't publish, from the monthly returns – only when all those months are there (marked as ours)
+    {
+      const f = out.get(id); const h = f.hist || [];
+      const run = (k) => { const ms = h.slice(-k); return ms.length === k && ms.every((m, i) => i === 0 || periodDiff(ms[i - 1].p, m.p) === 1) && ms.at(-1).p === f.period ? ms : null; };
+      const comp = (ms) => Math.round((ms.reduce((a, m) => a * (1 + m.y / 100), 1) - 1) * 10000) / 100;
+      const est = {};
+      const m36 = run(36); const m60 = run(60);
+      if (f.y3 === null && m36) { f.y3 = comp(m36); est.y3 = true; }
+      if (f.y5 === null && m60) { f.y5 = comp(m60); est.y5 = true; }
+      if (f.sharpe === null && m36) {
+        // the yearly return over a risk-free rate (about 2.5% a year in these years), for the yearly ups and downs
+        const ys = m36.map((m) => m.y); const mean = ys.reduce((a, x) => a + x, 0) / ys.length;
+        const sd = Math.sqrt(ys.reduce((a, x) => a + (x - mean) ** 2, 0) / (ys.length - 1)) * Math.sqrt(12);
+        const yearly = ((1 + comp(m36) / 100) ** (1 / 3) - 1) * 100;
+        if (sd > 0) { f.sharpe = Math.round(((yearly - 2.5) / sd) * 100) / 100; est.sharpe = true; }
+      }
+      if (Object.keys(est).length) f.est = est;
+      // years of history, now from the months themselves too
+      if (h.length >= 12 && !f.agePlus) f.ageY = Math.max(f.ageY || 0, Math.round((h.length / 12) * 10) / 10);
+    }
   }
   return { funds: out, latest: latestAll };
 }
@@ -279,7 +299,7 @@ export function ageFit(name, ages) {
   return true;
 }
 
-export function compareTracks(data, items, { showAll = false, hidden = [] } = {}) {
+export function compareTracks(data, items, { showAll = false, hidden = [], minAge = 0 } = {}) {
   const hide = new Set(hidden.map(String));
   const g = fundsOf(data.gemel || []);
   const p = fundsOf(data.pension || []);
@@ -304,8 +324,10 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
     // the tracks this family could join: not ones for other ages, not ones they hid (yours always stays)
     const every = [...src.funds.values()].filter((f) => f.active && f.classification === me.classification);
     const fitAge = (f) => f.id === me.id || ageFit(f.name, gr.ages);
-    const all = showAll ? every : every.filter((f) => f.id === me.id || (fitAge(f) && !hide.has(String(f.id))));
-    const left = { age: every.filter((f) => !fitAge(f)).length, hidden: every.filter((f) => f.id !== me.id && fitAge(f) && hide.has(String(f.id))).length };
+    const oldEnough = (f) => !minAge || (f.ageY ?? 0) >= minAge;
+    const all = (showAll ? every : every.filter((f) => f.id === me.id || (fitAge(f) && !hide.has(String(f.id))))).filter((f) => f.id === me.id || oldEnough(f));
+    const left = { age: every.filter((f) => !fitAge(f)).length, hidden: every.filter((f) => f.id !== me.id && fitAge(f) && hide.has(String(f.id))).length,
+      young: every.filter((f) => f.id !== me.id && !oldEnough(f)).length };
     // the same kind of track: by what it holds (shares, abroad) when the ministry gives it – names differ between companies
     const byMix = similarTracks(all, me);
     const peers = byMix && byMix.length >= 4 ? byMix : all.filter((f) => (me.sub && !gr.isPension ? f.sub === me.sub : f.key && f.key === me.key));
@@ -318,7 +340,7 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
     const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
     const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, m3: f.m3, m6: f.m6, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
-      sortino: f.sortino, dd: f.dd, worst: f.worst, downs: f.downs, riskMonths: f.riskMonths, riskFrom: f.riskFrom, y2022: f.y2022, recover: f.recover, ddFrom: f.ddFrom, calmar: f.calmar, alpha: f.alpha, ageY: f.ageY, agePlus: f.agePlus || false,
+      sortino: f.sortino, dd: f.dd, worst: f.worst, downs: f.downs, riskMonths: f.riskMonths, riskFrom: f.riskFrom, y2022: f.y2022, recover: f.recover, ddFrom: f.ddFrom, calmar: f.calmar, alpha: f.alpha, ageY: f.ageY, agePlus: f.agePlus || false, est: f.est || null,
       profile: profileOf(f), ...prosCons(f, peers) });
     // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
     const kinds = [
@@ -425,11 +447,14 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
         const W = { rr: 35, cons: 25, prot: 20, ret: 10, trust: 10 };
         const have = Object.keys(W).filter((k) => parts[k] !== null);
         const wsum = have.reduce((a, k) => a + W[k], 0);
-        const score = wsum >= 50 ? Math.round(have.reduce((a, k) => a + W[k] * parts[k], 0) / wsum) : null;
-        return { f, score, parts, cons: c };
+        // a part missing (a new track): the score is pulled toward the middle, by how much is missing
+        const raw = wsum >= 50 ? have.reduce((a, k) => a + W[k] * parts[k], 0) / wsum : null;
+        const partial = raw !== null && wsum < 100;
+        const score = raw === null ? null : Math.round(partial ? 50 + (raw - 50) * (wsum / 100) : raw);
+        return { f, score, parts, cons: c, partial };
       }).filter((r) => r.score !== null).sort((a, b) => b.score - a.score);
       const at = rows.findIndex((r) => r.f.id === me.id);
-      const out = (r) => ({ ...pick(r.f), score: r.score, parts: r.parts, consist: r.cons });
+      const out = (r) => ({ ...pick(r.f), score: r.score, parts: r.parts, consist: r.cons, partial: r.partial });
       return { of: rows.length, place: at >= 0 ? at + 1 : null, longRet, rows: rows.slice(0, 30).map(out), mine: at >= 0 ? out(rows[at]) : null };
     };
     const scores = { sim: scoreOf(peers), all: scoreOf(all), co: scoreOf(all.filter((f) => f.company === me.company)) };
@@ -450,7 +475,7 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
       }
     }
     out.push({
-      found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance), left, showAll, ages: gr.ages,
+      found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance), left, showAll, minAge, ages: gr.ages,
       me: { ...pick(me), ytd: me.ytd, classification: me.classification, sub: me.sub, key: me.key, period: me.period },
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,

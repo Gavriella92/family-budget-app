@@ -1268,7 +1268,7 @@ async function api(req, res, url, user) {
       // tracks the family hid, and whether to show everything anyway
       let hidden = [];
       try { hidden = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='funds_hidden'`)).rows[0]?.value || '[]'); } catch { hidden = []; }
-      const c = compareTracks(data, items, { showAll: url.searchParams.get('all') === '1', hidden: hidden.map((h) => String(h.id)) });
+      const c = compareTracks(data, items, { showAll: url.searchParams.get('all') === '1', hidden: hidden.map((h) => String(h.id)), minAge: [3, 5].includes(Number(url.searchParams.get('minAge'))) ? Number(url.searchParams.get('minAge')) : 0 });
       c.hidden = hidden;
       c.ages = v.people.map((pp) => ({ id: pp.id, label: pp.label, birth_year: pp.birth_year ?? null }));
       // the rate typed in by hand, or else the bank's (Leumi's mortgages screen, by what is left of each)

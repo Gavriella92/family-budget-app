@@ -1103,3 +1103,9 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .fit-h .btn { width:auto; min-height:0; padding:2px 10px; }
 .trk-acts { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
 .trk-acts .btn { width:auto; }
+
+.fit-age { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:6px; font-size:12.5px; }
+.fit-age > span { color:var(--muted, #6b7280); font-weight:600; }
+.fit-age button { border:1px solid var(--line, #d9dce8); background:#fff; border-radius:999px; padding:3px 10px; font-size:12.5px; color:var(--ink2); }
+.fit-age button.on { background:var(--brand); border-color:var(--brand); color:#fff; font-weight:700; }
+.sc-partial { display:inline-block; margin-top:4px; font-size:10.5px; color:#8a5a00; background:#fff4d6; border-radius:8px; padding:1px 6px; }
