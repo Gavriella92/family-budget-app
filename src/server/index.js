@@ -1282,7 +1282,7 @@ async function api(req, res, url, user) {
   }
   if (p === '/api/funds/ages' && m === 'POST') {
     // a person's year of birth (for the comparison: tracks for other ages are left out)
-    const b = await body(req);
+    const b = await readJson(req);
     const y = b.birth_year === null || b.birth_year === '' ? null : Number(b.birth_year);
     if (y !== null && !(y >= 1930 && y <= 2015)) return send(res, 400, { error: 'שנת לידה לא תקינה' });
     await pool.query('UPDATE savings_logins SET birth_year=$2 WHERE id=$1', [Number(b.id), y]);
@@ -1290,7 +1290,7 @@ async function api(req, res, url, user) {
   }
   if (p === '/api/funds/hide' && m === 'POST') {
     // hide a track from the comparison (or show it again) – for the whole family
-    const b = await body(req);
+    const b = await readJson(req);
     let list = [];
     try { list = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='funds_hidden'`)).rows[0]?.value || '[]'); } catch { list = []; }
     list = list.filter((h) => String(h.id) !== String(b.id));
