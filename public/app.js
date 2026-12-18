@@ -792,7 +792,7 @@ async function screenCompare() {
           <span class="rname">${medals ? `${['🥇', '🥈', '🥉'][i] || ''} ` : ''}${raceName(f, g)}${sub ? sub(f) : ''}</span><span class="rbar"><i class="${f.v < 0 ? 'neg' : ''}" style="width:${Math.max(4, (Math.abs(f.v) / max) * 100).toFixed(0)}%"></i></span>
           <b class="num">${num ? num(f) : pct(f.v, raceDg(k))}</b><span class="chev small">‹</span></summary>
           <div class="mt-body"><div style="font-weight:700;font-size:14px">${esc(shortName(d.name))}</div><div class="muted" style="font-size:12.5px">${esc(coName(d.company))}${d.sub ? ` · ${esc(d.sub)}` : ''}</div>
-            ${profileBar(d.profile)}${stats(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}
+            ${profileBar(d.profile)}${stats(d)}${metricsGrid(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}
             ${mine ? '' : pinOf(g)?.id === d.id ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(d.id)}">📌 להשוות מולו</button>`}</div></details>`;
     }).join('')}</div>`;
   };
@@ -808,6 +808,23 @@ async function screenCompare() {
     const worst = ms.length ? Math.min(...ms.map((m) => m.y)) : null;
     const downs = ms.filter((m) => m.y < 0).length;
     return `<small class="rride">יציבות <b dir="ltr">${f.sharpe}</b> · ${word}${worst !== null && ms.length >= 6 ? ` · החודש הכי גרוע <b dir="ltr">${worst >= 0 ? '+' : ''}${Math.round(worst * 10) / 10}%</b> · ירד ב־${downs} מתוך ${ms.length} חודשים` : ''}</small>`;
+  };
+  const fx1 = (v, d = 1) => (v == null ? '—' : `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v * 10 ** d) / 10 ** d)}%`);
+  const metricsGrid = (f, cons) => {
+    const t = (lbl, v, hint, cls = '', ltr = true) => `<div class="mg-t ${cls}"><small>${lbl}</small><b class="num"${ltr ? ' dir="ltr"' : ''}>${v}</b><i>${hint}</i></div>`;
+    const tiles = [
+      f.sharpe != null && t('שארפ', f.sharpe, 'רווח על כל התנודות · מעל 1 טוב', f.sharpe >= 1 ? 'good' : f.sharpe < 0.5 ? 'bad' : ''),
+      f.sortino != null && t('סורטינו', f.sortino, 'רווח על כל הירידות בלבד · גבוה = יורד מעט', f.sortino >= 1.5 ? 'good' : f.sortino < 0.7 ? 'bad' : ''),
+      f.dd != null && t(`ירידה מקסימלית · ${Math.round((f.riskMonths || 36) / 12)} ש׳`, fx1(f.dd), 'הכי הרבה שירד מהשיא עד השפל', f.dd > -10 ? 'good' : f.dd < -20 ? 'bad' : ''),
+      f.worst != null && t('החודש הכי גרוע', fx1(f.worst), `ירד ב־${f.downs} מתוך ${f.riskMonths} חודשים`),
+      f.calmar != null && t('קלמר', f.calmar, 'תשואה לשנה ÷ הירידה המקסימלית · גבוה = שווה את הסיכון', f.calmar >= 1 ? 'good' : ''),
+      f.alpha != null && t('אלפא', fx1(f.alpha, 2), 'כמה הרוויח מעבר לשוק עצמו (משרד האוצר)', f.alpha > 0 ? 'good' : f.alpha < 0 ? 'bad' : ''),
+      cons && t('עקביות', `${cons.above}/${cons.of}`, 'חודשים מעל אמצע הקבוצה', cons.above / cons.of >= 0.6 ? 'good' : cons.above / cons.of < 0.4 ? 'bad' : '', false),
+      f.fee != null && t('דמי ניהול', `${f.fee}%`, 'מהצבירה, ממוצע בפועל'),
+      f.ageY != null && t('ותק', `${f.ageY} ש׳`, 'כמה שנים יש לו נתונים', f.ageY >= 5 ? 'good' : f.ageY < 3 ? 'bad' : '', false),
+      f.assets != null && t('גודל', `₪${f.assets >= 1000 ? `${Math.round(f.assets / 100) / 10} מיליארד` : `${Math.round(f.assets)} מיליון`}`, 'כמה כסף מנוהל בו', '', false),
+    ].filter(Boolean);
+    return tiles.length ? `<div class="mg">${tiles.join('')}</div>` : '';
   };
   const valOf = (f, k) => (f[k] ?? (k === 'm1' ? f.months?.at(-1)?.y ?? f.m1 : null));
   // ---- a track: what it holds, its numbers, pros and cons, the similar ones and other ways ----
@@ -1000,11 +1017,11 @@ async function screenCompare() {
       </div>
       <div data-panel="cmp" ${on === 'cmp' ? '' : 'hidden'}>
         <div class="tc-sub">לפי מה לדרג</div>
-        <div class="seg cmp-by"><button type="button" data-by="ret" class="on">💰 תשואה</button><button type="button" data-by="steady">🛡️ יציבות</button><button type="button" data-by="wins">🏆 חודשים בראש</button></div>
+        <div class="seg cmp-by"><button type="button" data-by="score" class="on">⭐ ציון כולל</button><button type="button" data-by="ret">💰 תשואה</button><button type="button" data-by="steady">🛡️ יציבות</button><button type="button" data-by="wins">🏆 חודשים בראש</button></div>
         <div class="tc-sub">מול מי</div>
         <div class="seg cmp-scope">${SCOPES(g).map(([k, l], j) => `<button type="button" data-scope="${k}" class="${j ? '' : 'on'}">${l}</button>`).join('')}</div>
-        <div class="tc-sub">באיזו תקופה</div>
-        <div class="seg cmp-per">${periods.map(([k, l]) => `<button type="button" data-per="${k}" class="${k === defPer ? 'on' : ''}">${k === 'm1' ? esc(mLabel) : l}</button>`).join('')}</div>
+        <div class="cmp-per-w"><div class="tc-sub">באיזו תקופה</div>
+        <div class="seg cmp-per">${periods.map(([k, l]) => `<button type="button" data-per="${k}" class="${k === defPer ? 'on' : ''}">${k === 'm1' ? esc(mLabel) : l}</button>`).join('')}</div></div>
         <div class="cmp-out"></div>
       </div>
       ${g.others?.length ? `<div data-panel="alt" ${on === 'alt' ? '' : 'hidden'}>${otherWays(g, true)}</div>` : ''}
@@ -1014,7 +1031,8 @@ async function screenCompare() {
   const drawCmp = (box, g) => {
     const scope = box.querySelector('.cmp-scope .on')?.dataset.scope || 'sim';
     const k = box.querySelector('.cmp-per .on')?.dataset.per || g.sortKey;
-    const by = box.querySelector('.cmp-by .on')?.dataset.by || 'ret';
+    const by = box.querySelector('.cmp-by .on')?.dataset.by || 'score';
+    const perW = box.querySelector('.cmp-per-w'); if (perW) perW.hidden = by === 'score' || by === 'wins';
     const byRet = cmpList(g, scope, k);
     const steadyL = by === 'steady' ? cmpList(g, scope, 'sharpe') : null;
     const { list, of, place } = steadyL && steadyL.list.length ? steadyL : byRet;
@@ -1047,6 +1065,37 @@ async function screenCompare() {
     // the pinned track stays in the list, like yours
     const listP = pin && !list.some((f) => f.id === pin.id) ? [...list, { ...pin, v: by === 'steady' ? pin.sharpe : valOf(pin, k), pinned: true }] : list;
     const pinBar = pin ? `<div class="pin-bar">📌 משווים גם מול <b>${esc(shortName(pin.name))}</b> <small>${esc(coName(pin.company))}</small><button type="button" class="btn ghost small" data-unpin>✕</button></div>` : '';
+    if (by === 'score') {
+      const S = g.scores?.[scope];
+      if (!S || !S.rows?.length) { box.querySelector('.cmp-out').innerHTML = `${pinBar}<div class="muted" style="padding:10px 0">אין מספיק נתונים לציון</div>`; return; }
+      let rows = S.rows.slice();
+      if (S.mine && !rows.some((r) => r.id === g.me.id)) rows.push({ ...S.mine, mineRow: true });
+      const PARTS = [['rr', 'רווח לסיכון'], ['cons', 'עקביות'], ['prot', 'הגנה בירידות'], ['ret', 'תשואה לאורך זמן'], ['trust', 'אמון']];
+      const tone = (x) => (x >= 75 ? 'hi' : x >= 50 ? 'mid' : 'lo');
+      const myScore = (S.mine || rows.find((r) => r.id === g.me.id))?.score;
+      box.querySelector('.cmp-out').innerHTML = `${pinBar}
+        ${S.place ? `<div class="tc-stand" style="margin:4px 0 8px">הציון שלכם <b>${myScore}</b> · מקום <b>${S.place}</b> מתוך ${S.of}</div>` : ''}
+        <details class="sc-how"><summary>איך מחושב הציון? <span class="chev small">‹</span></summary><div class="muted">
+          ציון מ־0 עד 100, מול הקבוצה שבחרתם ב"מול מי". כל חלק = איפה המסלול עומד בקבוצה (0 = אחרון, 100 = ראשון):
+          <div class="sc-w"><b>35%</b> רווח לסיכון – מדד שארפ</div>
+          <div class="sc-w"><b>25%</b> עקביות – בכמה חודשים מ־3 השנים האחרונות היה מעל אמצע הקבוצה</div>
+          <div class="sc-w"><b>20%</b> הגנה בירידות – הירידה המקסימלית והחודש הכי גרוע</div>
+          <div class="sc-w"><b>10%</b> תשואה לאורך זמן – ${S.longRet === 'y5' ? '5 שנים' : '3 שנים'}</div>
+          <div class="sc-w"><b>10%</b> אמון – ותק, גודל ודמי ניהול</div>
+          חלק בלי נתונים לא נספר. הציון עוזר לבחור מה שווה לבדוק – הוא לא המלצה, ומבוסס על העבר.</div></details>
+        <div class="sc-list">${rows.map((r, i) => {
+          const isMe = r.id === g.me.id; const isPin = pin && r.id === pin.id;
+          return `<details class="sc-row ${isMe ? 'me' : ''}${isPin ? ' pin' : ''}"><summary>
+            <span class="sc-rank">${['🥇', '🥈', '🥉'][i] || (r.mineRow ? '' : i + 1)}</span>
+            <span class="sc-name"><b>${isMe ? 'שלכם · ' : isPin ? '📌 ' : ''}${esc(shortName(r.name))}</b><small>${esc(coName(r.company))}${r[S.longRet] != null ? ` · ${S.longRet === 'y5' ? '5' : '3'} ש׳ <span dir="ltr">${fx1(r[S.longRet], 0)}</span>` : ''}${r.sharpe != null ? ` · שארפ ${r.sharpe}` : ''}</small>
+              <span class="sc-parts">${PARTS.map(([k, l]) => (r.parts[k] == null ? '' : `<span class="sp ${tone(r.parts[k])}" title="${l}"><em>${l}</em><i style="width:${Math.max(4, r.parts[k])}%"></i><u>${r.parts[k]}</u></span>`)).join('')}</span></span>
+            <span class="sc-score ${tone(r.score)}">${r.score}</span></summary>
+            <div class="mt-body">${metricsGrid(r, r.consist)}${profileBar(r.profile)}${spark(r.months)}${isMe ? '' : vsMine({ ...r, mine: false }, g)}${pcList(r)}
+              ${isMe ? '' : isPin ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(r.id)}">📌 להשוות מולו</button>`}</div></details>`;
+        }).join('')}</div>
+        <div class="muted" style="font-size:12px;margin:4px 0">לחיצה על מסלול – כל המדדים שלו, עם הסבר קצר לכל אחד${rows.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`;
+      return;
+    }
     if (by === 'wins') {
       const W = g.wins?.[scope];
       if (!W || !W.periods?.length) { box.querySelector('.cmp-out').innerHTML = `${pinBar}<div class="muted" style="padding:10px 0">אין נתונים חודשיים</div>`; return; }
@@ -1127,10 +1176,10 @@ async function screenCompare() {
       if (!pb && !ub) return;
       e.preventDefault();
       if (ub) { setPin(g, null); toast('✕ הוסר'); drawCmp(box, g); return; }
-      const all = [...Object.values(g.raceBy || {}).flatMap((r) => r.top || []), ...Object.values(g.best || {}).flatMap((b) => [...(b.all || []), ...(b.company || [])]), ...(g.wins ? Object.values(g.wins).flatMap((w) => w.rows) : [])];
+      const all = [...Object.values(g.raceBy || {}).flatMap((r) => r.top || []), ...Object.values(g.best || {}).flatMap((b) => [...(b.all || []), ...(b.company || [])]), ...(g.wins ? Object.values(g.wins).flatMap((w) => w.rows) : []), ...(g.scores ? Object.values(g.scores).flatMap((x) => x.rows || []) : [])];
       const f = all.find((x) => String(x.id) === pb.dataset.pin);
       if (!f) return;
-      const { v, mine: _m, ...keep } = f;
+      const { v, mine: _m, parts: _p, score: _s, consist: _c, ...keep } = f;
       setPin(g, keep); toast(`📌 משווים גם מול ${shortName(f.name)}`); drawCmp(box, g);
     });
     box?.querySelectorAll('.cmp-scope button, .cmp-per button, .cmp-by button').forEach((b) => {

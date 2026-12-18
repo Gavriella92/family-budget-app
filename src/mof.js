@@ -87,6 +87,25 @@ export function fundsOf(rows) {
     if (!(assets > 0)) return null;
     return Math.round(Math.max(0, Math.min(100, (v / assets) * 100)) * 10) / 10;
   };
+  // the risk side, from the monthly returns of the last 3 years: the deepest fall from a peak, the worst month,
+  // months down, Sortino (return for the falls only), Calmar (yearly return against the deepest fall)
+  const riskOf = (list) => {
+    const seen = new Set(); const ms = [];
+    for (const m of list) { const p = Number(m.REPORT_PERIOD); const y = n(m.MONTHLY_YIELD); if (y !== null && !seen.has(p)) { seen.add(p); ms.push({ p, y }); } }
+    const h = ms.slice(-36);
+    if (h.length < 12) return { hist: h };
+    let v = 1; let peak = 1; let dd = 0;
+    for (const m of h) { v *= 1 + m.y / 100; peak = Math.max(peak, v); dd = Math.min(dd, v / peak - 1); }
+    const mean = h.reduce((a, m) => a + m.y, 0) / h.length;
+    const down = Math.sqrt(h.reduce((a, m) => a + Math.min(0, m.y) ** 2, 0) / h.length);
+    const yearly = (v ** (12 / h.length) - 1) * 100;
+    const r2 = (x) => Math.round(x * 100) / 100;
+    return {
+      hist: h, riskMonths: h.length, dd: r2(dd * 100), worst: r2(Math.min(...h.map((m) => m.y))), downs: h.filter((m) => m.y < 0).length,
+      sortino: down > 0 ? r2((mean * 12) / (down * Math.sqrt(12))) : null, calmar: dd < 0 ? r2(yearly / Math.abs(dd * 100)) : null,
+      ageY: Math.round((ms.length / 12) * 10) / 10,
+    };
+  };
   const out = new Map();
   for (const [id, list] of by) {
     list.sort((a, b) => Number(a.REPORT_PERIOD) - Number(b.REPORT_PERIOD));
@@ -115,6 +134,7 @@ export function fundsOf(rows) {
       key: trackKey(last.FUND_NAME, last.SUB_SPECIALIZATION),
       stock: share(n(last.STOCK_MARKET_EXPOSURE), n(last.TOTAL_ASSETS)), foreign: share(n(last.FOREIGN_EXPOSURE), n(last.TOTAL_ASSETS)),
       fx: share(n(last.FOREIGN_CURRENCY_EXPOSURE), n(last.TOTAL_ASSETS)), liquid: n(last.LIQUID_ASSETS_PERCENT), alpha: n(last.ALPHA),
+      ...riskOf(list),
     });
   }
   return { funds: out, latest: latestAll };
@@ -259,6 +279,7 @@ export function compareTracks(data, items) {
     const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
     const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, m3: f.m3, m6: f.m6, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
+      sortino: f.sortino, dd: f.dd, worst: f.worst, downs: f.downs, riskMonths: f.riskMonths, calmar: f.calmar, alpha: f.alpha, ageY: f.ageY,
       profile: profileOf(f), ...prosCons(f, peers) });
     // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
     const kinds = [
@@ -332,6 +353,45 @@ export function compareTracks(data, items) {
       return { periods: ps, winners, rows, of: pool.length };
     };
     const wins = { sim: winsOf(peers), all: winsOf(all), co: winsOf(all.filter((f) => f.company === me.company)) };
+    // a score from 0 to 100 against a group: return for the risk 35%, steadiness month to month 25%,
+    // protection in falls 20%, return over the years 10%, trust (years of history, size, fee) 10%.
+    // Every part is where the track stands in the group (0 = last, 100 = first); a part with no data is left out.
+    const scoreOf = (group) => {
+      const pool = group.some((f) => f.id === me.id) ? group : [...group, me];
+      const rank = (get) => {
+        const vals = pool.map(get).filter((x) => x !== null && x !== undefined && Number.isFinite(x)).sort((a, b) => a - b);
+        return (f) => { const x = get(f); if (x === null || x === undefined || !Number.isFinite(x) || vals.length < 3) return null;
+          const below = vals.filter((y) => y < x).length; const same = vals.filter((y) => y === x).length;
+          return Math.round(((below + (same - 1) / 2) / (vals.length - 1)) * 100); };
+      };
+      // each month: the group's middle return; steadiness = in how many months the track was above it
+      const med = new Map();
+      for (const p of new Set(pool.flatMap((f) => (f.hist || []).map((m) => m.p)))) {
+        const ys = pool.map((f) => (f.hist || []).find((m) => m.p === p)?.y).filter((y) => y !== undefined).sort((a, b) => a - b);
+        if (ys.length >= 5) med.set(p, ys.length % 2 ? ys[(ys.length - 1) / 2] : (ys[ys.length / 2 - 1] + ys[ys.length / 2]) / 2);
+      }
+      const consOf = (f) => { const h = (f.hist || []).filter((m) => med.has(m.p)); return h.length >= 12 ? { above: h.filter((m) => m.y > med.get(m.p)).length, of: h.length } : null; };
+      const rSharpe = rank((f) => f.sharpe); const rDd = rank((f) => f.dd); const rWorst = rank((f) => f.worst);
+      const longRet = pool.filter((f) => f.y5 !== null).length >= 5 ? 'y5' : 'y3';
+      const rRet = rank((f) => f[longRet]); const rSize = rank((f) => f.assets); const rFee = rank((f) => (f.fee === null ? null : -f.fee));
+      const avg = (xs) => { const v = xs.filter((x) => x !== null); return v.length ? Math.round(v.reduce((a, x) => a + x, 0) / v.length) : null; };
+      const rows = pool.map((f) => {
+        const c = consOf(f);
+        const parts = {
+          rr: rSharpe(f), cons: c ? Math.round((c.above / c.of) * 100) : null, prot: avg([rDd(f), rWorst(f)]), ret: rRet(f),
+          trust: avg([f.ageY == null ? null : Math.min(100, Math.round((f.ageY / 5) * 100)), rSize(f), rFee(f)]),
+        };
+        const W = { rr: 35, cons: 25, prot: 20, ret: 10, trust: 10 };
+        const have = Object.keys(W).filter((k) => parts[k] !== null);
+        const wsum = have.reduce((a, k) => a + W[k], 0);
+        const score = wsum >= 50 ? Math.round(have.reduce((a, k) => a + W[k] * parts[k], 0) / wsum) : null;
+        return { f, score, parts, cons: c };
+      }).filter((r) => r.score !== null).sort((a, b) => b.score - a.score);
+      const at = rows.findIndex((r) => r.f.id === me.id);
+      const out = (r) => ({ ...pick(r.f), score: r.score, parts: r.parts, consist: r.cons });
+      return { of: rows.length, place: at >= 0 ? at + 1 : null, longRet, rows: rows.slice(0, 30).map(out), mine: at >= 0 ? out(rows[at]) : null };
+    };
+    const scores = { sim: scoreOf(peers), all: scoreOf(all), co: scoreOf(all.filter((f) => f.company === me.company)) };
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };
     // the similar tracks, ranked by each period (the family picks: the month, 12 months, 3 or 5 years)
     const raceBy = {};
@@ -354,7 +414,7 @@ export function compareTracks(data, items) {
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
-      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy, wins,
+      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy, wins, scores,
       myKind: myKind ? myKind[1] : null, myYearly: yearlyOf(me),
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
