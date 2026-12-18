@@ -301,6 +301,17 @@ export function compareTracks(data, items) {
         company: sameCo.slice(0, 30).map(monthPick), all: pool.slice(0, 30).map(monthPick),
       };
     }
+    // by steadiness: return for the risk taken (Sharpe, as the Ministry of Finance publishes it – over its own years)
+    {
+      const pool = all.filter((f) => f.sharpe !== null && f.sharpe !== undefined).sort((a, b) => b.sharpe - a.sharpe);
+      if (pool.length) {
+        const sameCo = pool.filter((f) => f.company === me.company);
+        const has = me.sharpe !== null && me.sharpe !== undefined;
+        best.sharpe = { mine: has ? me.sharpe : null, of: pool.length, ofCompany: sameCo.length,
+          place: has ? pool.findIndex((f) => f.id === me.id) + 1 : null, placeCompany: has ? sameCo.findIndex((f) => f.id === me.id) + 1 : null,
+          company: sameCo.slice(0, 30).map(monthPick), all: pool.slice(0, 30).map(monthPick) };
+      }
+    }
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };
     // the similar tracks, ranked by each period (the family picks: the month, 12 months, 3 or 5 years)
     const raceBy = {};
@@ -309,6 +320,13 @@ export function compareTracks(data, items) {
       if (list.length < 2) continue;
       const at = list.findIndex((f) => f.id === me.id);
       raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 30).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f[k] })) }; // all of them (the title says how many)
+    }
+    {
+      const list = peers.filter((f) => f.sharpe !== null && f.sharpe !== undefined).sort((a, b) => b.sharpe - a.sharpe);
+      if (list.length >= 2) {
+        const at = list.findIndex((f) => f.id === me.id);
+        raceBy.sharpe = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me.sharpe, top: list.slice(0, 30).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f.sharpe })) };
+      }
     }
     out.push({
       found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),

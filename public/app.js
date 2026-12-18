@@ -782,15 +782,15 @@ async function screenCompare() {
   // the whole name, on its own line above the bar (names differ in their last words – those must show)
   const raceName = (f, g) => (f.id === g.me.id ? `אתם <small class="muted">· ${esc(shortName(f.name))}</small>` : esc(shortName(f.name)));
   const BEST_P = [['m1', 'החודש'], ['m3', '3 חודשים'], ['m6', 'חצי שנה'], ['y12', '12 חודשים'], ['y3', '3 שנים'], ['y5', '5 שנים']];
-  const raceList = (list, g, k, { medals = false } = {}) => {
+  const raceList = (list, g, k, { medals = false, num = null, sub = null } = {}) => {
     const meFull = { ...g.me, ...g.mine };
     const max = Math.max(...list.map((f) => Math.abs(f.v)), 0.1);
     return `<div class="race ${medals ? 'medals' : ''}">${list.map((f, i) => {
       const mine = f.id === g.me.id;
       const d = mine ? { ...meFull, ...f } : f;
       return `<details class="rdet"><summary class="rrow ${mine ? 'me' : ''}">
-          <span class="rname">${medals ? `${['🥇', '🥈', '🥉'][i] || ''} ` : ''}${raceName(f, g)}</span><span class="rbar"><i class="${f.v < 0 ? 'neg' : ''}" style="width:${Math.max(4, (Math.abs(f.v) / max) * 100).toFixed(0)}%"></i></span>
-          <b class="num">${pct(f.v, raceDg(k))}</b><span class="chev small">‹</span></summary>
+          <span class="rname">${medals ? `${['🥇', '🥈', '🥉'][i] || ''} ` : ''}${raceName(f, g)}${sub ? sub(f) : ''}</span><span class="rbar"><i class="${f.v < 0 ? 'neg' : ''}" style="width:${Math.max(4, (Math.abs(f.v) / max) * 100).toFixed(0)}%"></i></span>
+          <b class="num">${num ? num(f) : pct(f.v, raceDg(k))}</b><span class="chev small">‹</span></summary>
           <div class="mt-body"><div style="font-weight:700;font-size:14px">${esc(shortName(d.name))}</div><div class="muted" style="font-size:12.5px">${esc(coName(d.company))}${d.sub ? ` · ${esc(d.sub)}` : ''}</div>
             ${profileBar(d.profile)}${stats(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}</div></details>`;
     }).join('')}</div>`;
@@ -984,6 +984,8 @@ async function screenCompare() {
         ${money ? `<div class="tc-stand">${money}</div>` : ''}
       </div>
       <div data-panel="cmp" ${on === 'cmp' ? '' : 'hidden'}>
+        <div class="tc-sub">לפי מה לדרג</div>
+        <div class="seg cmp-by"><button type="button" data-by="ret" class="on">💰 תשואה</button><button type="button" data-by="steady">🛡️ יציבות</button></div>
         <div class="tc-sub">מול מי</div>
         <div class="seg cmp-scope">${SCOPES(g).map(([k, l], j) => `<button type="button" data-scope="${k}" class="${j ? '' : 'on'}">${l}</button>`).join('')}</div>
         <div class="tc-sub">באיזו תקופה</div>
@@ -993,15 +995,37 @@ async function screenCompare() {
       ${g.others?.length ? `<div data-panel="alt" ${on === 'alt' ? '' : 'hidden'}>${otherWays(g, true)}</div>` : ''}
     </div>`;
   };
+  const mLabelOf = (g) => { const p = String(g.me.period || ''); return p.length === 6 ? MONTHS[Number(p.slice(4)) - 1] : 'החודש'; };
   const drawCmp = (box, g) => {
     const scope = box.querySelector('.cmp-scope .on')?.dataset.scope || 'sim';
     const k = box.querySelector('.cmp-per .on')?.dataset.per || g.sortKey;
-    const { list, of, place } = cmpList(g, scope, k);
+    const by = box.querySelector('.cmp-by .on')?.dataset.by || 'ret';
+    const byRet = cmpList(g, scope, k);
+    const steadyL = by === 'steady' ? cmpList(g, scope, 'sharpe') : null;
+    const { list, of, place } = steadyL && steadyL.list.length ? steadyL : byRet;
+    // the one that earned the most in this period, and how far each track is from it
+    const lead = byRet.list.filter((f) => f.v !== null && f.v !== undefined).sort((a, b) => b.v - a.v)[0];
+    const retOf = (f) => (by === 'steady' ? f[k] : f.v);
+    const PL = { m1: mLabelOf(g), m3: '3 חודשים', m6: 'חצי שנה', y12: '12 חודשים', y3: '3 שנים', y5: '5 שנים' };
+    // steady and earning: in the better quarter of both lists
+    const q = (l) => new Set(l.slice(0, Math.max(3, Math.ceil(l.length / 4))).map((f) => f.id));
+    const topRet = q(byRet.list); const topSteady = steadyL ? q(steadyL.list) : q(cmpList(g, scope, 'sharpe').list);
+    const sub = (f) => {
+      const r = retOf(f);
+      const gap = lead && r !== null && r !== undefined && lead.id !== f.id ? Math.round((lead.v - r) * 10) / 10 : null;
+      const both = topRet.has(f.id) && topSteady.has(f.id) ? '<span class="both">⭐ גם יציב וגם רווחי</span>' : '';
+      const line = by === 'steady'
+        ? `${PL[k]}: <b dir="ltr">${r === null || r === undefined ? '—' : pct(r, raceDg(k))}</b>${gap !== null ? ` · <span class="${gap > 0 ? 'neg' : 'pos'}">${Math.abs(gap)}% ${gap > 0 ? 'פחות' : 'יותר'} מהמוביל</span>` : lead?.id === f.id ? ' · <span class="pos">המוביל בתשואה</span>' : ''}`
+        : `${gap !== null && gap > 0 ? `<span class="neg">${gap}% פחות מהמוביל</span>` : lead?.id === f.id ? '<span class="pos">המוביל</span>' : ''}${f.sharpe != null ? ` · יציבות ${f.sharpe}` : ''}`;
+      return `<small class="rsub">${line}</small>${both}`;
+    };
+    const num = by === 'steady' ? (f) => (f.v == null ? '—' : String(Math.round(f.v * 100) / 100)) : null;
     const note = scope === 'sim' ? (g.similarBy === 'mix' ? 'מסלולים שמחזיקים בערך כמו שלכם (אחוז מניות וחו״ל), בכל החברות' : `מסלולים מסוג ${esc(g.peerKind)}, בכל החברות`)
       : scope === 'all' ? `כל המסלולים ב${esc(g.me.classification || 'סוג הקרן הזה')}, בכל החברות – גם כאלה שמשקיעים אחרת (יותר או פחות מניות)` : `כל המסלולים של ${esc(coName(g.me.company))} מאותו סוג קרן`;
     box.querySelector('.cmp-out').innerHTML = list.length ? `<div class="muted" style="font-size:12.5px;margin:6px 0">${note}</div>
       ${place ? `<div class="tc-stand" style="margin:4px 0 8px">אתם במקום <b>${place}</b> מתוך ${of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : k === 'm3' || k === 'm6' ? ' · תקופה קצרה – מראה מה קרה לאחרונה, לא מי טוב לאורך זמן' : ''}</div>` : ''}
-      ${raceList(list, g, k, { medals: true })}<div class="muted" style="font-size:12px;margin:4px 0">לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם${list.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`
+      ${by === 'steady' ? `<div class="muted steady-note">מדורג לפי <b>יציבות</b>: כמה תשואה המסלול נתן על כל יחידת סיכון (מדד שארפ של משרד האוצר, מחושב על כמה שנים – לא משתנה לפי התקופה שבחרתם). מתחת לכל מסלול: התשואה שלו ב${PL[k]} וכמה הוא רחוק מ${lead ? esc(shortName(lead.name)) : 'המוביל'}, שהרוויח הכי הרבה בתקופה הזו.</div>` : ''}
+      ${raceList(list, g, k, { medals: true, sub, num })}<div class="muted" style="font-size:12px;margin:4px 0">⭐ = ברבע העליון גם בתשואה וגם ביציבות · לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם${list.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`
       : '<div class="muted" style="padding:10px 0">אין נתונים לתקופה הזו</div>';
   };
 
@@ -1051,7 +1075,7 @@ async function screenCompare() {
         history.replaceState(history.state, '', `#compare/${to}${b.dataset.tab === 'mine' ? '' : `/${b.dataset.tab}`}`);
       };
     });
-    box?.querySelectorAll('.cmp-scope button, .cmp-per button').forEach((b) => {
+    box?.querySelectorAll('.cmp-scope button, .cmp-per button, .cmp-by button').forEach((b) => {
       b.onclick = () => { b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); drawCmp(box, g); };
     });
   }
