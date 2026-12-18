@@ -312,6 +312,26 @@ export function compareTracks(data, items) {
           company: sameCo.slice(0, 30).map(monthPick), all: pool.slice(0, 30).map(monthPick) };
       }
     }
+    // who came first in each of the last 12 months, and how many months each track won
+    const winsOf = (group) => {
+      const pool = group.some((f) => f.id === me.id) ? group : [...group, me];
+      const ps = (me.months || []).map((m) => m.p);
+      const winners = {};
+      for (const p of ps) {
+        let w = null;
+        for (const f of pool) {
+          const m = (f.months || []).find((x) => x.p === p);
+          if (m && m.y !== null && m.y !== undefined && (!w || m.y > w.y)) w = { id: f.id, y: m.y };
+        }
+        if (w) winners[p] = w;
+      }
+      const cnt = new Map();
+      for (const w of Object.values(winners)) cnt.set(w.id, (cnt.get(w.id) || 0) + 1);
+      const rows = pool.filter((f) => cnt.has(f.id) || f.id === me.id).map((f) => ({ ...pick(f), wins: cnt.get(f.id) || 0 }))
+        .sort((a, b) => b.wins - a.wins || (b.y12 ?? -99) - (a.y12 ?? -99)).slice(0, 15);
+      return { periods: ps, winners, rows, of: pool.length };
+    };
+    const wins = { sim: winsOf(peers), all: winsOf(all), co: winsOf(all.filter((f) => f.company === me.company)) };
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };
     // the similar tracks, ranked by each period (the family picks: the month, 12 months, 3 or 5 years)
     const raceBy = {};
@@ -334,7 +354,7 @@ export function compareTracks(data, items) {
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,
       rank: { y12: rankBy(peers, 'y12', me), y3: rankBy(peers, 'y3', me), y5: rankBy(peers, 'y5', me) },
-      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy,
+      leaders: leaders.map(pick), sp500: sp.map(pick), others, month, best, raceBy, wins,
       myKind: myKind ? myKind[1] : null, myYearly: yearlyOf(me),
       mine: { profile: profileOf(me), ...prosCons(me, peers) }, similarBy: byMix && byMix.length >= 4 ? 'mix' : 'name',
       fees: { mine: gr.myFee, mineYearly: gr.myFee && gr.feeBalance ? Math.round((gr.feeBalance * gr.myFee) / 100) : null, fundAvg: me.fee, peersAvg: feeAvg(peers, 'fee'), peersDepositAvg: gr.isPension ? feeAvg(peers, 'depositFee') : null,
