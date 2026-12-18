@@ -46,8 +46,11 @@ async function fetchAll(resource, filters = null) {
   return rows;
 }
 
-/** The data, from a cache refreshed once a day (the ministry publishes monthly) */
+/** The data, from a cache refreshed once a day (the ministry publishes monthly), with the older years in front */
 export async function mofData({ fresh = false } = {}) {
+  return withOlder(await currentData({ fresh }));
+}
+async function currentData({ fresh = false } = {}) {
   try {
     const c = JSON.parse(fs.readFileSync(CACHE, 'utf8'));
     if (!fresh && Date.now() - c.at < DAY && c.gemel?.length && c.v === 2) return c;
@@ -56,6 +59,15 @@ export async function mofData({ fresh = false } = {}) {
   const c = { at: Date.now(), v: 2, gemel, pension };
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(CACHE, JSON.stringify(c)); } catch { /* read-only: fine */ }
   return c;
+}
+// the years before the current file (2022 among them): read once in the background, then from disk
+async function withOlder(c) {
+  const { readHistory, ensureHistory, withHistory } = await import('./mofHistory.js');
+  const h = readHistory();
+  if (!h || Date.now() - h.at > 30 * DAY) ensureHistory(RESOURCES).catch((e) => console.log('mof history:', e.message));
+  if (!h) return { ...c, history: null };
+  return { ...c, gemel: withHistory(c.gemel, h.gemel), pension: withHistory(c.pension, h.pension),
+    history: { at: h.at, from: h.from, sources: h.sources } };
 }
 
 /** What kind of track a name / sub-specialization describes – to compare like with like */
@@ -92,16 +104,22 @@ export function fundsOf(rows) {
   const riskOf = (list) => {
     const seen = new Set(); const ms = [];
     for (const m of list) { const p = Number(m.REPORT_PERIOD); const y = n(m.MONTHLY_YIELD); if (y !== null && !seen.has(p)) { seen.add(p); ms.push({ p, y }); } }
-    const h = ms.slice(-36);
+    const h = ms.slice(-60);
     if (h.length < 12) return { hist: h };
-    let v = 1; let peak = 1; let dd = 0;
-    for (const m of h) { v *= 1 + m.y / 100; peak = Math.max(peak, v); dd = Math.min(dd, v / peak - 1); }
+    // the deepest fall from a peak, and how many months it took to be back at that peak (null: not yet)
+    let v = 1; let peak = 1; let dd = 0; let ddAt = -1; let peakAtDd = 1;
+    h.forEach((m, i) => { v *= 1 + m.y / 100; peak = Math.max(peak, v); if (v / peak - 1 < dd) { dd = v / peak - 1; ddAt = i; peakAtDd = peak; } });
+    let recover = null;
+    if (ddAt >= 0) { let w = 1; for (let i = 0; i < h.length; i++) { w *= 1 + h[i].y / 100; if (i > ddAt && w >= peakAtDd - 1e-9) { recover = i - ddAt; break; } } }
+    // 2022: the year everything fell – the whole year's return, when all 12 months are there
+    const y22 = h.filter((m) => m.p >= 202201 && m.p <= 202212);
+    const y2022 = y22.length === 12 ? Math.round((y22.reduce((a, m) => a * (1 + m.y / 100), 1) - 1) * 10000) / 100 : null;
     const mean = h.reduce((a, m) => a + m.y, 0) / h.length;
     const down = Math.sqrt(h.reduce((a, m) => a + Math.min(0, m.y) ** 2, 0) / h.length);
     const yearly = (v ** (12 / h.length) - 1) * 100;
     const r2 = (x) => Math.round(x * 100) / 100;
     return {
-      hist: h, riskMonths: h.length, riskFrom: h[0].p, dd: r2(dd * 100), worst: r2(Math.min(...h.map((m) => m.y))), downs: h.filter((m) => m.y < 0).length,
+      hist: h, riskMonths: h.length, riskFrom: h[0].p, y2022, recover, ddFrom: ddAt >= 0 ? h[ddAt].p : null, dd: r2(dd * 100), worst: r2(Math.min(...h.map((m) => m.y))), downs: h.filter((m) => m.y < 0).length,
       sortino: down > 0 ? r2((mean * 12) / (down * Math.sqrt(12))) : null, calmar: dd < 0 ? r2(yearly / Math.abs(dd * 100)) : null,
       ageY: Math.round((ms.length / 12) * 10) / 10,
     };
@@ -300,7 +318,7 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
     const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
     const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, m3: f.m3, m6: f.m6, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
-      sortino: f.sortino, dd: f.dd, worst: f.worst, downs: f.downs, riskMonths: f.riskMonths, riskFrom: f.riskFrom, calmar: f.calmar, alpha: f.alpha, ageY: f.ageY, agePlus: f.agePlus || false,
+      sortino: f.sortino, dd: f.dd, worst: f.worst, downs: f.downs, riskMonths: f.riskMonths, riskFrom: f.riskFrom, y2022: f.y2022, recover: f.recover, ddFrom: f.ddFrom, calmar: f.calmar, alpha: f.alpha, ageY: f.ageY, agePlus: f.agePlus || false,
       profile: profileOf(f), ...prosCons(f, peers) });
     // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
     const kinds = [
@@ -394,14 +412,14 @@ export function compareTracks(data, items, { showAll = false, hidden = [] } = {}
         if (ys.length >= 5) med.set(p, ys.length % 2 ? ys[(ys.length - 1) / 2] : (ys[ys.length / 2 - 1] + ys[ys.length / 2]) / 2);
       }
       const consOf = (f) => { const h = (f.hist || []).filter((m) => med.has(m.p)); return h.length >= 12 ? { above: h.filter((m) => m.y > med.get(m.p)).length, of: h.length } : null; };
-      const rSharpe = rank((f) => f.sharpe, 0.03); const rDd = rank((f) => f.dd, 0.5); const rWorst = rank((f) => f.worst, 0.5);
+      const rSharpe = rank((f) => f.sharpe, 0.03); const rDd = rank((f) => f.dd, 0.5); const rWorst = rank((f) => f.worst, 0.5); const r22 = rank((f) => f.y2022, 1);
       const longRet = pool.filter((f) => f.y5 !== null).length >= 5 ? 'y5' : 'y3';
       const rRet = rank((f) => f[longRet], 1); const rSize = rank((f) => f.assets); const rFee = rank((f) => (f.fee === null ? null : -f.fee), 0.02);
       const avg = (xs) => { const v = xs.filter((x) => x !== null); return v.length ? Math.round(v.reduce((a, x) => a + x, 0) / v.length) : null; };
       const rows = pool.map((f) => {
         const c = consOf(f);
         const parts = {
-          rr: rSharpe(f), cons: c ? Math.round((c.above / c.of) * 100) : null, prot: avg([rDd(f), rWorst(f)]), ret: rRet(f),
+          rr: rSharpe(f), cons: c ? Math.round((c.above / c.of) * 100) : null, prot: avg([rDd(f), rWorst(f), r22(f)]), ret: rRet(f),
           trust: avg([f.ageY == null ? null : Math.min(100, Math.round((f.ageY / 5) * 100)), rSize(f), rFee(f)]),
         };
         const W = { rr: 35, cons: 25, prot: 20, ret: 10, trust: 10 };
