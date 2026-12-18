@@ -274,7 +274,13 @@ export function compareTracks(data, items) {
       const list = all.filter((f) => test(f) && !myIds.has(f.id) && f.id !== me.id && (f.y3 !== null || f.y12 !== null));
       if (!list.length) return null;
       const best = list.sort((a, b) => ((b.sharpe ?? -9) - (a.sharpe ?? -9)) || ((b.avg5 ?? b.y3 ?? -99) - (a.avg5 ?? a.y3 ?? -99)))[0];
-      return { kind: id, title, count: list.length, best: { ...pick(best), ...prosCons(best, list), yr: yearlyOf(best) } };
+      // and, for each period, the one that earned the most – to see both side by side
+      const top = {};
+      for (const k of ['m3', 'm6', 'y12', 'y3', 'y5']) {
+        const f = list.filter((x) => x[k] !== null && x[k] !== undefined && (k[0] !== 'm' || x.period === me.period)).sort((x, y) => y[k] - x[k])[0];
+        if (f) top[k] = { id: f.id, name: f.name, company: f.company, v: f[k] };
+      }
+      return { kind: id, title, count: list.length, top, best: { ...pick(best), ...prosCons(best, list), yr: yearlyOf(best) } };
     }).filter(Boolean);
     // the family's own track: which of these kinds it is, and its average a year – on the same basis as the others
     const myKind = kinds.find(([, , test]) => test(me)) || (me.key === 'sp500' ? kinds[0] : null)

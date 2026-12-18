@@ -849,10 +849,28 @@ async function screenCompare() {
       const f = o.best;
       const same = mine && f.yr && mine.years === f.yr.years;
       const diff = same ? Math.round((f.yr.v - mine.v) * 10) / 10 : null;
-      return `<details class="alt ow"><summary><div class="alt-h"><span><b>${esc(o.title)}</b><small>הכי טוב בסוג: ${esc(shortName(f.name))} · ${esc(coName(f.company))}</small></span>
+      // side by side, every period: yours, the steadiest of this kind, and the one that earned the most
+      const P = [['m3', '3 ח׳'], ['m6', 'חצי שנה'], ['y12', 'שנה'], ['y3', '3 ש׳'], ['y5', '5 ש׳']].filter(([k]) => f[k] != null || o.top?.[k]);
+      const cell = (v, mineV) => (v == null ? '<td class="muted">–</td>'
+        : `<td class="num ${v >= 0 ? 'pos' : 'neg'}${mineV != null && v > mineV ? ' win' : ''}" dir="ltr">${v >= 0 ? '+' : ''}${Math.round(v * 10) / 10}%</td>`);
+      const tops = P.map(([k]) => o.top?.[k]);
+      const oneTop = tops.every((t) => !t || t.id === f.id);
+      const table = P.length ? `<table class="vs-t"><thead><tr><th></th>${P.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>
+          <tr class="me"><th>שלכם</th>${P.map(([k]) => cell(g.me?.[k], null)).join('')}</tr>
+          <tr><th>${oneTop ? 'הכי טוב בסוג' : 'הכי יציב'}<small>${esc(shortName(f.name))}</small></th>${P.map(([k]) => cell(f[k], g.me?.[k])).join('')}</tr>
+          ${oneTop ? '' : (() => {
+            // one name in the row's title when it's the same track in every period; else the company under each number
+            const ids = [...new Set(tops.filter(Boolean).map((t) => t.id))];
+            const one = ids.length === 1 ? tops.find(Boolean) : null;
+            return `<tr><th>הכי רווחי<small>${one ? esc(shortName(one.name)) : 'לפי תקופה'}</small></th>${P.map(([k], i) => (tops[i]
+              ? `<td class="num ${tops[i].v >= 0 ? 'pos' : 'neg'}${g.me?.[k] != null && tops[i].v > g.me[k] ? ' win' : ''}" dir="ltr">${tops[i].v >= 0 ? '+' : ''}${Math.round(tops[i].v * 10) / 10}%${one ? '' : `<small dir="rtl">${esc(coName(tops[i].company))}</small>`}</td>` : '<td class="muted">–</td>')).join('')}</tr>`;
+          })()}
+        </tbody></table>
+        <div class="muted vs-note">${oneTop ? 'אותו מסלול גם הכי רווחי וגם הכי יציב בסוג הזה.' : '"הכי יציב" – הרוויח הכי הרבה ביחס לתנודות (מדד שארפ). "הכי רווחי" – הרוויח הכי הרבה, בלי להתחשב בתנודות; בכל תקופה יכול להיות מסלול אחר.'} ירוק מודגש = יותר מכם.</div>` : '';
+      return `<div class="alt-wrap">${table ? `<div class="alt-vs"><div class="alt-vs-h"><b>${esc(o.title)}</b><small>${o.count} מסלולים מהסוג הזה</small></div>${table}</div>` : ''}<details class="alt ow"><summary><div class="alt-h"><span><b>${table ? 'עוד על' : esc(o.title)}${table ? ` ${esc(shortName(f.name))}` : ''}</b><small>${table ? esc(coName(f.company)) : `הכי טוב בסוג: ${esc(shortName(f.name))} · ${esc(coName(f.company))}`}</small></span>
           <span class="alt-n"><b class="num ${(f.yr?.v ?? 0) >= 0 ? 'pos' : 'neg'}">${yrTxt(f.yr)}</b>${diff !== null ? `<small class="${diff >= 0 ? 'pos' : 'neg'}">${Math.abs(diff)}% ${diff >= 0 ? 'יותר' : 'פחות'} מכם</small>` : ''}</span></div></summary>
         <div class="mt-body"><div class="muted" style="font-size:12.5px">${esc(o.title)} · ${o.count} מסלולים מהסוג הזה בכל החברות · נבחר הטוב ביותר ביחס לתנודות</div>
-          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine({ ...f, mine: false }, g)}${pcList(f)}</div></details>`;
+          ${profileBar(f.profile)}${stats(f)}${spark(f.months)}${vsMine({ ...f, mine: false }, g)}${pcList(f)}</div></details></div>`;
     }).join('');
     if (open) {
       return `<div class="tc-sec">אם הייתם משנים את סוג ההשקעה <small>המסלול שלכם: <b>${esc(g.myKind || g.peerKind || 'סוג אחר')}</b>${mine ? ` · <span class="num" dir="ltr">${pct(mine.v)}</span> לשנה (${mine.years === 1 ? '12 ח׳' : `${mine.years} ש׳`})` : ''}</small></div>

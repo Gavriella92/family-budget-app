@@ -1018,3 +1018,20 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 #sheet .emo-other input { font-size:1.4rem; text-align:center; max-width:120px; }
 /* six periods: two rows of three */
 .seg.cmp-per { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); border-radius: 18px; }
+
+/* alternatives: yours vs the steadiest vs the one that earned the most, every period */
+.alt-wrap { border:1px solid var(--line, #e5e7eb); border-radius:16px; padding:10px 10px 4px; margin:10px 0; }
+.alt-wrap .alt { border:0; margin:0; padding:0; }
+.alt-vs-h { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+.alt-vs-h small { color:var(--muted, #6b7280); font-size:12px; }
+.vs-t { width:100%; border-collapse:collapse; font-size:12.5px; table-layout:fixed; }
+.vs-t th, .vs-t td { padding:5px 2px; text-align:center; vertical-align:top; }
+.vs-t thead th { color:var(--muted, #6b7280); font-weight:600; font-size:11.5px; }
+.vs-t tbody th { text-align:right; font-weight:700; width:27%; font-size:12px; }
+.vs-t tbody th small, .vs-t td small { display:block; font-weight:400; color:var(--muted, #6b7280); font-size:10px; line-height:1.2; margin-top:2px; overflow:hidden; text-overflow:ellipsis; }
+.vs-t tbody tr { border-top:1px solid var(--line, #eef0f6); }
+.vs-t tr.me { background:var(--brand-soft); }
+.vs-t td.pos { color:var(--ink2); }
+.vs-t td.neg { color:var(--red, #dc2626); }
+.vs-t td.win { color:var(--green); font-weight:800; }
+.vs-note { font-size:11.5px; margin:6px 0 4px; }
