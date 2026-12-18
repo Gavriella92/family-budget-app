@@ -95,6 +95,12 @@ export function fundsOf(rows) {
     const consecutive = months.length === 12 && months.every((m, i) => i === 0 || periodDiff(months[i - 1].REPORT_PERIOD, m.REPORT_PERIOD) === 1);
     const y12 = consecutive && months.every((m) => n(m.MONTHLY_YIELD) !== null)
       ? (months.reduce((a, m) => a * (1 + n(m.MONTHLY_YIELD) / 100), 1) - 1) * 100 : null;
+    // the last 3 / 6 months together (month after month, none missing)
+    const lastN = (k) => {
+      const ms = list.slice(-k);
+      if (ms.length < k || !ms.every((m, i) => i === 0 || periodDiff(ms[i - 1].REPORT_PERIOD, m.REPORT_PERIOD) === 1) || ms.some((m) => n(m.MONTHLY_YIELD) === null)) return null;
+      return Math.round((ms.reduce((a, m) => a * (1 + n(m.MONTHLY_YIELD) / 100), 1) - 1) * 10000) / 100;
+    };
     out.set(id, {
       id, name: cleanName(last.FUND_NAME), classification: last.FUND_CLASSIFICATION, company: last.MANAGING_CORPORATION,
       parent: last.PARENT_COMPANY_NAME || null, sub: last.SUB_SPECIALIZATION || null,
@@ -102,7 +108,7 @@ export function fundsOf(rows) {
       assets: n(last.TOTAL_ASSETS), m1: n(last.MONTHLY_YIELD),
       // the last 12 months, each month's return – for a small chart
       months: months.map((m) => ({ p: Number(m.REPORT_PERIOD), y: n(m.MONTHLY_YIELD) })), ytd: n(last.YEAR_TO_DATE_YIELD), y12: y12 === null ? null : Math.round(y12 * 100) / 100,
-      y3: n(last.YIELD_TRAILING_3_YRS), y5: n(last.YIELD_TRAILING_5_YRS),
+      m3: lastN(3), m6: lastN(6), y3: n(last.YIELD_TRAILING_3_YRS), y5: n(last.YIELD_TRAILING_5_YRS),
       avg3: n(last.AVG_ANNUAL_YIELD_TRAILING_3YRS), avg5: n(last.AVG_ANNUAL_YIELD_TRAILING_5YRS),
       sd: n(last.STANDARD_DEVIATION), sharpe: n(last.SHARPE_RATIO),
       fee: n(last.AVG_ANNUAL_MANAGEMENT_FEE), depositFee: n(last.AVG_DEPOSIT_FEE),
@@ -252,7 +258,7 @@ export function compareTracks(data, items) {
     // what the cheaper quarter of the similar tracks charge – a fee that can be asked for
     const feeLow = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0).sort((a, b) => a - b); return v.length >= 4 ? Math.round(v[Math.floor(v.length / 4)] * 100) / 100 : null; };
     const feeAvg = (list, k) => { const v = list.map((f) => f[k]).filter((x) => x !== null && x > 0); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 100) / 100 : null; };
-    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
+    const pick = (f) => ({ id: f.id, name: f.name, company: f.company, months: f.months, sub: f.sub, m3: f.m3, m6: f.m6, y12: f.y12, y3: f.y3, y5: f.y5, avg3: f.avg3, avg5: f.avg5, sd: f.sd, sharpe: f.sharpe, fee: f.fee, depositFee: f.depositFee, assets: f.assets,
       profile: profileOf(f), ...prosCons(f, peers) });
     // other ways to invest, for a look: the best (by return for the risk) of each different kind of track
     const kinds = [
@@ -278,8 +284,8 @@ export function compareTracks(data, items) {
     // company and in all the companies – over the last month, 12 months, 3 and 5 years
     const monthPick = (f) => ({ ...pick(f), ...prosCons(f, all), m1: f.m1, ytd: f.ytd, mine: f.id === me.id });
     const best = {};
-    for (const k of ['m1', 'y12', 'y3', 'y5']) {
-      const pool = all.filter((f) => f[k] !== null && f[k] !== undefined && (k !== 'm1' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
+    for (const k of ['m1', 'm3', 'm6', 'y12', 'y3', 'y5']) {
+      const pool = all.filter((f) => f[k] !== null && f[k] !== undefined && (k[0] !== 'm' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
       if (!pool.length) continue;
       const sameCo = pool.filter((f) => f.company === me.company);
       const has = me[k] !== null && me[k] !== undefined;
@@ -292,8 +298,8 @@ export function compareTracks(data, items) {
     const month = { period: me.period, ...(best.m1 || { company: [], all: [], mine: null }) };
     // the similar tracks, ranked by each period (the family picks: the month, 12 months, 3 or 5 years)
     const raceBy = {};
-    for (const k of ['m1', 'y12', 'y3', 'y5']) {
-      const list = peers.filter((f) => f[k] !== null && f[k] !== undefined && (k !== 'm1' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
+    for (const k of ['m1', 'm3', 'm6', 'y12', 'y3', 'y5']) {
+      const list = peers.filter((f) => f[k] !== null && f[k] !== undefined && (k[0] !== 'm' || f.period === me.period)).sort((a, b) => b[k] - a[k]);
       if (list.length < 2) continue;
       const at = list.findIndex((f) => f.id === me.id);
       raceBy[k] = { of: list.length, place: at >= 0 ? at + 1 : null, mine: me[k], top: list.slice(0, 30).map((f) => ({ ...pick(f), ytd: f.ytd, m1: f.m1, v: f[k] })) }; // all of them (the title says how many)

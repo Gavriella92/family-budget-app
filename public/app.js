@@ -781,7 +781,7 @@ async function screenCompare() {
   const raceDg = (k) => (k === 'y3' || k === 'y5' ? 0 : 1);
   // the whole name, on its own line above the bar (names differ in their last words – those must show)
   const raceName = (f, g) => (f.id === g.me.id ? `אתם <small class="muted">· ${esc(shortName(f.name))}</small>` : esc(shortName(f.name)));
-  const BEST_P = [['m1', 'החודש'], ['y12', '12 חודשים'], ['y3', '3 שנים'], ['y5', '5 שנים']];
+  const BEST_P = [['m1', 'החודש'], ['m3', '3 חודשים'], ['m6', 'חצי שנה'], ['y12', '12 חודשים'], ['y3', '3 שנים'], ['y5', '5 שנים']];
   const raceList = (list, g, k, { medals = false } = {}) => {
     const meFull = { ...g.me, ...g.mine };
     const max = Math.max(...list.map((f) => Math.abs(f.v)), 0.1);
@@ -982,7 +982,7 @@ async function screenCompare() {
     const note = scope === 'sim' ? (g.similarBy === 'mix' ? 'מסלולים שמחזיקים בערך כמו שלכם (אחוז מניות וחו״ל), בכל החברות' : `מסלולים מסוג ${esc(g.peerKind)}, בכל החברות`)
       : scope === 'all' ? `כל המסלולים ב${esc(g.me.classification || 'סוג הקרן הזה')}, בכל החברות – גם כאלה שמשקיעים אחרת (יותר או פחות מניות)` : `כל המסלולים של ${esc(coName(g.me.company))} מאותו סוג קרן`;
     box.querySelector('.cmp-out').innerHTML = list.length ? `<div class="muted" style="font-size:12.5px;margin:6px 0">${note}</div>
-      ${place ? `<div class="tc-stand" style="margin:4px 0 8px">אתם במקום <b>${place}</b> מתוך ${of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : ''}</div>` : ''}
+      ${place ? `<div class="tc-stand" style="margin:4px 0 8px">אתם במקום <b>${place}</b> מתוך ${of}${k === 'm1' ? ' · חודש אחד הוא בעיקר מזל של השוק' : k === 'm3' || k === 'm6' ? ' · תקופה קצרה – מראה מה קרה לאחרונה, לא מי טוב לאורך זמן' : ''}</div>` : ''}
       ${raceList(list, g, k, { medals: true })}<div class="muted" style="font-size:12px;margin:4px 0">לחיצה על מסלול – כל הפרטים שלו ומה ההבדל מכם${list.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`
       : '<div class="muted" style="padding:10px 0">אין נתונים לתקופה הזו</div>';
   };
