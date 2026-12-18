@@ -817,13 +817,13 @@ async function screenCompare() {
     const tiles = [
       f.sharpe != null && t('שארפ', f.sharpe, 'רווח על כל התנודות · מעל 1 טוב', f.sharpe >= 1 ? 'good' : f.sharpe < 0.5 ? 'bad' : ''),
       f.sortino != null && t('סורטינו', f.sortino, 'רווח על כל הירידות בלבד · גבוה = יורד מעט', f.sortino >= 1.5 ? 'good' : f.sortino < 0.7 ? 'bad' : ''),
-      f.dd != null && t(`ירידה מקסימלית · ${Math.round((f.riskMonths || 36) / 12)} ש׳`, fx1(f.dd), 'הכי הרבה שירד מהשיא עד השפל', f.dd > -10 ? 'good' : f.dd < -20 ? 'bad' : ''),
+      f.dd != null && t('ירידה מקסימלית', fx1(f.dd), `מהשיא עד השפל · על ${f.riskMonths} חודשים${f.riskFrom ? ` מ־${f.riskFrom % 100}/${Math.floor(f.riskFrom / 100)}` : ''}${f.riskFrom > 202212 ? ' – בלי 2022, שנה של ירידות חדות' : ''}`, f.dd > -10 ? 'good' : f.dd < -20 ? 'bad' : ''),
       f.worst != null && t('החודש הכי גרוע', fx1(f.worst), `ירד ב־${f.downs} מתוך ${f.riskMonths} חודשים`),
       f.calmar != null && t('קלמר', f.calmar, 'תשואה לשנה ÷ הירידה המקסימלית · גבוה = שווה את הסיכון', f.calmar >= 1 ? 'good' : ''),
       f.alpha != null && t('אלפא', fx1(f.alpha, 2), 'כמה הרוויח מעבר לשוק עצמו (משרד האוצר)', f.alpha > 0 ? 'good' : f.alpha < 0 ? 'bad' : ''),
       cons && t('עקביות', `${cons.above}/${cons.of}`, 'חודשים מעל אמצע הקבוצה', cons.above / cons.of >= 0.6 ? 'good' : cons.above / cons.of < 0.4 ? 'bad' : '', false),
       f.fee != null && t('דמי ניהול', `${f.fee}%`, 'מהצבירה, ממוצע בפועל'),
-      f.ageY != null && t('ותק', `${f.ageY} ש׳`, 'כמה שנים יש לו נתונים', f.ageY >= 5 ? 'good' : f.ageY < 3 ? 'bad' : '', false),
+      f.ageY != null && t('ותק', `${f.agePlus ? `${f.ageY}+` : f.ageY} ש׳`, f.agePlus ? `יש לו תשואה ל־${f.ageY} שנים` : 'כמה שנים יש לו נתונים', f.ageY >= 5 ? 'good' : f.ageY < 3 ? 'bad' : '', false),
       f.assets != null && t('גודל', `₪${f.assets >= 1000 ? `${Math.round(f.assets / 100) / 10} מיליארד` : `${Math.round(f.assets)} מיליון`}`, 'כמה כסף מנוהל בו', '', false),
     ].filter(Boolean);
     return tiles.length ? `<div class="mg">${tiles.join('')}</div>` : '';
@@ -1096,10 +1096,10 @@ async function screenCompare() {
           ציון מ־0 עד 100, מול הקבוצה שבחרתם ב"מול מי". כל חלק = איפה המסלול עומד בקבוצה (0 = אחרון, 100 = ראשון):
           <div class="sc-w"><b>35%</b> רווח לסיכון – מדד שארפ</div>
           <div class="sc-w"><b>25%</b> עקביות – בכמה חודשים מ־3 השנים האחרונות היה מעל אמצע הקבוצה</div>
-          <div class="sc-w"><b>20%</b> הגנה בירידות – הירידה המקסימלית והחודש הכי גרוע</div>
+          <div class="sc-w"><b>20%</b> הגנה בירידות – הירידה המקסימלית והחודש הכי גרוע (על החודשים שיש בנתונים)</div>
           <div class="sc-w"><b>10%</b> תשואה לאורך זמן – ${S.longRet === 'y5' ? '5 שנים' : '3 שנים'}</div>
           <div class="sc-w"><b>10%</b> אמון – ותק, גודל ודמי ניהול</div>
-          חלק בלי נתונים לא נספר. הציון עוזר לבחור מה שווה לבדוק – הוא לא המלצה, ומבוסס על העבר.</div></details>
+          הבדל קטן מאוד (למשל חצי אחוז בירידה) נחשב שווה – כדי שהבדל זניח לא ייראה כמו פער גדול. חלק בלי נתונים לא נספר. הציון עוזר לבחור מה שווה לבדוק – הוא לא המלצה, ומבוסס על העבר.</div></details>
         <div class="sc-list">${rows.map((r, i) => {
           const isMe = r.id === g.me.id; const isPin = pin && r.id === pin.id;
           return `<details class="sc-row ${isMe ? 'me' : ''}${isPin ? ' pin' : ''}"><summary>
