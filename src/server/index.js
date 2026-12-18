@@ -1254,8 +1254,9 @@ async function api(req, res, url, user) {
     const { savingsView, yearlyDeposit } = await import('../clal.js');
     const { mofData, compareTracks } = await import('../mof.js');
     const v = await savingsView(pool);
+    const thisYear = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }).slice(0, 4));
     const items = v.people.flatMap((pp) => pp.items.map((x) => ({
-      kind: x.kind, track: x.track, fund: x.fund, balance: x.balance, whose: pp.label,
+      kind: x.kind, track: x.track, fund: x.fund, balance: x.balance, whose: pp.label, age: pp.birth_year ? thisYear - pp.birth_year : null,
       myFee: x.deposits?.fees?.find((f) => f.percent)?.percent ?? null, yearly: yearlyDeposit(x.deposits),
     })));
     if (!items.length) return send(res, 200, { period: null, groups: [], empty: true });
@@ -1264,7 +1265,12 @@ async function api(req, res, url, user) {
     try {
       const data = await mofData({ fresh: url.searchParams.get('fresh') === '1' });
       const { companyVerdict, mortgageVerdict } = await import('../mof.js');
-      const c = compareTracks(data, items);
+      // tracks the family hid, and whether to show everything anyway
+      let hidden = [];
+      try { hidden = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='funds_hidden'`)).rows[0]?.value || '[]'); } catch { hidden = []; }
+      const c = compareTracks(data, items, { showAll: url.searchParams.get('all') === '1', hidden: hidden.map((h) => String(h.id)) });
+      c.hidden = hidden;
+      c.ages = v.people.map((pp) => ({ id: pp.id, label: pp.label, birth_year: pp.birth_year ?? null }));
       // the rate typed in by hand, or else the bank's (Leumi's mortgages screen, by what is left of each)
       const rate = Number((await pool.query(`SELECT value FROM app_meta WHERE key='mortgage_rate'`)).rows[0]?.value)
         || (await (await import('../mortgage.js')).getMortgage(pool))?.rate || null;
@@ -1273,6 +1279,25 @@ async function api(req, res, url, user) {
     } catch (e) {
       return send(res, 502, { error: `אין כרגע חיבור לנתוני משרד האוצר (${e.message}). נסו שוב בעוד כמה דקות.` });
     }
+  }
+  if (p === '/api/funds/ages' && m === 'POST') {
+    // a person's year of birth (for the comparison: tracks for other ages are left out)
+    const b = await body(req);
+    const y = b.birth_year === null || b.birth_year === '' ? null : Number(b.birth_year);
+    if (y !== null && !(y >= 1930 && y <= 2015)) return send(res, 400, { error: 'שנת לידה לא תקינה' });
+    await pool.query('UPDATE savings_logins SET birth_year=$2 WHERE id=$1', [Number(b.id), y]);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/funds/hide' && m === 'POST') {
+    // hide a track from the comparison (or show it again) – for the whole family
+    const b = await body(req);
+    let list = [];
+    try { list = JSON.parse((await pool.query(`SELECT value FROM app_meta WHERE key='funds_hidden'`)).rows[0]?.value || '[]'); } catch { list = []; }
+    list = list.filter((h) => String(h.id) !== String(b.id));
+    if (b.hide) list.push({ id: String(b.id), name: String(b.name || '').slice(0, 120), company: String(b.company || '').slice(0, 80) });
+    if (b.clear) list = [];
+    await pool.query(`INSERT INTO app_meta (key, value) VALUES ('funds_hidden', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(list)]);
+    return send(res, 200, { ok: true, hidden: list });
   }
   if (p === '/api/funds/review' && m === 'POST') {
     // the quarterly look, now (the next one counts from today)

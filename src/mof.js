@@ -246,7 +246,21 @@ const rankBy = (list, k, me) => {
  * The family's products (from the Clal updates) next to the market. items: [{ kind, track, fund, balance, whose, fees }]
  * → per distinct fund: mine (numbers), my rank among same-kind tracks, the leaders, the S&P 500 tracks.
  */
-export function compareTracks(data, items) {
+/** The ages a track is meant for, by its name ("לבני 50 ומטה", "לבני 50-60", "60 ומעלה"); pension recipients' tracks aren't for joining */
+export function ageFit(name, ages) {
+  const t = String(name || '');
+  if (/מקבלי\s*קצב|לזכאים\s*לקצב|לפנסיונרים/.test(t)) return false;
+  const a = (ages || []).filter((x) => Number.isFinite(x));
+  if (!a.length || !/לבני|גיל|לגילאי/.test(t)) return true;
+  let m = t.match(/(\d{2})\s*(?:[-–]|עד)\s*(\d{2})/);
+  if (m) { const lo = Math.min(+m[1], +m[2]); const hi = Math.max(+m[1], +m[2]); return a.some((x) => x >= lo && x <= hi); }
+  if ((m = t.match(/(\d{2})\s*ומטה/)) || (m = t.match(/עד\s*(?:גיל\s*)?(\d{2})/))) return a.some((x) => x <= +m[1]);
+  if ((m = t.match(/(\d{2})\s*ומעלה/))) return a.some((x) => x >= +m[1]);
+  return true;
+}
+
+export function compareTracks(data, items, { showAll = false, hidden = [] } = {}) {
+  const hide = new Set(hidden.map(String));
   const g = fundsOf(data.gemel || []);
   const p = fundsOf(data.pension || []);
   const groups = new Map();
@@ -255,9 +269,10 @@ export function compareTracks(data, items) {
     const src = isPension ? p : g;
     const me = isPension ? findPension(src.funds, it.track) : src.funds.get(String(it.fund || ''));
     const k = me ? `${isPension ? 'p' : 'g'}${me.id}` : `?${it.kind}|${it.track}`;
-    if (!groups.has(k)) groups.set(k, { me, isPension, src, track: it.track, kind: it.kind, holders: [], balance: 0, myFee: null, feeBalance: 0, yearly: 0 });
+    if (!groups.has(k)) groups.set(k, { me, isPension, src, track: it.track, kind: it.kind, holders: [], balance: 0, myFee: null, feeBalance: 0, yearly: 0, ages: [] });
     const gr = groups.get(k);
     gr.holders.push(it.whose);
+    if (it.age !== null && it.age !== undefined) gr.ages.push(it.age);
     gr.balance += it.balance || 0;
     gr.yearly += it.yearly || 0;
     if (it.myFee !== null && it.myFee !== undefined) { gr.myFee = it.myFee; gr.feeBalance += it.balance || 0; }
@@ -266,7 +281,11 @@ export function compareTracks(data, items) {
   for (const gr of groups.values()) {
     const { me, src } = gr;
     if (!me) { out.push({ found: false, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: gr.balance }); continue; }
-    const all = [...src.funds.values()].filter((f) => f.active && f.classification === me.classification);
+    // the tracks this family could join: not ones for other ages, not ones they hid (yours always stays)
+    const every = [...src.funds.values()].filter((f) => f.active && f.classification === me.classification);
+    const fitAge = (f) => f.id === me.id || ageFit(f.name, gr.ages);
+    const all = showAll ? every : every.filter((f) => f.id === me.id || (fitAge(f) && !hide.has(String(f.id))));
+    const left = { age: every.filter((f) => !fitAge(f)).length, hidden: every.filter((f) => f.id !== me.id && fitAge(f) && hide.has(String(f.id))).length };
     // the same kind of track: by what it holds (shares, abroad) when the ministry gives it – names differ between companies
     const byMix = similarTracks(all, me);
     const peers = byMix && byMix.length >= 4 ? byMix : all.filter((f) => (me.sub && !gr.isPension ? f.sub === me.sub : f.key && f.key === me.key));
@@ -409,7 +428,7 @@ export function compareTracks(data, items) {
       }
     }
     out.push({
-      found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance),
+      found: true, verdict, kind: gr.kind, track: gr.track, holders: [...new Set(gr.holders)], balance: Math.round(gr.balance), left, showAll, ages: gr.ages,
       me: { ...pick(me), ytd: me.ytd, classification: me.classification, sub: me.sub, key: me.key, period: me.period },
       peerKind: gr.isPension ? KEY_NAME[me.key] || 'אותו סוג' : me.sub || KEY_NAME[me.key] || 'אותו סוג',
       peers: peers.length, sortKey,

@@ -746,7 +746,8 @@ const shortName = (name) => String(name || '').replace(/\s*[-–]\s*/g, ' ');
 async function screenCompare() {
   $app.innerHTML = '<div class="loading">טוען את נתוני משרד האוצר… (בפעם הראשונה עד חצי דקה)</div>';
   let v;
-  try { v = await api('/api/funds/compare'); } catch (e) {
+  let showAll = false; try { showAll = localStorage.getItem('cmpShowAll') === '1'; } catch { /* no storage */ }
+  try { v = await api(`/api/funds/compare${showAll ? '?all=1' : ''}`); } catch (e) {
     if (e.name === 'AbortError') throw e;
     $app.innerHTML = `<div class="card"><a href="#savings" class="muted">‹ חסכונות</a><div class="empty"><span class="big">📡</span>${esc(e.message)}</div></div>`;
     return;
@@ -793,9 +794,10 @@ async function screenCompare() {
           <b class="num">${num ? num(f) : pct(f.v, raceDg(k))}</b><span class="chev small">‹</span></summary>
           <div class="mt-body"><div style="font-weight:700;font-size:14px">${esc(shortName(d.name))}</div><div class="muted" style="font-size:12.5px">${esc(coName(d.company))}${d.sub ? ` · ${esc(d.sub)}` : ''}</div>
             ${profileBar(d.profile)}${stats(d)}${metricsGrid(d)}${spark(d.months)}${mine ? '' : vsMine({ ...d, mine: false }, g)}${pcList(d)}
-            ${mine ? '' : pinOf(g)?.id === d.id ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(d.id)}">📌 להשוות מולו</button>`}</div></details>`;
+            ${mine ? '' : `<div class="trk-acts">${pinOf(g)?.id === d.id ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(d.id)}">📌 להשוות מולו</button>`}${hideBtn(d)}</div>`}</div></details>`;
     }).join('')}</div>`;
   };
+  const hideBtn = (f) => `<button type="button" class="btn ghost small" data-hide="${esc(f.id)}" data-hname="${esc(f.name)}" data-hco="${esc(f.company)}">🙈 להסתיר</button>`;
   // a track picked to compare with, besides yours – kept on this phone, per fund
   const pinKey = (g) => `cmpPin:${g.kind}:${g.me.id}`;
   const pinOf = (g) => { try { return JSON.parse(localStorage.getItem(pinKey(g)) || 'null'); } catch { return null; } };
@@ -991,6 +993,20 @@ async function screenCompare() {
     const list = top.some((f) => f.id === g.me.id) || mineV === null || mineV === undefined ? top.map((f) => ({ ...f, v: f.v ?? f[k] })) : [...top.map((f) => ({ ...f, v: f.v ?? f[k] })), { ...g.me, ...g.mine, v: mineV }];
     return { list, of: R ? R.of : scope === 'all' ? B.of : B.ofCompany, place: R ? R.place : scope === 'all' ? B.place : B.placeCompany };
   };
+  // who the comparison is for: ages (tracks for other ages are left out), hidden tracks, and "show everything"
+  const fitBar = (g) => {
+    const ages = (v.ages || []).filter((a) => g.holders.includes(a.label));
+    const thisYear = new Date().getFullYear();
+    const ageTxt = ages.map((a) => `${esc(a.label)} ${a.birth_year ? thisYear - a.birth_year : '—'}`).join(' · ');
+    const missing = ages.some((a) => !a.birth_year);
+    const n = (g.left?.age || 0) + (g.left?.hidden || 0);
+    return `<div class="fit-bar">
+      <div><span>🎂 ${ageTxt || 'גיל לא ידוע'}</span> <button type="button" class="linkish" data-ages>${missing ? 'להזין שנת לידה' : 'שינוי'}</button></div>
+      <div class="muted">${g.showAll ? 'מוצגים כל המסלולים, גם כאלה שלא רלוונטיים' : n ? `הוצאו ${g.left.age ? `${g.left.age} מסלולים לגיל אחר או למקבלי קצבה` : ''}${g.left.age && g.left.hidden ? ' ו־' : ''}${g.left.hidden ? `${g.left.hidden} שהסתרתם` : ''}` : missing ? 'בלי גיל – מוצגים גם מסלולים לגילאים אחרים' : 'כל המסלולים רלוונטיים'}
+        <label class="fit-all"><input type="checkbox" data-showall ${g.showAll ? 'checked' : ''}> להציג גם לא רלוונטיים</label></div>
+      ${(v.hidden || []).length && !g.showAll ? `<details class="fit-hid"><summary>🙈 ${v.hidden.length} מוסתרים <span class="chev small">‹</span></summary>${v.hidden.map((h) => `<div class="fit-h"><span>${esc(shortName(h.name))} <small class="muted">${esc(coName(h.company))}</small></span><button type="button" class="btn ghost small" data-unhide="${esc(h.id)}">להחזיר</button></div>`).join('')}</details>` : ''}
+    </div>`;
+  };
   const fundPage = (g, i, tab) => {
     const t = g.verdict;
     const move = t.move === 'yes' ? ['bad', 'שווה לשקול מעבר', 'מפגר לאורך זמן מול מסלולים דומים']
@@ -1016,6 +1032,7 @@ async function screenCompare() {
         ${money ? `<div class="tc-stand">${money}</div>` : ''}
       </div>
       <div data-panel="cmp" ${on === 'cmp' ? '' : 'hidden'}>
+        ${fitBar(g)}
         <div class="tc-sub">לפי מה לדרג</div>
         <div class="seg cmp-by"><button type="button" data-by="score" class="on">⭐ ציון כולל</button><button type="button" data-by="ret">💰 תשואה</button><button type="button" data-by="steady">🛡️ יציבות</button><button type="button" data-by="wins">🏆 חודשים בראש</button></div>
         <div class="tc-sub">מול מי</div>
@@ -1024,7 +1041,7 @@ async function screenCompare() {
         <div class="seg cmp-per">${periods.map(([k, l]) => `<button type="button" data-per="${k}" class="${k === defPer ? 'on' : ''}">${k === 'm1' ? esc(mLabel) : l}</button>`).join('')}</div></div>
         <div class="cmp-out"></div>
       </div>
-      ${g.others?.length ? `<div data-panel="alt" ${on === 'alt' ? '' : 'hidden'}>${otherWays(g, true)}</div>` : ''}
+      ${g.others?.length ? `<div data-panel="alt" ${on === 'alt' ? '' : 'hidden'}>${fitBar(g)}${otherWays(g, true)}</div>` : ''}
     </div>`;
   };
   const mLabelOf = (g) => { const p = String(g.me.period || ''); return p.length === 6 ? MONTHS[Number(p.slice(4)) - 1] : 'החודש'; };
@@ -1070,7 +1087,7 @@ async function screenCompare() {
       if (!S || !S.rows?.length) { box.querySelector('.cmp-out').innerHTML = `${pinBar}<div class="muted" style="padding:10px 0">אין מספיק נתונים לציון</div>`; return; }
       let rows = S.rows.slice();
       if (S.mine && !rows.some((r) => r.id === g.me.id)) rows.push({ ...S.mine, mineRow: true });
-      const PARTS = [['rr', 'רווח לסיכון'], ['cons', 'עקביות'], ['prot', 'הגנה בירידות'], ['ret', 'תשואה לאורך זמן'], ['trust', 'אמון']];
+      const PARTS = [['rr', 'רווח/סיכון'], ['cons', 'עקביות'], ['prot', 'הגנה'], ['ret', 'תשואה'], ['trust', 'אמון']];
       const tone = (x) => (x >= 75 ? 'hi' : x >= 50 ? 'mid' : 'lo');
       const myScore = (S.mine || rows.find((r) => r.id === g.me.id))?.score;
       box.querySelector('.cmp-out').innerHTML = `${pinBar}
@@ -1091,7 +1108,7 @@ async function screenCompare() {
               <span class="sc-parts">${PARTS.map(([k, l]) => (r.parts[k] == null ? '' : `<span class="sp ${tone(r.parts[k])}" title="${l}"><em>${l}</em><i style="width:${Math.max(4, r.parts[k])}%"></i><u>${r.parts[k]}</u></span>`)).join('')}</span></span>
             <span class="sc-score ${tone(r.score)}">${r.score}</span></summary>
             <div class="mt-body">${metricsGrid(r, r.consist)}${profileBar(r.profile)}${spark(r.months)}${isMe ? '' : vsMine({ ...r, mine: false }, g)}${pcList(r)}
-              ${isMe ? '' : isPin ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(r.id)}">📌 להשוות מולו</button>`}</div></details>`;
+              ${isMe ? '' : `<div class="trk-acts">${isPin ? '<button type="button" class="btn ghost small" data-unpin>✕ להפסיק להשוות מולו</button>' : `<button type="button" class="btn ghost small" data-pin="${esc(r.id)}">📌 להשוות מולו</button>`}${hideBtn(r)}</div>`}</div></details>`;
         }).join('')}</div>
         <div class="muted" style="font-size:12px;margin:4px 0">לחיצה על מסלול – כל המדדים שלו, עם הסבר קצר לכל אחד${rows.length >= 30 ? ' · מוצגים 30 הראשונים' : ''}</div>`;
       return;
@@ -1170,6 +1187,36 @@ async function screenCompare() {
         $app.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
         history.replaceState(history.state, '', `#compare/${to}${b.dataset.tab === 'mine' ? '' : `/${b.dataset.tab}`}`);
       };
+    });
+    // ages, hiding, showing everything – these change what the server compares, so the page is asked again
+    const card = $app.querySelector('.tcard');
+    card?.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-showall]')) return;
+      try { localStorage.setItem('cmpShowAll', e.target.checked ? '1' : '0'); } catch { /* no storage */ }
+      render();
+    });
+    card?.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-ages]')) {
+        const ages = (v.ages || []).filter((a) => g.holders.includes(a.label));
+        formSheet({
+          title: '🎂 שנת לידה',
+          intro: 'כדי להוציא מההשוואה מסלולים לגילאים אחרים (למשל "לבני 60 ומעלה") ומסלולים למקבלי קצבה. כל גיל משפיע רק על הקרנות של אותו אדם.',
+          fields: ages.map((a) => ({ name: `y${a.id}`, label: a.label, type: 'number', value: a.birth_year || '', placeholder: 'למשל 1991' })),
+          submit: 'שמירה',
+          onSubmit: async (vals) => {
+            for (const a of ages) await api('/api/funds/ages', { method: 'POST', body: { id: a.id, birth_year: vals[`y${a.id}`] || null } });
+            toast('✅ נשמר'); render();
+          },
+        });
+        return;
+      }
+      const hb = e.target.closest('[data-hide]'); const uh = e.target.closest('[data-unhide]');
+      if (!hb && !uh) return;
+      e.preventDefault(); e.stopPropagation();
+      if (hb) await api('/api/funds/hide', { method: 'POST', body: { id: hb.dataset.hide, name: hb.dataset.hname, company: hb.dataset.hco, hide: true } });
+      else await api('/api/funds/hide', { method: 'POST', body: { id: uh.dataset.unhide, hide: false } });
+      toast(hb ? '🙈 הוסתר – אפשר להחזיר מ"מוסתרים" למעלה' : '✅ הוחזר');
+      render();
     });
     box?.addEventListener('click', (e) => {
       const pb = e.target.closest('[data-pin]'); const ub = e.target.closest('[data-unpin]');

@@ -1077,7 +1077,7 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .sc-name b { display:block; font-size:13.5px; line-height:1.3; }
 .sc-name small { display:block; color:var(--muted, #6b7280); font-size:11.5px; margin-top:1px; }
 .sc-parts { display:grid; grid-template-columns:1fr 1fr; gap:3px 10px; margin-top:6px; }
-.sc-parts .sp { display:grid; grid-template-columns:6.4em 1fr 1.8em; align-items:center; gap:4px; font-size:10.5px; }
+.sc-parts .sp { display:grid; grid-template-columns:4.6em 1fr 1.8em; align-items:center; gap:4px; font-size:10.5px; }
 .sc-parts .sp em { font-style:normal; color:var(--muted, #6b7280); white-space:nowrap; }
 .sc-parts .sp i { display:block; height:5px; border-radius:3px; background:#c9cee3; }
 .sc-parts .sp.hi i { background:var(--green); } .sc-parts .sp.mid i { background:#f0b429; } .sc-parts .sp.lo i { background:#e8a0a0; }
@@ -1092,3 +1092,14 @@ button.lrow { width: 100%; border: 0; background: none; font: inherit; color: in
 .mg-t.good b { color:var(--green); } .mg-t.bad b { color:var(--red, #dc2626); }
 /* months table: whole names, on two lines */
 .wins-t tbody th { white-space:normal; min-width:8.5em; max-width:10em; font-size:11.5px; line-height:1.25; }
+
+/* compare: who it's for */
+.fit-bar { background:var(--bg2, #f6f7fb); border-radius:12px; padding:8px 10px; margin:4px 0 8px; font-size:13px; }
+.fit-bar .muted { font-size:12px; margin-top:3px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; }
+.fit-bar .linkish { background:none; border:0; color:var(--brand); font-weight:700; padding:0 4px; font-size:13px; }
+.fit-all { display:inline-flex; align-items:center; gap:4px; color:var(--ink2); }
+.fit-hid { margin-top:6px; } .fit-hid summary { cursor:pointer; list-style:none; font-size:12.5px; font-weight:600; }
+.fit-h { display:flex; justify-content:space-between; align-items:center; gap:6px; padding:4px 0; border-top:1px solid var(--line, #eef0f6); font-size:12.5px; }
+.fit-h .btn { width:auto; min-height:0; padding:2px 10px; }
+.trk-acts { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.trk-acts .btn { width:auto; }

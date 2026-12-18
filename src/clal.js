@@ -386,11 +386,11 @@ export async function fetchClal(login, { askCode, log = () => {}, progress = () 
 /** Logins (ID + phone, encrypted) – the phone is shown masked */
 export async function savingsLogins(pool, { secrets = false } = {}) {
   const { decrypt } = await import('./credentials.js');
-  const { rows } = await pool.query('SELECT id, label, creds, created_at FROM savings_logins ORDER BY id');
+  const { rows } = await pool.query('SELECT id, label, creds, created_at, birth_year FROM savings_logins ORDER BY id');
   return rows.map((r) => {
     let c = null;
     try { c = decrypt(r.creds); } catch { /* broken key */ }
-    const base = { id: r.id, label: r.label, phone: c?.phone ? `${c.phone.slice(0, 3)}****${c.phone.slice(-3)}` : null, broken: !c };
+    const base = { id: r.id, label: r.label, birth_year: r.birth_year ?? null, phone: c?.phone ? `${c.phone.slice(0, 3)}****${c.phone.slice(-3)}` : null, broken: !c };
     return secrets && c ? { ...base, idNumber: c.idNumber, phone: c.phone } : base;
   });
 }

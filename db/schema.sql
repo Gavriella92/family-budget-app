@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS savings_logins (
   creds      TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- year of birth: to leave out tracks for other ages (50–60, 60 and up, pension recipients)
+ALTER TABLE savings_logins ADD COLUMN IF NOT EXISTS birth_year INT;
 CREATE TABLE IF NOT EXISTS savings_snapshots (
   id         SERIAL PRIMARY KEY,
   login_id   INT NOT NULL REFERENCES savings_logins(id) ON DELETE CASCADE,
